@@ -55,9 +55,9 @@ Produce the end-of-work answer with the `session-digest` procedure and print it:
 
 What this contract adds to it:
 
-- The running decision list (see "Decision policy") is the source of `digest.md`'s `## Wszystkie decyzje`, every fork with the rejected alternative. The chat answer's `Decyzje podjęte za Ciebie` keeps only the ones that change how a result reads.
+- The running decision list (see "Decision policy") is the source of `digest.md`'s `## Wszystkie decyzje`, every fork with the rejected alternative. The chat answer carries no decision list; a decision that changes how a result reads goes into that row's "Stan" cell.
 - The user reviews the decisions and asks for corrections - so make them honest and specific, including the rejected alternatives. A vague record defeats the whole point of the handover.
-- Commits made under the handover go to `digest.md` (section 5, per branch); the chat answer's `## 5. Kod` names each branch and whether it is on origin.
+- Commits made under the handover go to `digest.md` (section 5, per branch); the chat table names each branch and whether it is on origin, in the row of the task it belongs to.
 
 ### Without `digest` (only once the user lifts the hardcoding)
 

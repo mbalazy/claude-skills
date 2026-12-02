@@ -86,10 +86,9 @@ summary, despite the description asking for it verbatim.
    <the chat answer, format.md "Chat answer">
    ```
 
-   `Na dole` names the files written, with full paths; the `TL;DR` closes
-   the answer.
+   The last line names `digest.md` with its full path.
 
-Before printing, read section 1 once as the user who was not there: a line
+Before printing, read the table once as the user who was not there: a cell
 that needs the session, a file or a question number to be understood is
 rewritten, not footnoted.
 

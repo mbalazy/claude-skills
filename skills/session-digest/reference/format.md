@@ -11,7 +11,7 @@ produce it and none of them carries its own copy:
 
 solo and taking-over always produce the full answer. Light (on demand only)
 writes no `phone-plan.md`, runs no verifier, and differs from full in two
-places: the line under `Od Ciebie` and section 4.
+places: the line under `Od Ciebie` and the `digest.md` section 4.
 
 `--digest` / `digest` is hardcoded ON in solo and taking-over for now; the
 flag exists so the user can make it selective later.
@@ -38,8 +38,8 @@ morning sync and the final report without a word, and every detail behind
 
 | Output | What | Size |
 |---|---|---|
-| chat answer | the sections below, short | up to ~700 words |
-| `digest.md` | the same sections, each claim with its source (`path` + heading), the earlier versions, the file map | no limit |
+| chat answer | one table per task + summary + plan ("Chat answer" below) | about one screen |
+| `digest.md` | the sections 1-6 below, each claim with its source (`path` + heading), the earlier versions, the file map | no limit |
 | `phone-plan.md` | every check that needs a human with a device, merged into one session | no limit; only when there are such checks; full mode only |
 
 Both files go to ONE directory next to the evidence:
@@ -50,7 +50,46 @@ A re-run overwrites both files; the previous pair is moved to `previous/`.
 The inventory and the ledger the digest was built from stay in `work/` next
 to them (`S<n>` in the digest = message n of `work/shown-messages.md`).
 
-## Chat answer - sections, in this order
+## Chat answer
+
+What the user reads in chat. Better presented, never longer: it carries the
+same answers as `digest.md`, compressed into one table, and adds nothing.
+The user asked for this shape on 2026-11-30 after the block layout below
+needed two rounds of "co to znaczy?".
+
+```
+Od Ciebie:
+1. <one action naming its object>
+<light only: the "Wersja light" line from section 1 below>
+
+| Zadanie | Stan | Co dalej, kto |
+|---|---|---|
+| <task or question, named by what it does> | <state now in plain words + confidence in brackets: (testy przechodzą) / (kod) / (niesprawdzone)> | <next step and who makes it; "nic" when nothing> |
+
+<only when something the user was shown earlier reversed: one line "Zmiana: <what> - wcześniej X, teraz Y.">
+
+**Podsumowanie:** <2-3 sentences: what got done, what did not and why, the single next action.>
+
+**Plan działania:**
+- <day or "dalej">, <who>: <what>
+
+Pełny raport: <full path to digest.md>
+```
+
+- One row per task or question the session was GIVEN (section 1 below
+  decides which), plus a row for: manual device checks (with the path to
+  `phone-plan.md`), each branch left behind when no task row names it, and
+  side effects to clean up. No other sections.
+- A decision the user must make is an `Od Ciebie` item AND its row's
+  "Co dalej"; options and the recommendation fit in that cell in one line.
+- A cell holds at most two short sentences. Anything longer belongs to
+  `digest.md`.
+- `Podsumowanie` replaces the TL;DR: it stands on its own, no references to
+  the table.
+- No `Przebieg:`, no list of decisions taken for the user, no file map in
+  chat: they live in `digest.md`.
+
+## `digest.md` body - sections, in this order
 
 The Polish headings and field labels are literal. A section with nothing in
 it is left out, except section 2.
@@ -183,13 +222,13 @@ simulator` and carries the device gap in `Otwarte:`.
   pass, an acceptance, a fix-up), the newest version wins and the chat answer
   shows only it; the history lives in section 2 (if it was shown to the user)
   and in `digest.md`.
-- **No session vocabulary in sections 1-4:** run, pass, sub, tracker,
+- **No session vocabulary in the chat table and sections 1-4:** run, pass, sub, tracker,
   acceptance, gate, agent, worker, shift, compaction, CONFIRMED / REFUTED /
   UNVERIFIED, question numbers (Q3, M8), ports, worktrees. Name the thing,
   not the bookkeeping.
 - **No pointers instead of content.** "See findings.md" never replaces an
-  answer; `Pełne:` paths belong in `digest.md`, the chat names only the two
-  output files.
+  answer; `Pełne:` paths belong in `digest.md`; the chat names only
+  `digest.md` (and `phone-plan.md` in its row).
 - **Identifiers carry a name on first use**, copied from the source (the
   ticket summary, the branch's purpose).
 - **Each bullet stands alone**: no "as above", no "see earlier message".
@@ -197,7 +236,7 @@ simulator` and carries the device gap in `Otwarte:`.
 
 ## `digest.md`
 
-The chat answer's sections, expanded, plus:
+The body sections above (1-6, `Na dole`, TL;DR), expanded, plus:
 
 - per block in section 1: `Źródła:` - each claim with `path` + heading of the
   NEWEST file that holds it, and the superseded files it replaces;
@@ -206,7 +245,7 @@ The chat answer's sections, expanded, plus:
 - under section 5, the commits per branch (hash + subject);
 - `## Wszystkie decyzje` - every fork the session took on its own, from its
   decision log or state file: `| Wybrane | Odrzucone | Dlaczego |`, logistics
-  included (the chat keeps only the ones that change how a result reads);
+  included;
 - `## Mapa plików` - every md file of the session in three groups: current
   (holds an answer), superseded (an older version of a current file), backstage
   (logistics, briefs, decision logs) - one line each with what it holds.
@@ -214,7 +253,7 @@ The chat answer's sections, expanded, plus:
 **Light writes only the first and third bullet** (`Źródła:` per block, the
 commits per branch): no earlier versions, no `## Wszystkie decyzje`, no
 `## Mapa plików` - the archive, not the answer, and `/session-digest full`
-writes it. The chat answer is the same in both modes; section 2 still comes
+writes it. The chat answer is the same in both modes; its "Zmiana" line still comes
 from the earlier versions the ledger collected, they are just not copied
 into the file. The extraction is never cut: a later pass often covers only
 the gaps of an earlier one, so reading only the newest file per topic gives
