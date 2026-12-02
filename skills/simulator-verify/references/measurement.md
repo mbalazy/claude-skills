@@ -42,6 +42,13 @@ const logLayout = (tag: string) => (e: LayoutChangeEvent) => {
 // ...on each suspect box:
 <Flex onLayout={logLayout('SEARCH_INPUT')} ...>
 ```
+**Embedded bundle: prove the log survived the build before you rely on it.** A build that runs without Metro (Android `assemble<Variant>` with the bundle inside the APK, iOS Release with `main.jsbundle` inside the `.app`) usually carries a production bundle, and projects often strip `console.log` from it - e.g. `transform-remove-console` in `babel.config.js`, commonly with `exclude: ['error', 'warn']`, so `log`/`info`/`debug` go and only `warn`/`error` stay. The code around the call stays, so the app behaves normally and the log is simply never written. Before a test leans on the log, grep the bundle that actually goes on the device:
+```sh
+unzip -p <apk> assets/index.android.bundle | grep -a -c '<TAG>'   # Android
+grep -a -c '<TAG>' <App>.app/main.jsbundle                         # iOS
+```
+`0` = the log will never arrive: do not start the test. In such a build log through `console.warn` (on Android it arrives in logcat as `W ReactNativeJS`), or read the repo's babel config first. Then prove one line arrives live (e.g. log the AppState change, send the app to the background and back) before asking a person for a long run. Why: a 30-minute phone run once produced zero tagged lines, because every `console.log` had been stripped from the bundle.
+
 RN routes `console.*` to Apple os_log (`subsystem com.facebook.react.log`, `category javascript`). Read it without the user pasting anything:
 ```
 # record time, trigger the action (reload / navigate), then read only-new logs:

@@ -124,6 +124,7 @@ Measured since the phase-2 report: double tap and drag (W3C actions, 10/10), typ
 - `adb shell` joins its arguments and runs them in the device shell: quote every argument (`&` in a URL ends the command), and pass a `date` format with a space as one string. It also eats stdin: `</dev/null` inside `while read` loops.
 - `X | grep -q` under `pipefail` is false when grep matches early (X dies of SIGPIPE): read the output into a variable first.
 - logcat is the whole device's: filter by the app's pid, or another app on the same Metro answers for it (Fast Refresh re-runs the entry file in every app connected to that Metro).
+- An embedded bundle (`assemble<Variant>`, no Metro) is usually a production one and may have `console.log` stripped: grep the APK's bundle for your tag before a long logcat run (`measurement.md`, technique 2, "Embedded bundle").
 - The prefs file must be read whole, merged on the host and written back with the app stopped: a `cat F | ... > F` pipeline truncates it first (0 bytes), and a live process writes its own copy back. A leftover `.bak` is what the app loads.
 - `pm revoke` kills the app; `pm clear` deletes the host pref with the rest of its data.
 - Metro's `/reload` reaches only the app in front. A Metro started with `CI=1` has no file watcher, so a changed file (the rig marker) never reaches the bundle.
