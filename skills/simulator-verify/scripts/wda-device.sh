@@ -53,6 +53,9 @@
 # ends by itself (the runner crashed, the phone was unplugged) never passes through --stop,
 # so every run also gets reap-diagnose.sh next to it: it kills the collector while the run
 # lives and for ~10 s after, whatever ended it. Its kills go to <home>/wda-<udid>-reaper.log.
+# Since 2026-12-04 the run passes `-collect-test-diagnostics never`, so xcodebuild should not
+# start the collector at all; the reaper stays as the fallback. A run started by hand (not
+# through this script) has neither - diagnose-guard.sh --install covers those Mac-wide.
 #
 # Signing, learned the hard way: automatic signing with an existing Xcode-managed wildcard
 # profile ("iOS Team Provisioning Profile: *") that already lists the phone needs no Apple
@@ -301,7 +304,7 @@ fi
 : > "$LOG"
 screen -dmS "$SCREEN_WDA" bash -c "cd '$BUILD_PKG' && xcodebuild -project WebDriverAgent.xcodeproj -scheme WebDriverAgentRunner \
   -destination 'id=$UDID' -derivedDataPath '$DD' CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM='$TEAM' \
-  CODE_SIGN_IDENTITY='Apple Development' PRODUCT_BUNDLE_IDENTIFIER='$BUNDLE' test > '$LOG' 2>&1"
+  CODE_SIGN_IDENTITY='Apple Development' PRODUCT_BUNDLE_IDENTIFIER='$BUNDLE' -collect-test-diagnostics never test > '$LOG' 2>&1"
 [[ -n "$WIFI" ]] || screen -dmS "$SCREEN_PROXY" bash -c "iproxy $PORT 8100 -u $UDID"
 # The run's guard against the orphaned collector (see the header): it follows the screen's pid,
 # so it ends with this run and never outlives it by more than its tail.

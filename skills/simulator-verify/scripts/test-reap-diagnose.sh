@@ -18,6 +18,8 @@ cleanup() {
   pkill -f "devicectl diagnose --devices $FAKE" 2>/dev/null
   pkill -f "devicectl diagnose --devices $OTHER" 2>/dev/null
   pkill -f "reap-diagnose.sh $FAKE" 2>/dev/null
+  pkill -f "devicectl list devices --devices $FAKE" 2>/dev/null
+  pkill -f "bash -c pkill -f devicectl diagnose --devices $FAKE" 2>/dev/null
   screen -S "reaptest-$$" -X quit >/dev/null 2>&1
   screen -S "wda-${FAKE:0:8}" -X quit >/dev/null 2>&1
   screen -S "iproxy-${FAKE:0:8}" -X quit >/dev/null 2>&1
@@ -75,6 +77,7 @@ cat > "$T/bin/xcodebuild" <<EOF
 #!/bin/bash
 # a run that fails by itself and leaves its collector behind; the real collector outlives the
 # screen's hangup (2026-11-20: found with parent 1), so this one ignores SIGHUP too
+echo "\$*" > "$T/xcodebuild.args"
 ( trap '' HUP; exec -a "devicectl diagnose --devices $FAKE" sleep 120 ) >/dev/null 2>&1 &
 echo "\$!" > "$T/collector.pid"
 sleep 2
@@ -99,6 +102,22 @@ grep -q "killed 'devicectl diagnose --devices $FAKE'" "$T/home/wda-$FAKE-reaper.
   && ok "the reaper logged to <home>/wda-<udid>-reaper.log" || bad "no kill in $T/home/wda-$FAKE-reaper.log"
 for ((i = 0; i < 60; i++)); do pgrep -f "reap-diagnose.sh $FAKE" >/dev/null || break; sleep 0.25; done
 pgrep -f "reap-diagnose.sh $FAKE" >/dev/null && bad "the run's reaper is still running" || ok "the run's reaper has exited"
+grep -q -- "-collect-test-diagnostics never" "$T/xcodebuild.args" 2>/dev/null \
+  && ok "the run asks xcodebuild for no test diagnostics" || bad "xcodebuild args: $(cat "$T/xcodebuild.args" 2>/dev/null)"
+
+# --- diagnose-guard.sh: the Mac-wide sweep for runs that bypassed wda-device.sh ----------
+G1="$(collector "$FAKE")"
+G2="$( ( exec -a "devicectl list devices --devices $FAKE" sleep 120 ) >/dev/null 2>&1 & echo $! )"
+G3="$( ( exec -a "bash -c pkill -f devicectl diagnose --devices $FAKE" sleep 120 ) >/dev/null 2>&1 & echo $! )"
+sleep 1
+OUT="$("$HERE/diagnose-guard.sh" 2>&1)"
+alive "$G1" && ok "the guard leaves a collector younger than its minimum age" || bad "the guard killed a young collector $G1"
+OUT="$(DIAGNOSE_GUARD_MIN_AGE=0 "$HERE/diagnose-guard.sh" 2>&1)"
+gone_within "$G1" 4 && ok "the guard kills a collector past its minimum age" || bad "collector $G1 survived the guard: $OUT"
+grep -q "killed devicectl diagnose pid $G1" <<< "$OUT" && ok "the guard logs its kill" || bad "guard output: $OUT"
+alive "$G2" && ok "the guard leaves other devicectl commands alone" || bad "the guard killed devicectl list $G2"
+alive "$G3" && ok "the guard leaves a shell that only mentions the words" || bad "the guard killed shell stand-in $G3"
+kill "$G2" "$G3" 2>/dev/null
 
 # --- wda-device.sh --wifi: no cable, WDA on the address the run prints --------------------
 # The phone is paired only over the network (devicectl lists it, idevice_id does not), and the
