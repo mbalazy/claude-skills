@@ -36,6 +36,7 @@ centre sat under the tab bar - the centre tap switched tabs, the click did not).
 """
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -48,7 +49,8 @@ class SessionLost(Exception):
 
 class Wda:
     def __init__(self, port, sid):
-        self.root = f"http://localhost:{port}"
+        # WDA_URL: a phone's WebDriverAgent reached over Wi-Fi (no iproxy tunnel), set by sim-ui.sh.
+        self.root = (os.environ.get("WDA_URL") or f"http://localhost:{port}").rstrip("/")
         self.sid = sid
         self.own = None         # a session this process created (kept, never deleted)
 

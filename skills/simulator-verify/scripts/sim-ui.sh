@@ -72,6 +72,13 @@ set -euo pipefail
 WDA_PORT_GIVEN="${WDA_PORT:-}"
 WDA_PORT="${WDA_PORT:-8100}"
 WDA="http://localhost:${WDA_PORT}"
+# A phone's WebDriverAgent over Wi-Fi has no tunnel: it serves on the phone's own address
+# (2026-12-03: http://<phone-ip>:8100 answered with no USB cable). WDA_URL names it
+# explicitly; with it unset, a phone without a tunnel uses the address wda-device.sh --wifi
+# recorded from ITS OWN run's ServerURLHere line - which is also what ties it to this udid.
+WDA_URL="${WDA_URL:-}"
+[ -n "$WDA_URL" ] && WDA="${WDA_URL%/}"
+WDA_DEVICE_HOME="${WDA_DEVICE_HOME:-$HOME/.cache/wda-device}"
 WDA_RUNNER="com.facebook.WebDriverAgentRunner.xctrunner"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -313,12 +320,27 @@ ensure_wda() {
     # already-installed runner cannot be launched with devicectl), so it is never
     # auto-started here. What can be derived is the tunnel: with WDA_PORT unset the
     # iproxy whose command line names this udid is the port.
+    if [ -n "$WDA_URL" ]; then
+      if curl -s -m 5 "$WDA/status" >/dev/null 2>&1; then
+        if [ "$(cat "$WDA_DEVICE_HOME/wda-$want.url" 2>/dev/null)" != "$WDA" ]; then
+          echo "WARN: WDA_URL=$WDA answers, but wda-device.sh --wifi did not record it for $want - which phone it drives is unverified." >&2
+        fi
+        export WDA_URL="$WDA"; _MEMO_WDA=1; return
+      fi
+      echo "ERROR: nothing answers at WDA_URL=$WDA for iPhone $want." >&2
+      echo "  Over Wi-Fi WebDriverAgent lives only while its xcodebuild test run does: $HERE/wda-device.sh $want --wifi" >&2
+      exit 1
+    fi
     if [ -z "$WDA_PORT_GIVEN" ]; then
       tunnel="$(device_wda_port "$want")"
       if [ -z "$tunnel" ]; then
-        echo "ERROR: no iproxy tunnel to iPhone $want is up, so its WebDriverAgent is unreachable." >&2
-        echo "  Bring it up (WDA via xcodebuild test in a screen + iproxy), then retry:" >&2
-        echo "    $HERE/wda-device.sh $want" >&2
+        _wifi="$(cat "$WDA_DEVICE_HOME/wda-$want.url" 2>/dev/null || true)"
+        if [ -n "$_wifi" ] && curl -s -m 5 "$_wifi/status" >/dev/null 2>&1; then
+          echo "NOTE: no USB tunnel to iPhone $want - driving its WebDriverAgent over Wi-Fi at $_wifi (recorded by wda-device.sh --wifi)." >&2
+          WDA="$_wifi"; export WDA_URL="$_wifi"; _MEMO_WDA=1; return
+        fi
+        echo "ERROR: no iproxy tunnel to iPhone $want is up${_wifi:+, and the Wi-Fi address $_wifi does not answer}, so its WebDriverAgent is unreachable." >&2
+        echo "  Bring it up, then retry:  $HERE/wda-device.sh $want   (USB)   or   $HERE/wda-device.sh $want --wifi" >&2
         exit 1
       fi
       WDA_PORT="$tunnel"; WDA="http://localhost:${WDA_PORT}"
@@ -384,7 +406,11 @@ device_points() {
     # so a phone without a tunnel just loses the range check and the pt resampling.
     if [ -z "$_MEMO_WDA" ]; then
       _p="$WDA_PORT"; [ -z "$WDA_PORT_GIVEN" ] && _p="$(device_wda_port "$1")"
-      if [ -n "$_p" ] && curl -s -m 2 "http://localhost:$_p/status" >/dev/null 2>&1; then ensure_wda; fi
+      if [ -n "$_p" ] && curl -s -m 2 "http://localhost:$_p/status" >/dev/null 2>&1; then ensure_wda
+      elif [ -z "$_p" ]; then
+        _w="${WDA_URL:-$(cat "$WDA_DEVICE_HOME/wda-$1.url" 2>/dev/null || true)}"
+        if [ -n "$_w" ] && curl -s -m 3 "$_w/status" >/dev/null 2>&1; then ensure_wda; fi
+      fi
     fi
     if [ -n "$_MEMO_WDA" ]; then
       session

@@ -16,6 +16,7 @@ way the original inline version did; fetching it here instead cost ~0.1s per cal
 """
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -30,7 +31,9 @@ def _get(url, timeout=20):
 
 
 def fetch(port, timeout=20):
-    return _get(f"http://localhost:{port}/source?format=json", timeout)["value"]
+    # WDA_URL: a phone's WebDriverAgent reached over Wi-Fi (no iproxy tunnel), set by sim-ui.sh.
+    root = (os.environ.get("WDA_URL") or f"http://localhost:{port}").rstrip("/")
+    return _get(f"{root}/source?format=json", timeout)["value"]
 
 
 # A cheap WebDriverAgent predicate search (POST /session/<sid>/elements with

@@ -35,6 +35,7 @@ S=$SV/sim-ui.sh
 | `$SV/android-regress.sh` | only when changing the Android driver itself |
 | `$SV/native-build.sh` | a NATIVE app (config `app type: native`): build, install, record which tree the build is (`--install-only` puts the recorded build back) |
 | `$SV/native-rig-check.sh` | the Rig gate of a native app - both rig checks hand over to it by themselves (`references/native.md`) |
+| `$SV/release-build.sh` | an RN RELEASE build (embedded `main.jsbundle`) on a physical iPhone: build from the tree, install, record the tree and the install, so `rig-check.sh --udid <phone>` can vouch for it (`references/device.md`) |
 
 The Metro port and the bundle id always come from `.simulator-verify/config.md` (`$PORT`, `$BUNDLE` below) - never from an example in this skill.
 

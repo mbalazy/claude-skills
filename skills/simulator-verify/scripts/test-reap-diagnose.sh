@@ -100,6 +100,49 @@ grep -q "killed 'devicectl diagnose --devices $FAKE'" "$T/home/wda-$FAKE-reaper.
 for ((i = 0; i < 60; i++)); do pgrep -f "reap-diagnose.sh $FAKE" >/dev/null || break; sleep 0.25; done
 pgrep -f "reap-diagnose.sh $FAKE" >/dev/null && bad "the run's reaper is still running" || ok "the run's reaper has exited"
 
+# --- wda-device.sh --wifi: no cable, WDA on the address the run prints --------------------
+# The phone is paired only over the network (devicectl lists it, idevice_id does not), and the
+# stub run serves /status on a local port it announces as ServerURLHere - as the real one
+# announces http://<phone-ip>:8100.
+WPORT=""
+for p in $(seq 8279 -1 8260); do lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1 || { WPORT="$p"; break; }; done
+mkdir -p "$T/wbin"
+printf '#!/bin/bash\nexit 0\n' > "$T/wbin/idevice_id"
+cat > "$T/wbin/xcrun" <<EOS
+#!/bin/bash
+[ "\$1 \$2 \$3" = "devicectl list devices" ] && { echo "Test Phone   $FAKE (UDID)   available (paired)   iPhone 12   physical"; exit 0; }
+exit 0
+EOS
+cat > "$T/wbin/xcodebuild" <<EOS
+#!/bin/bash
+echo "ServerURLHere->http://127.0.0.1:$WPORT<-ServerURLHere"
+exec python3 -c 'import http.server, json
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        v = {"ready": True, "build": {"time": "stub"}} if self.path == "/status" else {"bundleId": "com.example.app", "pid": 7}
+        b = json.dumps({"value": v, "sessionId": "W1"}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(b)
+http.server.HTTPServer(("127.0.0.1", $WPORT), H).serve_forever()'
+EOS
+chmod +x "$T/wbin/"*
+OUT="$(PATH="$T/wbin:$T/bin:$PATH" WDA_DEVICE_HOME="$T/home" "$HERE/wda-device.sh" "$FAKE" --wifi --team TESTTEAM --timeout 20 2>&1)"; RC=$?
+[[ -n "$VERBOSE" ]] && printf '%s\n' "$OUT" | sed 's/^/      | /'
+[[ "$RC" == 0 ]] && grep -q "WDA UP for $FAKE over Wi-Fi after [0-9]*s: http://127.0.0.1:$WPORT" <<< "$OUT" \
+  && ok "--wifi: up on the run's own ServerURLHere address, no iproxy" || bad "--wifi exit $RC: $OUT"
+[[ "$(cat "$T/home/wda-$FAKE.url" 2>/dev/null)" == "http://127.0.0.1:$WPORT" ]] && ok "--wifi: the address is recorded" || bad "--wifi: no url file"
+screen -ls 2>/dev/null | grep -q "iproxy-${FAKE:0:8}" && bad "--wifi started an iproxy screen" || ok "--wifi: no iproxy screen"
+OUT="$(PATH="$T/wbin:$T/bin:$PATH" WDA_DEVICE_HOME="$T/home" SIM_UDID="$FAKE" "$HERE/sim-ui.sh" foreground 2>&1)"; RC=$?
+[[ "$RC" == 0 ]] && grep -q "over Wi-Fi at http://127.0.0.1:$WPORT" <<< "$OUT" && grep -q "^com.example.app pid 7" <<< "$OUT" \
+  && ok "sim-ui.sh drives the phone at the recorded address" || bad "sim-ui.sh exit $RC: $OUT"
+OUT="$(PATH="$T/wbin:$T/bin:$PATH" WDA_DEVICE_HOME="$T/home" "$HERE/wda-device.sh" "$FAKE" --status 2>&1)"; RC=$?
+[[ "$RC" == 0 ]] && grep -q "WDA UP for $FAKE over Wi-Fi" <<< "$OUT" && ok "--status names the Wi-Fi run" || bad "--status exit $RC: $OUT"
+OUT="$(PATH="$T/wbin:$T/bin:$PATH" WDA_DEVICE_HOME="$T/home" "$HERE/wda-device.sh" "$FAKE" --team TESTTEAM 2>&1)"; RC=$?
+grep -q "It IS paired over the network.*--wifi" <<< "$OUT" && ok "a USB start on a Wi-Fi-only phone points at --wifi" || bad "USB start: $OUT"
+PATH="$T/wbin:$T/bin:$PATH" WDA_DEVICE_HOME="$T/home" "$HERE/wda-device.sh" "$FAKE" --wifi --stop >/dev/null 2>&1
+[[ ! -e "$T/home/wda-$FAKE.url" ]] && ok "--stop removes the recorded address" || bad "--stop left $T/home/wda-$FAKE.url"
+pkill -f "127.0.0.1\", $WPORT" 2>/dev/null
+
 echo
 echo "$PASS passed, $FAIL failed"
 (( FAIL == 0 ))

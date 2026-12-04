@@ -12,6 +12,7 @@
 #   wda-device.sh [<udid>] [--port N] [--team TEAM_ID] [--bundle-id ID] [--timeout S]
 #   wda-device.sh [<udid>] --status
 #   wda-device.sh [<udid>] --stop
+#   wda-device.sh [<udid>] --wifi [--team TEAM_ID] ...   # no cable: WDA on the phone's own address
 #
 #   <udid>        the phone (0000XXXX-XXXXXXXXXXXXXXXX from `xcrun devicectl list devices`);
 #                 optional when exactly one iPhone is plugged in
@@ -23,6 +24,12 @@
 #   --timeout S   how long to wait for /status (default 420: a cold build takes ~5 min)
 #   --status      report whether the tunnel and WDA answer, exit 0/1, change nothing
 #   --stop        end this phone's WDA and iproxy screens
+#   --wifi        the phone is paired over the network only (devicectl "Transport Type:
+#                 localNetwork", nothing on USB): no iproxy, WebDriverAgent is reached at the
+#                 address its run prints (ServerURLHere http://<phone-ip>:8100). The address
+#                 is recorded in <home>/wda-<udid>.url, and sim-ui.sh uses it by itself when
+#                 the phone has no tunnel. Verified 2026-12-03 on an iPhone 12: /status answered
+#                 over Wi-Fi once the passcode prompt below had been answered.
 #
 # Where things live: the WDA sources are `npm pack appium-webdriveragent@$WDA_VERSION`
 # (default the pin below; a checkout of another version gets a NOTE), unpacked once
@@ -66,6 +73,7 @@ BUNDLE="${WDA_BUNDLE_ID:-com.${USER}.WebDriverAgentRunner}"
 TIMEOUT=420
 MODE="up"
 UDID=""
+WIFI=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -75,6 +83,7 @@ while [[ $# -gt 0 ]]; do
     --timeout)   TIMEOUT="$2"; shift 2 ;;
     --status)    MODE="status"; shift ;;
     --stop)      MODE="stop"; shift ;;
+    --wifi)      WIFI=1; shift ;;
     -h|--help)   sed -n '2,40p' "$0"; exit 0 ;;
     -*)          echo "unknown option: $1" >&2; exit 2 ;;
     *)           UDID="$1"; shift ;;
@@ -95,7 +104,27 @@ connected_devices() {
   fi
 }
 
-if [[ -z "$UDID" ]]; then
+# Over Wi-Fi the phone is on no cable: devicectl listing it is all there is to ask.
+paired_devices() {
+  xcrun devicectl list devices 2>/dev/null | awk '$0 ~ /physical/' \
+    | grep -oE '0000[0-9A-Fa-f]{4}-[0-9A-Fa-f]{16}|\b[0-9a-f]{40}\b'
+}
+URL_FILE=""
+# --status / --stop on a phone whose last run was over Wi-Fi need no flag.
+if [[ -z "$WIFI" && -n "$UDID" && "$MODE" != up && -s "$HOME_DIR/wda-$UDID.url" ]]; then WIFI=1; fi
+if [[ -n "$WIFI" ]]; then
+  if [[ -z "$UDID" ]]; then
+    PHONES="$(paired_devices)"
+    if [[ "$(printf '%s\n' "$PHONES" | grep -c . || true)" -ne 1 ]]; then
+      echo "ERROR: $(printf '%s\n' "$PHONES" | grep -c . || true) paired iPhones - pass the udid (xcrun devicectl list devices)." >&2; exit 2
+    fi
+    UDID="$PHONES"
+  elif ! paired_devices | grep -x "$UDID" >/dev/null; then
+    echo "ERROR: $UDID is not a paired physical iPhone (xcrun devicectl list devices):" >&2
+    xcrun devicectl list devices 2>/dev/null | sed 's/^/  /' >&2
+    exit 1
+  fi
+elif [[ -z "$UDID" ]]; then
   PHONES="$(connected_devices)"
   N="$(printf '%s\n' "$PHONES" | grep -c . || true)"
   if [[ "$N" -ne 1 ]]; then
@@ -106,6 +135,9 @@ if [[ -z "$UDID" ]]; then
 elif ! connected_devices | grep -x "$UDID" >/dev/null; then
   echo "ERROR: $UDID is not a plugged-in physical iPhone right now:" >&2
   xcrun devicectl list devices 2>/dev/null | sed 's/^/  /' >&2
+  if paired_devices | grep -x "$UDID" >/dev/null; then
+    echo "  It IS paired over the network - for a phone without the cable: $0 $UDID --wifi" >&2
+  fi
   exit 1
 fi
 
@@ -113,6 +145,7 @@ U8="${UDID:0:8}"
 SCREEN_WDA="wda-$U8"
 SCREEN_PROXY="iproxy-$U8"
 LOG="$HOME_DIR/wda-$UDID.log"
+URL_FILE="$HOME_DIR/wda-$UDID.url"
 PKG="$HOME_DIR/package"
 DD="$HOME_DIR/DerivedData"
 
@@ -157,8 +190,23 @@ wda_built() { curl -s -m 3 "http://localhost:$1/status" 2>/dev/null | python3 -c
 try: print(json.load(sys.stdin)["value"]["build"]["time"])
 except Exception: print("?")'; }
 
+# The address this phone's OWN run printed (ServerURLHere->http://<ip>:8100<-ServerURLHere).
+run_url() { grep -oE 'ServerURLHere->[^<]+' "$LOG" 2>/dev/null | tail -1 | sed 's/^ServerURLHere->//; s#/$##'; }
+url_answers() { curl -s -m 3 "$1/status" 2>/dev/null | grep -E '"ready" *: *true' >/dev/null; }
+
 report_status() {
-  local t; t="$(existing_tunnel_port)"
+  local t u
+  if [[ -n "$WIFI" ]] || { [[ -z "$(existing_tunnel_port)" ]] && [[ -s "$URL_FILE" ]]; }; then
+    u="$(cat "$URL_FILE" 2>/dev/null)"
+    if [[ -n "$u" ]] && url_answers "$u"; then
+      echo "WDA UP for $UDID over Wi-Fi: $u (screen: $(screen_up "$SCREEN_WDA" && echo "$SCREEN_WDA" || echo "no $SCREEN_WDA"))"
+      echo "  drive it: SIM_UDID=$UDID $HERE/sim-ui.sh elements   (sim-ui.sh reads the address from $URL_FILE)"
+      return 0
+    fi
+    echo "WDA DOWN for $UDID: ${u:+nothing answers at $u; }no Wi-Fi run is up${u:+ any more}."
+    return 1
+  fi
+  t="$(existing_tunnel_port)"
   if [[ -n "$t" ]] && wda_answers "$t"; then
     echo "WDA UP for $UDID: http://localhost:$t (runner built $(wda_built "$t"); screens: $(screen_up "$SCREEN_WDA" && echo "$SCREEN_WDA" || echo "no $SCREEN_WDA"), $(screen_up "$SCREEN_PROXY" && echo "$SCREEN_PROXY" || echo "no $SCREEN_PROXY"))"
     echo "  drive it: SIM_UDID=$UDID $HERE/sim-ui.sh elements   (WDA_PORT derives itself from the tunnel)"
@@ -182,6 +230,7 @@ case "$MODE" in
     done
     # A tunnel started by hand (not in our screen) is still ours to stop: it names the phone.
     for pid in $(pgrep -f -- "iproxy .* -u $UDID" 2>/dev/null); do kill "$pid" 2>/dev/null && echo "stopped iproxy pid $pid"; done
+    rm -f "$URL_FILE"
     reap_diagnose_after_quit
     exit 0
     ;;
@@ -195,7 +244,8 @@ if [[ -z "$TEAM" ]]; then
   echo "       profile lists this phone; the project's .simulator-verify/config.md records it)." >&2
   exit 2
 fi
-for tool in iproxy screen npm xcodebuild; do
+_tools="screen npm xcodebuild"; [[ -n "$WIFI" ]] || _tools="iproxy $_tools"
+for tool in $_tools; do
   command -v "$tool" >/dev/null 2>&1 || { echo "ERROR: $tool not found (iproxy: brew install libimobiledevice)" >&2; exit 1; }
 done
 
@@ -239,7 +289,8 @@ if screen_up "$SCREEN_WDA"; then screen -S "$SCREEN_WDA" -X quit; reap_diagnose_
 if screen_up "$SCREEN_PROXY"; then screen -S "$SCREEN_PROXY" -X quit; fi
 OLD_T="$(existing_tunnel_port)"
 [[ -n "$OLD_T" ]] && for pid in $(pgrep -f -- "iproxy .* -u $UDID"); do kill "$pid" 2>/dev/null; done
-if lsof -ti tcp:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+rm -f "$URL_FILE"
+if [[ -z "$WIFI" ]] && lsof -ti tcp:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
   echo "ERROR: :$PORT is taken by: $(ps -o command= -p "$(lsof -ti tcp:"$PORT" -sTCP:LISTEN | head -1)")" >&2
   echo "       pick another with --port" >&2
   exit 1
@@ -249,7 +300,7 @@ fi
 screen -dmS "$SCREEN_WDA" bash -c "cd '$BUILD_PKG' && xcodebuild -project WebDriverAgent.xcodeproj -scheme WebDriverAgentRunner \
   -destination 'id=$UDID' -derivedDataPath '$DD' CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM='$TEAM' \
   CODE_SIGN_IDENTITY='Apple Development' PRODUCT_BUNDLE_IDENTIFIER='$BUNDLE' test > '$LOG' 2>&1"
-screen -dmS "$SCREEN_PROXY" bash -c "iproxy $PORT 8100 -u $UDID"
+[[ -n "$WIFI" ]] || screen -dmS "$SCREEN_PROXY" bash -c "iproxy $PORT 8100 -u $UDID"
 # The run's guard against the orphaned collector (see the header): it follows the screen's pid,
 # so it ends with this run and never outlives it by more than its tail.
 RUN_PID="$({ screen -ls 2>/dev/null || true; } | grep -oE "[0-9]+\.$SCREEN_WDA[[:space:]]" | head -1 | cut -d. -f1)"
@@ -259,8 +310,14 @@ if [[ -n "$RUN_PID" ]]; then
 else
   echo "WARN: no pid for screen $SCREEN_WDA - this run has no diagnose reaper; after it ends: pkill -f 'devicectl diagnose --devices $UDID'" >&2
 fi
-echo "started screens $SCREEN_WDA (xcodebuild test, log $LOG) and $SCREEN_PROXY (iproxy $PORT -> phone:8100)"
-echo "waiting up to ${TIMEOUT}s for WebDriverAgent to answer on :$PORT ..."
+if [[ -n "$WIFI" ]]; then
+  echo "started screen $SCREEN_WDA (xcodebuild test over the network, log $LOG) - no iproxy"
+  echo "waiting up to ${TIMEOUT}s for the run's ServerURLHere address to answer ..."
+  echo "  If the phone shows 'Enter iPhone Passcode for XCTest - Enable UI Automation', a person types it now."
+else
+  echo "started screens $SCREEN_WDA (xcodebuild test, log $LOG) and $SCREEN_PROXY (iproxy $PORT -> phone:8100)"
+  echo "waiting up to ${TIMEOUT}s for WebDriverAgent to answer on :$PORT ..."
+fi
 
 WAITED=0
 while (( WAITED < TIMEOUT )); do
@@ -268,7 +325,17 @@ while (( WAITED < TIMEOUT )); do
   # Both halves: a runner left on the phone by an EARLIER test run keeps answering
   # /status for a while (measured: "UP after 5s" with the new build 80s away), so the
   # new run must have printed ServerURLHere itself before its answer counts.
-  if grep -q ServerURLHere "$LOG" && wda_answers "$PORT"; then
+  if [[ -n "$WIFI" ]]; then
+    U="$(run_url)"
+    if [[ -n "$U" ]] && url_answers "$U"; then
+      echo "$U" > "$URL_FILE"
+      echo "WDA UP for $UDID over Wi-Fi after ${WAITED}s: $U (runner built $(curl -s -m 3 "$U/status" | python3 -c 'import sys,json
+try: print(json.load(sys.stdin)["value"]["build"]["time"])
+except Exception: print("?")'))"
+      echo "  drive it: SIM_UDID=$UDID $HERE/sim-ui.sh elements   (the address is in $URL_FILE)"
+      exit 0
+    fi
+  elif grep -q ServerURLHere "$LOG" && wda_answers "$PORT"; then
     echo "WDA UP for $UDID after ${WAITED}s: http://localhost:$PORT (runner built $(wda_built "$PORT"))"
     echo "  drive it: SIM_UDID=$UDID $HERE/sim-ui.sh elements"
     exit 0
@@ -284,6 +351,7 @@ while (( WAITED < TIMEOUT )); do
     fi
     if grep -qiE 'not been trusted|Developer Mode' "$LOG"; then echo "  => trust the Mac on the phone / enable Developer Mode (Settings > Privacy & Security) and retry" >&2; fi
     if grep -qiE 'No profiles|provisioning|Signing for' "$LOG"; then echo "  => signing: the team's Xcode-managed profile must already list this phone (--team)" >&2; fi
+    [[ -n "$WIFI" ]] && grep -q ServerURLHere "$LOG" && echo "  => the run printed $(run_url) but it never answered from this Mac - is the Mac on the phone's network?" >&2
     screen -S "$SCREEN_PROXY" -X quit 2>/dev/null
     exit 1
   fi
