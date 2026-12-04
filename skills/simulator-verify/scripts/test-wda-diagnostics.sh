@@ -198,6 +198,22 @@ FX_INSTALL=installed FX_LISTEN="8107:$TARGET" FX_APPINFO="$HOT_APP" FX_LSTART="$
 case_ hot_no_repo_is_quiet 0 "^tapped 100,100$" "WARN: .*source file" -- \
   env SIM_UDID=$TARGET WDA_PORT=8107 SIMUI_REPO="$FX/empty" "$S" tap 100 100
 
+# A config that writes the bundle id line without bold (2026-12-03: every tap ended with
+# exit 1 and no message), and one with no bundle id at all.
+PLAIN="$FX/plain-repo"; mkdir -p "$PLAIN/.simulator-verify" "$PLAIN/src"
+printf -- '- bundle id: `com.example.app` (Debug and Release)\n' > "$PLAIN/.simulator-verify/config.md"
+echo 'x' > "$PLAIN/src/edited.tsx"; touch -t 202611021100 "$PLAIN/src/edited.tsx"; git -C "$PLAIN" init -q
+FX_INSTALL=installed FX_LISTEN="8107:$TARGET" FX_APPINFO="$HOT_APP" FX_LSTART="$START" \
+case_ hot_plain_bundle_line_warns 0 "WARN: 1 source file\(s\) in .*plain-repo changed after com\.example\.app" "" -- \
+  env SIM_UDID=$TARGET WDA_PORT=8107 SIMUI_REPO="$PLAIN" "$S" tap 100 100
+NOID="$FX/noid-repo"; mkdir -p "$NOID/.simulator-verify"; echo '- platform: ios' > "$NOID/.simulator-verify/config.md"; git -C "$NOID" init -q
+FX_INSTALL=installed FX_LISTEN="8107:$TARGET" FX_APPINFO="$HOT_APP" FX_LSTART="$START" \
+case_ hot_no_bundle_id_says_so 0 "WARN: no bundle id in .*noid-repo/\.simulator-verify/config\.md" "" -- \
+  env SIM_UDID=$TARGET WDA_PORT=8107 SIMUI_REPO="$NOID" "$S" tap 100 100
+FX_INSTALL=installed FX_LISTEN="8107:$TARGET" FX_APPINFO="$HOT_APP" FX_LSTART="" \
+case_ hot_process_gone_is_quiet 0 "^tapped 100,100$" "WARN: .*source file" -- \
+  env SIM_UDID=$TARGET WDA_PORT=8107 SIMUI_REPO="$HOT" "$S" tap 100 100
+
 FX_INSTALL=absent FX_LISTEN="" FX_ROOT="$FX/empty" \
 case_ gate_no_source 1 "WDA NOT READY on $TARGET: no usable runner bundle to install" "WDA READY" -- \
   "$G" ensure $TARGET --port 8107

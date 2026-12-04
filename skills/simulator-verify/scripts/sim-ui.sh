@@ -569,6 +569,8 @@ except Exception:
 # checkout's, like rig-check.sh) and a source file there is newer than the app's process,
 # say so - once per call, so a `do` batch pays it once. Simulator only: a phone's process
 # start is not readable from the Mac. ~0.1 s (measured 2026-11-26). SIMUI_HOT_CHECK=0 = off.
+# Callers run it as `warn_if_hot_reloaded || true`, which also turns off errexit inside it:
+# a check that cannot answer must never end the tap it only comments on.
 _HOT_CHECKED=""
 warn_if_hot_reloaded() {
   [ -z "$_HOT_CHECKED" ] && [ "${SIMUI_HOT_CHECK:-1}" != 0 ] || return 0
@@ -578,8 +580,15 @@ warn_if_hot_reloaded() {
   repo="$(git -C "${SIMUI_REPO:-$PWD}" rev-parse --show-toplevel 2>/dev/null)" || return 0
   cfg="$repo/.simulator-verify/config.md"
   [ -f "$cfg" ] || cfg="$(cd "$repo" && cd "$(git rev-parse --git-common-dir 2>/dev/null)/.." 2>/dev/null && pwd)/.simulator-verify/config.md"
-  bundle="$(grep -m1 -E '^[[:space:]]*- \*\*bundle id\*\*' "$cfg" 2>/dev/null | grep -oE '`[^`]+`' | head -1 | tr -d '`')"
-  [ -n "$bundle" ] || return 0
+  [ -f "$cfg" ] || return 0
+  # The same parse as rig-check.sh: any line naming the bundle id, bold or not. The
+  # bold-only grep found nothing in a config written "- bundle id: `...`", and under
+  # pipefail that empty grep ended every tap with exit 1 and no message (2026-12-03).
+  bundle="$(grep -m1 -i 'bundle id' "$cfg" 2>/dev/null | grep -oE '`[A-Za-z0-9._-]+`' | head -1 | tr -d '`')"
+  if [ -z "$bundle" ]; then
+    echo "WARN: no bundle id in $cfg - the fast-refresh check is skipped for this call." >&2
+    return 0
+  fi
   front="$(curl -s -m 5 "$WDA/wda/activeAppInfo" | python3 -c '
 import sys, json
 try:
@@ -696,7 +705,7 @@ case "$cmd" in
       esac
     done
     session
-    [ "$cmd" = tapid ] && warn_if_hot_reloaded
+    if [ "$cmd" = tapid ]; then warn_if_hot_reloaded || true; fi
     case "$cmd" in waitid) _sub=wait ;; tapid) _sub=tap ;; *) _sub=info ;; esac
     run_child python3 "$HERE/wda_el.py" --port "$WDA_PORT" --sid "$_MEMO_SID" "$_sub" "$_id" "${_el_args[@]+"${_el_args[@]}"}"
     ;;
@@ -731,7 +740,7 @@ case "$cmd" in
   tap)
     ensure_wda
     assert_in_bounds "${1:-}" "${2:-}"
-    warn_if_hot_reloaded
+    warn_if_hot_reloaded || true
     pointer_actions "[{\"type\":\"pointerMove\",\"duration\":0,\"x\":$1,\"y\":$2},{\"type\":\"pointerDown\",\"button\":0},{\"type\":\"pause\",\"duration\":100},{\"type\":\"pointerUp\",\"button\":0}]"
     echo "tapped $1,$2"
     ;;
