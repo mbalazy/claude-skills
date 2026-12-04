@@ -25,6 +25,8 @@
 #   sim-ui.sh activate BUNDLE_ID            # bring an app to the foreground WITHOUT restarting it
 #   sim-ui.sh foreground                    # bundle id + pid of the app in front right now
 #   sim-ui.sh orientation                   # PORTRAIT / LANDSCAPE as WDA sees the app in front
+#   sim-ui.sh rotate portrait|landscape|landscape-right|upside-down
+#                                           # rotate the device; exit 1 when WDA refuses or the app does not follow
 #   sim-ui.sh alert                         # text of the alert on screen now (exit 1 if none)
 #   sim-ui.sh alert buttons                 # labels of the front alert's buttons
 #   sim-ui.sh alert wait [SECONDS]          # poll until an alert shows up (default 15s)
@@ -381,7 +383,7 @@ device_points() {
     fi
     if [ -n "$_MEMO_WDA" ]; then
       session
-      read -r w h s < <(curl -s -m 10 "$WDA/session/$_MEMO_SID/wda/screen" | python3 -c '
+      read -r w h s < <(wda_get "/session/$_MEMO_SID/wda/screen" | python3 -c '
 import sys, json
 try:
     v = json.load(sys.stdin)["value"]; ss = v["screenSize"]
@@ -423,7 +425,7 @@ assert_in_bounds() {
   local orient="" land=""
   if [ -n "$_MEMO_WDA" ]; then
     session
-    orient="$(curl -s -m 5 "$WDA/session/$_MEMO_SID/orientation" 2>/dev/null \
+    orient="$(wda_get "/session/$_MEMO_SID/orientation" 2>/dev/null \
       | python3 -c 'import sys,json
 try: print(json.load(sys.stdin)["value"])
 except Exception: pass' 2>/dev/null || true)"
@@ -450,14 +452,33 @@ except Exception: pass' 2>/dev/null || true)"
 # any trap installed inside it would die with that subshell - measured 2026-08-27 as a
 # tap that reported "tapped 220,904" while the session had already been torn down and
 # nothing happened on screen. Teardown is the one EXIT trap installed below.
+#
+# WebDriverAgent holds ONE session per device: a POST /session voids the one before it.
+# So a process JOINS the session WDA has now (GET /status names it) and creates one only
+# when there is none, the way wda_el.py does. Two sim-ui processes on one device used to
+# void each other's session at every start and every exit (2026-12-03: an orientation
+# script in the background and a tap 150 ms apart; the tap never landed and the run read
+# as the hang under test). And no process deletes the session on exit any more: a delete
+# voided every process that had joined it (measured 2026-12-04, three parallel loops of
+# `orientation` on one simulator: 28 of 45 calls "invalid session id" with join-and-delete,
+# 21 of 45 with the old create-and-delete). The session stays for the next command; a
+# session without a bundle id follows whatever app is in front, as one `do` batch always did.
 session() {
   [ -n "$_MEMO_SID" ] && return 0
+  _MEMO_SID="$(curl -s -m 10 "$WDA/status" | python3 -c '
+import sys, json
+try:
+    print(json.load(sys.stdin).get("sessionId") or "")
+except Exception:
+    pass' 2>/dev/null || true)"
+  [ -n "$_MEMO_SID" ] && return 0
+  new_session
+}
+new_session() {
   _MEMO_SID="$(curl -s -X POST "$WDA/session" -H 'Content-Type: application/json' \
     -d '{"capabilities":{"alwaysMatch":{"platformName":"iOS"}}}' \
     | python3 -c "import sys,json;print(json.load(sys.stdin)['value']['sessionId'])")"
 }
-
-end_session() { [ -n "${1:-}" ] && curl -s -X DELETE "$WDA/session/$1" -o /dev/null; }
 # The trap keeps the script's own exit status, and refuses to call an unfinished run a
 # success. macOS's /bin/bash (3.2) hands an EXIT trap $?=0 after a shell error such as a
 # missing argument under `set -u` ("$1: unbound variable"), so such a run ended a whole
@@ -489,7 +510,7 @@ except Exception:
     echo "---"
   } >&2
 }
-trap '_rc=$?; [ "$_rc" = 0 ] && [ -z "$_DONE" ] && _rc=1; fail_summary "$_rc"; end_session "$_MEMO_SID" 2>/dev/null || true; exit $_rc' EXIT
+trap '_rc=$?; [ "$_rc" = 0 ] && [ -z "$_DONE" ] && _rc=1; fail_summary "$_rc"; [ -n "$_WDA_OUT" ] && rm -f "$_WDA_OUT"; exit $_rc' EXIT
 
 # A polling helper (wda_el.py, wda_tree.py --match) runs as a CHILD that this shell waits
 # for, so a TERM or INT sent to the script alone (`timeout`, a killed batch) takes the
@@ -523,7 +544,7 @@ need_num() {
 
 # Prints the front alert's text, or nothing and returns 1 when there is no alert.
 alert_text() {
-  curl -s -m 5 "$WDA/session/$1/alert/text" | python3 -c '
+  wda_get "/session/$1/alert/text" | python3 -c '
 import sys, json
 try:
     v = json.load(sys.stdin).get("value")
@@ -540,13 +561,58 @@ print(v)
 # a gesture that never happened, and a hand-rolled curl with its output thrown away turned
 # an "unknown command" into a whole scenario run that tested nothing (2026-11-13).
 #   wda_post PATH JSON-BODY     PATH is relative to the WDA root, e.g. /session/$sid/actions
+#
+# A request answered "invalid session id" was not executed: the session it named is gone
+# (another client opened a new one, or WDA restarted). It is sent once more on the session
+# WDA has now, with a NOTE; a second refusal is an error that names the cause.
+#   wda_req METHOD PATH [JSON-BODY]   prints the reply; exit 1 when WDA does not answer
+wda_req() {
+  local m="$1" path="$2" body="${3:-}" resp old
+  _wda_curl() {
+    if [ "$m" = POST ]; then curl -s -m 60 -X POST "$WDA$path" -H 'Content-Type: application/json' -d "$body"
+    else curl -s -m 30 "$WDA$path"; fi
+  }
+  resp="$(_wda_curl)" || { echo "ERROR: no answer from WebDriverAgent on :$WDA_PORT for $m $path" >&2; exit 1; }
+  case "$resp" in
+    *'"invalid session id"'*)
+      old="$(printf '%s' "$path" | sed -nE 's#^/session/([^/]+)/.*#\1#p')"
+      if [ -n "$old" ]; then
+        [ "$_MEMO_SID" = "$old" ] && _MEMO_SID=""
+        session
+        # WDA can still name the session that just refused (it was deleted, not replaced).
+        [ "$_MEMO_SID" = "$old" ] && new_session
+        if [ "$_MEMO_SID" != "$old" ]; then
+          echo "NOTE: another WebDriverAgent client replaced the session - re-sent $m ${path#/session/$old} on $_MEMO_SID" >&2
+          path="/session/$_MEMO_SID/${path#/session/$old/}"
+          resp="$(_wda_curl)" || { echo "ERROR: no answer from WebDriverAgent on :$WDA_PORT for $m $path" >&2; exit 1; }
+        fi
+      fi
+      case "$resp" in *'"invalid session id"'*)
+        echo "ERROR: WebDriverAgent refused $m $path with \"invalid session id\" - nothing happened on the device." >&2
+        echo "  Another client keeps replacing the one session WDA holds (a hand-written curl or script, Appium," >&2
+        echo "  a second driver). Run device commands one after another - one \`do\` batch - not side by side." >&2
+        exit 1 ;;
+      esac ;;
+  esac
+  _WDA_PATH="$path"
+  printf '%s\n' "$resp"
+}
+
+# A GET is read through a pipe, so a re-attach it makes lives only in that subshell; the
+# next request of this process then re-attaches once more, which costs one round trip.
+wda_get() { wda_req GET "$1"; }
+
+_WDA_OUT=""
 wda_post() {
-  local resp
-  resp="$(curl -s -m 60 -X POST "$WDA$1" -H 'Content-Type: application/json' -d "$2")" || {
-    echo "ERROR: no answer from WebDriverAgent on :$WDA_PORT for POST $1" >&2; exit 1; }
+  local resp path
+  # Not resp="$(wda_req ...)": wda_req re-attaches by setting $_MEMO_SID, which a
+  # command substitution would lose. A file keeps the reply and the shell's state.
+  [ -n "$_WDA_OUT" ] || _WDA_OUT="$(mktemp -t simui-wda)"
+  wda_req POST "$1" "$2" > "$_WDA_OUT"
+  resp="$(cat "$_WDA_OUT")"; path="$_WDA_PATH"
   case "$resp" in
     *'"error"'*)
-      echo "ERROR: WebDriverAgent refused POST $1 - nothing happened on the device:" >&2
+      echo "ERROR: WebDriverAgent refused POST $path - nothing happened on the device:" >&2
       printf '%s\n' "$resp" | python3 -c '
 import sys, json
 raw = sys.stdin.read()
@@ -870,12 +936,52 @@ print("%s pid %s" % (v["bundleId"], v.get("pid")))'
   orientation)
     ensure_wda
     session
-    curl -s -m 10 "$WDA/session/$_MEMO_SID/orientation" | python3 -c '
+    wda_get "/session/$_MEMO_SID/orientation" | python3 -c '
 import sys, json
 v = json.load(sys.stdin).get("value")
 if not isinstance(v, str):
     sys.stderr.write("ERROR: WebDriverAgent did not report an orientation: %r\n" % (v,)); sys.exit(1)
 print(v)'
+    ;;
+
+  # Rotating the device used to be a hand-written curl beside the driver, and twice it lied
+  # (2026-12-03): the script threw the replies away, so "invalid session id" and "Unable To
+  # Rotate Device" (the app's lock refused it) both read as rotations that happened, and a
+  # report cited them as a negative control. Here a refusal ends the command with WDA's
+  # error, and an accepted rotation counts only once the app in front reports the new
+  # orientation (polled up to $SIMUI_ROTATE_TIMEOUT s, default 3; one call on a phone took 1-6 s).
+  rotate)
+    ensure_wda
+    case "${1:-}" in
+      portrait|PORTRAIT) _want=PORTRAIT ;;
+      landscape|landscape-left|LANDSCAPE) _want=LANDSCAPE ;;
+      landscape-right|UIA_DEVICE_ORIENTATION_LANDSCAPERIGHT) _want=UIA_DEVICE_ORIENTATION_LANDSCAPERIGHT ;;
+      upside-down|UIA_DEVICE_ORIENTATION_PORTRAIT_UPSIDEDOWN) _want=UIA_DEVICE_ORIENTATION_PORTRAIT_UPSIDEDOWN ;;
+      *) echo "usage: rotate portrait|landscape|landscape-right|upside-down" >&2; exit 2 ;;
+    esac
+    _rt="${SIMUI_ROTATE_TIMEOUT:-3}"; need_num SIMUI_ROTATE_TIMEOUT "$_rt"
+    session
+    _t0="$(python3 -c 'import time; print(time.time())')"
+    wda_post "/session/$_MEMO_SID/orientation" "{\"orientation\":\"$_want\"}"
+    _got=""
+    while :; do
+      _got="$(wda_get "/session/$_MEMO_SID/orientation" | python3 -c '
+import sys, json
+try:
+    v = json.load(sys.stdin).get("value")
+    print(v if isinstance(v, str) else "")
+except Exception:
+    pass' 2>/dev/null || true)"
+      [ "$_got" = "$_want" ] && break
+      _el="$(python3 -c "import time; print('%.1f' % (time.time() - $_t0))")"
+      if python3 -c "import sys; sys.exit(0 if $_el >= $_rt else 1)"; then
+        echo "ERROR: WebDriverAgent accepted the rotation to $_want, but after ${_el}s the app in front still reports '${_got:-nothing}'." >&2
+        echo "  The rotation did not happen as far as the app is concerned - its orientation lock may not allow $_want." >&2
+        exit 1
+      fi
+      sleep 0.2
+    done
+    echo "rotated to $_want (app reports it after $(python3 -c "import time; print('%.1f' % (time.time() - $_t0))")s)"
     ;;
 
   # Alerts arrive on their own schedule and QUEUE UP. A single read a few seconds
@@ -901,7 +1007,7 @@ print(v)'
         ;;
       buttons)
         if ! alert_text "$sid" >/dev/null; then echo "no alert on screen" >&2; exit 1; fi
-        curl -s -m 10 "$WDA/session/$sid/wda/alert/buttons" | python3 -c '
+        wda_get "/session/$sid/wda/alert/buttons" | python3 -c '
 import sys, json
 v = json.load(sys.stdin).get("value")
 if not isinstance(v, list):

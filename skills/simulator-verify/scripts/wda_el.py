@@ -50,7 +50,7 @@ class Wda:
     def __init__(self, port, sid):
         self.root = f"http://localhost:{port}"
         self.sid = sid
-        self.own = None         # a session this process created and must delete
+        self.own = None         # a session this process created (kept, never deleted)
 
     @property
     def base(self):
@@ -97,8 +97,9 @@ class Wda:
         return v
 
     def close(self):
-        if self.own:
-            self.raw("DELETE", f"{self.root}/session/{self.own}", timeout=10)
+        # A session is never deleted: other commands joined it, and a delete voided them
+        # all at once (sim-ui.sh keeps its sessions for the same reason, 2026-12-04).
+        pass
 
     def find(self, ident):
         v = self.call("POST", "/elements", {"using": "accessibility id", "value": ident})

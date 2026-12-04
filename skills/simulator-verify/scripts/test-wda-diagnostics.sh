@@ -73,11 +73,27 @@ cat > "$BIN/curl" <<'EOF'
 #!/bin/bash
 url="${@: -1}"; for a in "$@"; do case "$a" in http://*) url="$a" ;; esac; done
 port="$(printf '%s\n' "$url" | sed -nE 's#http://localhost:([0-9]+).*#\1#p')"
+post=""; case " $* " in *" -X POST "*) post=1 ;; esac
+del=""; case " $* " in *" -X DELETE "*) del=1 ;; esac
+[ -n "${FX_CALLS:-}" ] && echo "${post:+POST }${del:+DELETE }$url" >> "$FX_CALLS"
 for l in $FX_LISTEN; do
   [ "${l%%:*}" = "$port" ] || continue
+  # FX_STATUS_SID: the session WDA holds now (a file, so a case can change it mid-run).
+  # FX_VOID: a file listing session ids WDA has forgotten ("invalid session id").
+  sid="$(printf '%s\n' "$url" | sed -nE 's#.*/session/([^/]+)/.*#\1#p')"
+  if [ -n "$post" ] && [ -n "$sid" ] && [ -n "${FX_SWAP:-}" ] && [ -f "$FX_SWAP" ]; then
+    rm -f "$FX_SWAP"; echo "$sid" >> "$FX_VOID"; echo S10 > "$FX_STATUS_SID"
+  fi
+  if [ -n "$sid" ] && [ -n "${FX_VOID:-}" ] && grep -qx "$sid" "$FX_VOID" 2>/dev/null; then
+    echo '{"value":{"error":"invalid session id","message":"Session does not exist"},"sessionId":null}'; exit 0
+  fi
   case "$url" in
-    */status) echo '{"value":{"ready":true}}' ;;
+    */status) cur=""; [ -n "${FX_STATUS_SID:-}" ] && cur="$(cat "$FX_STATUS_SID" 2>/dev/null)"
+              if [ -n "$cur" ]; then echo "{\"value\":{\"ready\":true},\"sessionId\":\"$cur\"}"; else echo '{"value":{"ready":true},"sessionId":null}'; fi ;;
     */session) echo '{"value":{"sessionId":"S1"}}' ;;
+    */orientation)
+      if [ -n "$post" ]; then echo "${FX_ROTATE_RESP:-{\"value\":null\}}"
+      else echo "{\"value\":\"${FX_ORIENT:-PORTRAIT}\"}"; fi ;;
     */wda/activeAppInfo) if [ -n "${FX_APPINFO:-}" ]; then echo "$FX_APPINFO"; else echo '{"value":{}}'; fi ;;
     */source*) echo '{"value":{"type":"XCUIElementTypeApplication","label":"Home","rect":{"x":0,"y":0,"width":402,"height":874},"isVisible":"1","children":[{"type":"XCUIElementTypeIcon","label":"Maps","rect":{"x":20,"y":80,"width":64,"height":64},"isVisible":"1"}]}}' ;;
     *) echo '{"value":{}}' ;;
@@ -213,6 +229,51 @@ case_ hot_no_bundle_id_says_so 0 "WARN: no bundle id in .*noid-repo/\.simulator-
 FX_INSTALL=installed FX_LISTEN="8107:$TARGET" FX_APPINFO="$HOT_APP" FX_LSTART="" \
 case_ hot_process_gone_is_quiet 0 "^tapped 100,100$" "WARN: .*source file" -- \
   env SIM_UDID=$TARGET WDA_PORT=8107 SIMUI_REPO="$HOT" "$S" tap 100 100
+
+# rotate: WDA's refusal and an app that does not follow both end the command with exit 1.
+FX_INSTALL=installed FX_LISTEN="8107:$TARGET" FX_ORIENT=LANDSCAPE \
+case_ rotate_ok 0 "^rotated to LANDSCAPE \(app reports it after" "ERROR" -- \
+  env SIM_UDID=$TARGET WDA_PORT=8107 "$S" rotate landscape
+FX_INSTALL=installed FX_LISTEN="8107:$TARGET" FX_ROTATE_RESP='{"value":{"error":"unknown error","message":"Unable To Rotate Device"}}' \
+case_ rotate_refused 1 "refused POST /session/S1/orientation.*|Unable To Rotate Device" "^rotated" -- \
+  env SIM_UDID=$TARGET WDA_PORT=8107 "$S" rotate landscape
+FX_INSTALL=installed FX_LISTEN="8107:$TARGET" FX_ORIENT=PORTRAIT \
+case_ rotate_not_followed 1 "accepted the rotation to LANDSCAPE, but after .*s the app in front still reports 'PORTRAIT'" "^rotated" -- \
+  env SIM_UDID=$TARGET WDA_PORT=8107 SIMUI_ROTATE_TIMEOUT=0.3 "$S" rotate landscape
+FX_INSTALL=installed FX_LISTEN="8107:$TARGET" \
+case_ rotate_bad_arg 2 "usage: rotate" "" -- \
+  env SIM_UDID=$TARGET WDA_PORT=8107 "$S" rotate sideways
+
+# Sessions: join the one WDA holds, never delete one (it voided every joiner), and re-send a
+# request once when another client replaced the session under it.
+echo S9 > "$FX/status-sid"; : > "$FX/calls"
+FX_INSTALL=installed FX_LISTEN="8107:$TARGET" FX_STATUS_SID="$FX/status-sid" FX_CALLS="$FX/calls" \
+case_ session_joins_existing 0 "^tapped 100,100$" "" -- \
+  env SIM_UDID=$TARGET WDA_PORT=8107 "$S" tap 100 100
+if grep -q 'session/S9/actions' "$FX/calls" && ! grep -qE '^POST .*/session$|^DELETE ' "$FX/calls"; then
+  echo "PASS session_joined_not_created_not_deleted"; else echo "FAIL session_joined_not_created_not_deleted"; sed 's/^/    | /' "$FX/calls"; FAILS=$((FAILS + 1)); fi
+: > "$FX/status-sid"; : > "$FX/calls"
+FX_INSTALL=installed FX_LISTEN="8107:$TARGET" FX_STATUS_SID="$FX/status-sid" FX_CALLS="$FX/calls" \
+case_ session_created_when_none 0 "^tapped 100,100$" "" -- \
+  env SIM_UDID=$TARGET WDA_PORT=8107 "$S" tap 100 100
+if grep -qE '^POST .*/session$' "$FX/calls" && ! grep -q '^DELETE ' "$FX/calls"; then
+  echo "PASS session_created_and_kept_for_the_next_command"; else echo "FAIL session_created_and_kept_for_the_next_command"; sed 's/^/    | /' "$FX/calls"; FAILS=$((FAILS + 1)); fi
+# Another client replaces the joined S9 with S10 right before the tap: it goes out again on S10.
+printf 'S9\n' > "$FX/status-sid"; : > "$FX/void"; touch "$FX/swap"; : > "$FX/calls"
+FX_INSTALL=installed FX_LISTEN="8107:$TARGET" FX_STATUS_SID="$FX/status-sid" FX_VOID="$FX/void" FX_SWAP="$FX/swap" FX_CALLS="$FX/calls" \
+case_ session_replaced_resends 0 "NOTE: another WebDriverAgent client replaced the session - re-sent POST /actions on S10" "ERROR" -- \
+  env SIM_UDID=$TARGET WDA_PORT=8107 "$S" tap 100 100
+if grep -q '^POST .*/session/S10/actions' "$FX/calls"; then echo "PASS session_resent_on_new"; else echo "FAIL session_resent_on_new"; sed 's/^/    | /' "$FX/calls"; FAILS=$((FAILS + 1)); fi
+# WDA still names the dead session: a fresh one is created instead of re-sending to the dead one.
+printf 'S9\n' > "$FX/status-sid"; printf 'S9\n' > "$FX/void"
+FX_INSTALL=installed FX_LISTEN="8107:$TARGET" FX_STATUS_SID="$FX/status-sid" FX_VOID="$FX/void" \
+case_ session_named_but_dead_creates 0 "^tapped 100,100$" "ERROR" -- \
+  env SIM_UDID=$TARGET WDA_PORT=8107 "$S" tap 100 100
+# Every session keeps dying: an error that names the cause, never "tapped".
+printf 'S9\n' > "$FX/status-sid"; printf 'S9\nS1\n' > "$FX/void"
+FX_INSTALL=installed FX_LISTEN="8107:$TARGET" FX_STATUS_SID="$FX/status-sid" FX_VOID="$FX/void" \
+case_ session_keeps_dying_errors 1 "Another client keeps replacing the one session WDA holds" "^tapped" -- \
+  env SIM_UDID=$TARGET WDA_PORT=8107 "$S" tap 100 100
 
 FX_INSTALL=absent FX_LISTEN="" FX_ROOT="$FX/empty" \
 case_ gate_no_source 1 "WDA NOT READY on $TARGET: no usable runner bundle to install" "WDA READY" -- \
