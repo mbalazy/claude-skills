@@ -364,7 +364,42 @@ except Exception: pass' "$APPS_JSON")"
   rm -f "$APPS_JSON"
   [[ -n "$APP" ]] || verdict DEAD "$BUNDLE_ID is not installed on iPhone $UDID"
   note "app:     $APP (on the phone)"
+  # A RELEASE build on the phone has no Metro to carry a marker. release-build.sh records
+  # the tree it built and the bundle container the phone gave that install; every install
+  # gets a new container (measured 2026-12-04), so the same path = still that install.
+  REL_REC="$(nv_record_path "$REPO" 2>/dev/null)-release-$UDID"
+  if [[ -f "$REL_REC" && "$(nv_record_get "$REL_REC" app_id)" == "$BUNDLE_ID" ]]; then
+    REL_AT="$(date -r "$(nv_record_get "$REL_REC" installed_at)" '+%Y-%m-%d %H:%M' 2>/dev/null)"
+    if [[ "$(nv_record_get "$REL_REC" container)" == "$APP" ]]; then
+      note "release: the Release build release-build.sh installed at $REL_AT (main.jsbundle $(nv_record_get "$REL_REC" jsbundle_sha | cut -c1-12), built at $(nv_record_get "$REL_REC" head))"
+      FP_NOW="$(nv_fingerprint "$REPO")"
+      if [[ "$FP_NOW" != "$(nv_record_get "$REL_REC" fingerprint)" ]]; then
+        note "tree:    fingerprint now ${FP_NOW:0:12}, built from $(nv_record_get "$REL_REC" fingerprint | cut -c1-12)"
+        verdict DEAD "the phone runs a Release build of this checkout as it was at $REL_AT - the tree has changed since, and its JS is frozen inside the app. Rebuild: release-build.sh --udid $UDID"
+      fi
+      xcrun devicectl device process launch --terminate-existing --device "$UDID" "$BUNDLE_ID" >/dev/null 2>&1 \
+        || verdict DEAD "the Release build is the right one, but devicectl could not launch $BUNDLE_ID on $UDID"
+      _s=0; _pid=""
+      for _ in 1 2 3 4 5; do _pid="$(device_app_pid)"; [[ -n "$_pid" ]] && break; sleep 1; done
+      while [[ -n "$_pid" ]] && (( _s < SETTLE )); do sleep 1; _s=$((_s + 1)); _pid="$(device_app_pid)"; done
+      if [[ -z "$_pid" ]]; then
+        note "settle:  the app process is gone ${_s}s after the launch"
+        verdict DEAD "the Release build of this tree is installed, but the app DIED within ${SETTLE}s of its launch. Read the crash on the phone (Settings > Privacy & Security > Analytics Data)."
+      fi
+      note "settle:  the app stayed alive ${SETTLE}s after a clean launch"
+      note "         JS is the main.jsbundle embedded at build time - no Metro, a JS edit needs a rebuild"
+      echo
+      echo "----------------------------------------------------------------"
+      echo "RIG OK - the phone runs a Release build of $REPO as it is now"
+      echo "  installed $REL_AT by release-build.sh; native and JS both frozen at that build"
+      echo "----------------------------------------------------------------"
+      printf '  %s\n' "${NOTES[@]}"
+      exit 0
+    fi
+    note "release: a Release install recorded at $REL_AT is no longer on the phone (another install replaced it) - checking it as a Debug build"
+  fi
   note "jsbundle: not checkable on a device - a Release build (embedded main.jsbundle) would show as 'never ran your code'"
+  note "         (a Release build installed by release-build.sh is checked by its record instead)"
 else
   APP="$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" app 2>/dev/null)"
   if [[ -z "$APP" || ! -d "$APP" ]]; then

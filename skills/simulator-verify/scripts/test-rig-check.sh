@@ -28,7 +28,7 @@ trap cleanup EXIT
 # --- a copy of the skill whose log reader is a stub -------------------------------------
 mkdir -p "$T/skill/scripts" "$T/bin" "$T/home"
 cp "$HERE/rig-check.sh" "$HERE/android-rig-check.sh" "$HERE/android-lib.sh" "$HERE/android_prefs.py" \
-   "$HERE/native-build.sh" "$HERE/native-rig-check.sh" "$HERE/read-rn-logs-cdp.py" "$T/skill/scripts/"
+   "$HERE/native-build.sh" "$HERE/native-rig-check.sh" "$HERE/read-rn-logs-cdp.py" "$HERE/release-build.sh" "$T/skill/scripts/"
 [[ -d "$SKILL/lib" ]] && cp -R "$SKILL/lib" "$T/skill/lib"
 [[ -d "$SKILL/references" ]] && cp -R "$SKILL/references" "$T/skill/references"
 cat > "$T/skill/scripts/read-rn-logs.sh" <<'EOF'
@@ -364,6 +364,32 @@ else
   metro_case "sim: alone on its Metro - no shared warning" 0 "RIG OK" "shared Metro" "[$DEMO_T]" --timeout 6 --settle 1
   kill "$APP_PID" 2>/dev/null; APP_PID=""
 fi
+CASE_ENV=(); CASE_NOT=""
+
+# ============================================ Release build on a phone (release-build.sh)
+# The stub phone's app lives at /private/var/containers/Bundle/Application/X/Demo.app/.
+RR="$(mkrepo index.js)"; config "$RR" "$OK_ID"
+REL_BUILD='mkdir -p out/Demo.app && echo "var js=1" > out/Demo.app/main.jsbundle && plutil -create xml1 out/Demo.app/Info.plist && plutil -insert CFBundleIdentifier -string com.example.app out/Demo.app/Info.plist'
+printf 'out/\n' > "$RR/.gitignore"; git -C "$RR" add .gitignore >/dev/null; git -C "$RR" -c user.name=t -c user.email=t@example.com commit -qm ignore
+CASE_ENV=("STUB_PHONE=$PHONE")
+check "release: build, install and record" 0 "INSTALLED on $PHONE as /private/var/containers/Bundle/Application/X/Demo.app/" \
+  release-build.sh --repo "$RR" --udid "$PHONE" --app out/Demo.app --build "$REL_BUILD"
+CASE_ENV=("STUB_PHONE=$PHONE")
+check "release: rig check OK while the install and the tree are unchanged" 0 \
+  "RIG OK - the phone runs a Release build of $RR as it is now" rig-check.sh --repo "$RR" --udid "$PHONE" --settle 1
+echo "// edit" >> "$RR/index.js"
+CASE_ENV=("STUB_PHONE=$PHONE")
+CASE_NOT="RIG OK" check "release: rig check DEAD after an edit to the tree" 1 \
+  "the phone runs a Release build of this checkout as it was at .* - the tree has changed since" rig-check.sh --repo "$RR" --udid "$PHONE" --settle 1
+git -C "$RR" checkout -q -- index.js
+REC="$(git -C "$RR" rev-parse --path-format=absolute --git-dir)/simulator-verify-native-release-$PHONE"
+sed -i '' 's#^container=.*#container=/private/var/containers/Bundle/Application/OLD/Demo.app/#' "$REC"
+CASE_ENV=("STUB_PHONE=$PHONE")
+CASE_NOT="RIG OK" check "release: another install replaced the recorded one - not vouched for" 1 \
+  "a Release install recorded at .* is no longer on the phone" rig-check.sh --repo "$RR" --udid "$PHONE" --settle 1
+CASE_ENV=("STUB_PHONE=$PHONE")
+check "release: a Debug build (no main.jsbundle) is refused" 1 "NOT A FRESH RELEASE BUILD" \
+  release-build.sh --repo "$RR" --udid "$PHONE" --app out/Debug.app --build 'mkdir -p out/Debug.app'
 CASE_ENV=(); CASE_NOT=""
 
 # ================================================================ android-rig-check.sh
