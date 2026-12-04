@@ -132,7 +132,9 @@ elif [[ -z "$UDID" ]]; then
     exit 2
   fi
   UDID="$PHONES"
-elif ! connected_devices | grep -x "$UDID" >/dev/null; then
+# --stop asks nothing of the phone: a USB run whose cable was pulled is still two screens
+# on this Mac to end (2026-12-04: --stop refused exactly then, leaving the run up).
+elif [[ "$MODE" != stop ]] && ! connected_devices | grep -x "$UDID" >/dev/null; then
   echo "ERROR: $UDID is not a plugged-in physical iPhone right now:" >&2
   xcrun devicectl list devices 2>/dev/null | sed 's/^/  /' >&2
   if paired_devices | grep -x "$UDID" >/dev/null; then

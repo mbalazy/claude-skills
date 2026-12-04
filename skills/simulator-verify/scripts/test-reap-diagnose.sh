@@ -142,6 +142,13 @@ grep -q "It IS paired over the network.*--wifi" <<< "$OUT" && ok "a USB start on
 PATH="$T/wbin:$T/bin:$PATH" WDA_DEVICE_HOME="$T/home" "$HERE/wda-device.sh" "$FAKE" --wifi --stop >/dev/null 2>&1
 [[ ! -e "$T/home/wda-$FAKE.url" ]] && ok "--stop removes the recorded address" || bad "--stop left $T/home/wda-$FAKE.url"
 pkill -f "127.0.0.1\", $WPORT" 2>/dev/null
+# A USB run whose cable was pulled: the phone is only paired now, and --stop must still end
+# the two screens on this Mac (2026-12-04 it refused with "not a plugged-in physical iPhone").
+screen -dmS "iproxy-${FAKE:0:8}" sleep 120
+OUT="$(PATH="$T/wbin:$T/bin:$PATH" WDA_DEVICE_HOME="$T/home" "$HERE/wda-device.sh" "$FAKE" --stop 2>&1)"; RC=$?
+[[ "$RC" == 0 ]] && grep -q "stopped screen iproxy-${FAKE:0:8}" <<< "$OUT" && ! screen -ls 2>/dev/null | grep -q "iproxy-${FAKE:0:8}" \
+  && ok "--stop ends a USB run after the cable is pulled" || bad "--stop with the cable out: exit $RC: $OUT"
+screen -S "iproxy-${FAKE:0:8}" -X quit >/dev/null 2>&1
 
 echo
 echo "$PASS passed, $FAIL failed"
