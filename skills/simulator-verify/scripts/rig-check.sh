@@ -35,6 +35,9 @@
 #                        otherwise, because this script starts the app itself.
 #     --no-jslocation    do not add -RCT_jsLocation automatically (see below)
 #     --timeout N        seconds to wait for the marker (default 30)
+#     --settle N         after the marker: seconds the app, launched clean once more, must
+#                        stay alive before RIG OK (default 10; 0 = skip). 2026-11-20: twice
+#                        RIG OK, and the app was dead 4-15 s after the launch.
 #
 # On the relaunch trigger this script starts the app with
 # `-RCT_jsLocation localhost:<port>`, so the app comes back on the Metro that serves --repo
@@ -71,7 +74,7 @@ nv_dispatch ios "$SCRIPT_DIR/native-rig-check.sh" "$@"
 
 REPO=""; BUNDLE_ID=""; ENTRY=""; UDID="${SIM_UDID:-}"; PORT=""; PORT_EXPLICIT=""; HOST=""
 KIND="sim"
-TRIGGER="relaunch"; TIMEOUT=30; AUTO_JSLOCATION=1
+TRIGGER="relaunch"; TIMEOUT=30; AUTO_JSLOCATION=1; SETTLE=10
 LAUNCH_ARGS=()
 
 while [[ $# -gt 0 ]]; do
@@ -86,10 +89,12 @@ while [[ $# -gt 0 ]]; do
     --launch-arg)    LAUNCH_ARGS+=("$2"); shift 2 ;;
     --no-jslocation) AUTO_JSLOCATION=""; shift ;;
     --timeout)       TIMEOUT="$2"; shift 2 ;;
-    -h|--help)       sed -n '2,40p' "$0"; exit 0 ;;
+    --settle)        SETTLE="$2"; shift 2 ;;
+    -h|--help)       sed -n '2,43p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
+[[ "$SETTLE" =~ ^[0-9]+$ ]] || { echo "--settle must be whole seconds, got '$SETTLE'" >&2; exit 2; }
 
 # --- findings collected along the way, printed in the verdict block -------------------
 NOTES=()
@@ -499,6 +504,27 @@ js_startup_error() {
   printf '%s\n' "$pick" | sed -E 's/.*\[com\.facebook\.react\.log:[^]]*\] //; s/^\[runtime not ready\]: //'
 }
 
+# The error Metro answers for this entry's bundle, or nothing when it builds (or when Metro
+# does not answer at all - the verdicts above already cover a missing Metro).
+metro_bundle_error() {
+  local out code
+  out="$(mktemp -t rigcheck-bundle)"
+  code="$(curl -s -m 120 -o "$out" -w '%{http_code}' \
+    "http://localhost:$PORT/${ENTRY%.*}.bundle?platform=ios&dev=true&minify=false" 2>/dev/null)"
+  if [[ "$code" == 5* ]]; then
+    python3 -c '
+import json, sys
+raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+try:
+    v = json.loads(raw)
+    msg = v.get("message") or ""
+    print(msg.strip() or raw[:400])
+except Exception:
+    print(raw[:400])' "$out"
+  fi
+  rm -f "$out"
+}
+
 # mtime (epoch) of the app bundle's executable = when the installed binary was BUILT.
 # `simctl install` copies the product with its timestamps, so this survives the install
 # (checked: installed exec and DerivedData product carry the same second).
@@ -668,43 +694,79 @@ trap 'rm -f "$CRASH_REF" "$TAP_FILE"' EXIT INT TERM
 # after the marker RACES the app's own startup (the marker is logged by index.js before the
 # surface is up) and lands the app on a redbox - "[runtime not ready]: AppRegistryBinding::
 # startSurface failed. Global was not installed." (seen twice on 2026-09-25, iOS 27 / RN
-# 0.86) - so after a relaunch trigger the phone gets a second clean launch instead.
+# 0.86) - so after a relaunch trigger the app gets a second clean launch instead. The
+# simulator too since 2026-12-04: twice the app died 4-15 s after a green verdict, in
+# Scheduler::uiManagerDidFinishTransaction on Home, and that reload had landed 2-4 s into
+# its start (2026-11-20; the reload as the cause is suspected, not proven).
 if [[ "$KIND" == device && "$TRIGGER" == "relaunch" ]]; then
   xcrun devicectl device process launch --terminate-existing --device "$UDID" "$BUNDLE_ID" -- ${ARGS[@]+"${ARGS[@]}"} >/dev/null 2>&1
+elif [[ "$TRIGGER" == "relaunch" ]]; then
+  xcrun simctl terminate "$UDID" "$BUNDLE_ID" >/dev/null 2>&1
+  LAUNCH_OUT="$(xcrun simctl launch "$UDID" "$BUNDLE_ID" ${ARGS[@]+"${ARGS[@]}"} 2>&1)" || true
+  APP_PID=""
+  case "${LAUNCH_OUT##*: }" in
+    ''|*[!0-9]*) : ;;
+    *) APP_PID="${LAUNCH_OUT##*: }" ;;
+  esac
 else
   curl -s -m 5 "localhost:$PORT/reload" >/dev/null 2>&1
 fi
 
-if [[ -n "$FOUND" ]]; then
-  note "marker:  $MARKER seen in the app log after ${WAITED}s"
-  verdict OK ""
-fi
-
-if [[ -n "$APP_DIED" ]]; then
-  note "marker:  $MARKER never appeared - the app process is gone (checked after ${WAITED}s)"
+# crash_notes - after the app process is gone: the crash report it left, or why there is none.
+crash_notes() {
   # ReportCrash writes the .ips a second or two AFTER the process is gone, so looking once
   # at the moment of death finds nothing and makes a real crash look like an outside kill.
   # A few seconds of slack on the cutoff: -newermt wants the file STRICTLY newer, and the
   # report lands in the same second the run started, so an exact cutoff misses it every time.
-  REPORT=""
+  local REPORT="" REASON
   if [[ "$KIND" == device ]]; then
     note "crash:   a phone's crash reports stay on the phone (Settings > Privacy & Security > Analytics Data),"
     note "         or land in Xcode > Window > Devices and Simulators > View Device Logs"
-  else
+    return 0
+  fi
   for _ in $(seq 1 8); do
     REPORT="$(crash_report_since "$CRASH_REF")"
     [[ -n "$REPORT" ]] && break
     sleep 1
   done
-  fi
   if [[ -n "$REPORT" ]]; then
     REASON="$(crash_reason "$REPORT")"
     note "crash:   ${REASON:-crash report written, reason not parsed}"
     note "         $REPORT"
-  elif [[ "$KIND" != device ]]; then
+  else
     note "crash:   no crash report for $BUNDLE_ID since the launch - it may have been"
     note "         terminated from outside (another session, Simulator.app, simctl)."
   fi
+}
+
+if [[ -n "$FOUND" ]]; then
+  note "marker:  $MARKER seen in the app log after ${WAITED}s"
+  # A marker proves the tree reached the app, not that the app is up: twice the app was
+  # dead 4-15 s after RIG OK (2026-11-20), and the next batch found SpringBoard in front.
+  # So the clean launch above has to stay alive for --settle seconds first.
+  if (( SETTLE > 0 )); then
+    sleep 1
+    if ! app_alive; then
+      sleep 2   # a launch can take a moment to show up
+    fi
+    _s=0; _died=""
+    while (( _s < SETTLE )); do
+      app_alive || { _died=1; break; }
+      sleep 1; _s=$((_s + 1))
+    done
+    if [[ -n "$_died" ]]; then
+      note "settle:  the app process is gone ${_s}s after the clean launch that followed the marker"
+      crash_notes
+      verdict DEAD "your code reached the app, but the app DIED within ${SETTLE}s of the clean launch after the check - nothing can be driven on it. A crash at start is a finding: read the crash before anything else."
+    fi
+    note "settle:  the app stayed alive ${SETTLE}s after a clean launch"
+  fi
+  verdict OK ""
+fi
+
+if [[ -n "$APP_DIED" ]]; then
+  note "marker:  $MARKER never appeared - the app process is gone (checked after ${WAITED}s)"
+  crash_notes
   verdict DEAD "the app TERMINATED instead of running your code - this is not a rig problem to debug through the log. If it aborts natively, suspect a JS/native version skew first: pure JS/TS changes cannot abort natively, so reinstall node_modules and rebuild the app before blaming the branch."
 fi
 
@@ -716,6 +778,25 @@ elif [[ -n "$WEDGED_METRO" && -z "$METRO_FOR_REPO" ]]; then
 elif [[ -z "$METRO_FOR_REPO" ]]; then
   verdict DEAD "the app never ran your code - no Metro is serving $REPO. Start one on the port the app expects (:$PORT)."
 else
+  # Metro's own answer for the bundle, asked only on this dead path (a full bundle build).
+  # 2026-11-23: after an npm ci the app showed a redbox "... main module field could not be
+  # resolved (.../node_modules/<pkg>/index.js)" while that file was on disk - watchman's
+  # crawl predated the npm ci, so Metro's file map lacked it, and --reset-cache does not
+  # reset watchman. A resolution error that names a file which DOES exist is that case.
+  BUNDLE_ERR="$(metro_bundle_error)"
+  if [[ -n "$BUNDLE_ERR" ]]; then
+    note "metro:   the bundle does not build: $(printf '%s' "$BUNDLE_ERR" | head -1 | cut -c1-300)"
+    ONDISK=""
+    while read -r f; do
+      [[ -n "$f" && -e "$f" ]] && { ONDISK="$f"; break; }
+    done < <(printf '%s\n' "$BUNDLE_ERR" | grep -oE '/[^ `"(),]+' | sed -E 's/[.:]$//')
+    if [[ -n "$ONDISK" ]]; then
+      WROOT="$(watchman watch-project "$REPO" 2>/dev/null | python3 -c 'import sys,json; print(json.load(sys.stdin).get("watch",""))' 2>/dev/null)"
+      note "         it cannot resolve $ONDISK, which IS on disk - Metro's file map is stale."
+      verdict DEAD "Metro cannot see a file that is on disk ($ONDISK): watchman's view of the tree is stale (typically an npm ci or a branch switch under a long-lived watch). Run: watchman watch-del ${WROOT:-$REPO}, restart Metro, re-run. --reset-cache alone does not reset watchman."
+    fi
+    verdict DEAD "Metro cannot build the bundle for $ENTRY (see metro above) - fix that error; the app has nothing to run."
+  fi
   JS_ERR="$(js_startup_error)"
   if [[ -n "$JS_ERR" ]]; then
     note "js-error: $JS_ERR"

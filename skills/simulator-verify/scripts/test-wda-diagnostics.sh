@@ -46,6 +46,17 @@ case "$1 ${2:-} ${3:-}" in
   launch*) [ -n "${FX_LAUNCH_OUT:-}" ] && echo "$FX_LAUNCH_OUT" >&2; exit "${FX_LAUNCH_RC:-0}" ;;
   install*) exit 0 ;;
   getenv*) exit 1 ;;
+  # io <udid> recordVideo ... <out>: FX_REC=busy = the slot is taken; else record until SIGINT
+  io*) out="${@: -1}"
+       if [ "${FX_REC:-}" = busy ]; then echo "The operation couldn't be completed. A recording is already in progress" >&2; exit 16; fi
+       # python, not a bash trap: a background job of a script starts with SIGINT ignored, and
+       # bash cannot trap a signal ignored on entry (simctl itself installs its own handler).
+       exec python3 -c 'import signal, sys, time
+def stop(*_):
+    if sys.argv[2] != "empty": open(sys.argv[1], "w").write("video")
+    sys.exit(0)
+signal.signal(signal.SIGINT, stop)
+while True: time.sleep(0.1)' "$out" "${FX_REC:-}" ;;
   *) echo "xcrun stub: unhandled: simctl $*" >&2; exit 99 ;;
 esac
 EOF
@@ -282,6 +293,31 @@ case_ location_refuses_phone 2 "location is simulator-only" "holding" -- \
 FX_INSTALL=installed FX_LISTEN="" \
 case_ location_bad_coords 2 "usage: location still LAT LON" "holding" -- \
   env SIM_UDID=$TARGET SIMUI_CACHE_DIR="$FX/cache" "$S" location still north 21.0
+
+# record: a stop proves the file, a taken slot is named with the reboot that frees it.
+REC="env SIM_UDID=$TARGET SIMUI_CACHE_DIR=$FX/rec-cache"
+cat > "$BIN/sleep" <<'EOS'
+#!/bin/bash
+exec /bin/sleep "$@"
+EOS
+chmod +x "$BIN/sleep"
+FX_INSTALL=installed FX_LISTEN="" \
+case_ record_stop_without_start 1 "no recording of $TARGET is running" "^recorded" -- $REC "$S" record stop
+FX_INSTALL=installed FX_LISTEN="" \
+case_ record_bad_out 2 "usage: record start OUT.mov" "" -- $REC "$S" record start /tmp/x.txt
+FX_INSTALL=installed FX_LISTEN="" FX_REC=busy \
+case_ record_slot_taken 1 "recording slot is taken.*|xcrun simctl shutdown $TARGET && xcrun simctl boot $TARGET" "^recording" -- $REC "$S" record start "$FX/r1.mov"
+FX_INSTALL=installed FX_LISTEN="" \
+case_ record_start 0 "^recording $TARGET to $FX/r2.mov" "" -- $REC "$S" record start "$FX/r2.mov"
+FX_INSTALL=installed FX_LISTEN="" \
+case_ record_second_start_refused 1 "a recording of $TARGET already runs" "" -- $REC "$S" record start "$FX/r3.mov"
+FX_INSTALL=installed FX_LISTEN="" \
+case_ record_stop_lists_file 0 "^recorded $FX/r2.mov \(0 KiB" "ERROR" -- $REC "$S" record stop
+FX_INSTALL=installed FX_LISTEN="" FX_REC=empty \
+case_ record_start_empty 0 "^recording" "" -- $REC "$S" record start "$FX/r4.mov"
+FX_INSTALL=installed FX_LISTEN="" \
+case_ record_stop_without_file_fails 1 "left no non-empty file at $FX/r4.mov" "^recorded" -- $REC "$S" record stop
+printf '#!/bin/bash\nexit 0\n' > "$BIN/sleep"; chmod +x "$BIN/sleep"
 
 FX_INSTALL=absent FX_LISTEN="" FX_ROOT="$FX/empty" \
 case_ gate_no_source 1 "WDA NOT READY on $TARGET: no usable runner bundle to install" "WDA READY" -- \

@@ -63,7 +63,9 @@ case "$1" in
   get_app_container) [[ -n "${STUB_APP_UDID:-}" && "$2" != "$STUB_APP_UDID" ]] && exit 2
                      [[ -n "${STUB_APP:-}" ]] && echo "$STUB_APP" || exit 2 ;;
   terminate) ;;
-  launch) echo "$3: ${STUB_PID:-}" ;;
+  # STUB_RELAUNCH_PID: what the SECOND launch (rig-check's clean one after the marker) answers
+  launch) n="$TMPDIR/stub-launches"; c="$(cat "$n" 2>/dev/null || echo 0)"; echo $((c + 1)) > "$n"
+          if [[ -n "${STUB_RELAUNCH_PID:-}" && "$c" -ge 1 ]]; then echo "$3: $STUB_RELAUNCH_PID"; else echo "$3: ${STUB_PID:-}"; fi ;;
   spawn) ;;
 esac
 exit 0
@@ -86,6 +88,11 @@ cat > "$T/bin/curl" <<'EOF'
 #!/bin/bash
 [[ -n "${STUB_REAL_CURL:-}" ]] && exec /usr/bin/curl "$@"
 case "$*" in *"/status"*) echo "${STUB_STATUS:-packager-status:running}" ;; esac
+# STUB_BUNDLE_BODY: Metro answers the bundle request with a 500 and this body
+if [[ "$*" == *".bundle?"* && -n "${STUB_BUNDLE_BODY:-}" ]]; then
+  out=""; prev=""; for a in "$@"; do [[ "$prev" == -o ]] && out="$a"; prev="$a"; done
+  [[ -n "$out" ]] && printf '%s' "$STUB_BUNDLE_BODY" > "$out"; printf '500'
+fi
 exit 0
 EOF
 cat > "$T/bin/adb" <<'EOF'
@@ -214,7 +221,8 @@ happy() {
   local name="$1" repo="$2" entry="$3"; shift 3
   CASE_ENV=("STUB_BOOTED=    Demo Sim ($SIM_A) (Booted)" "STUB_APP=$T/app/Demo.app" "STUB_METRO_PORT=8081"
             "STUB_METRO_CWD=$repo" "STUB_PID=$APP_PID" "STUB_LOGS_MARKER=1" "STUB_ENTRY_FILE=$repo/$entry")
-  check "$name" 0 "RIG OK - the app is running code from $repo" rig-check.sh --repo "$repo" --timeout 6 "$@"
+  rm -f "$T/stub-launches"
+  check "$name" 0 "RIG OK - the app is running code from $repo" rig-check.sh --repo "$repo" --timeout 6 --settle 1 "$@"
   if grep -q RIGCHECK_ "$repo/$entry"; then
     FAIL=$((FAIL + 1)); echo "FAIL  $name: the marker stayed in $entry"
   else
@@ -243,7 +251,37 @@ WT="$(cd "$T/wt" && pwd -P)"
 CASE_ENV=("STUB_BOOTED=    Demo Sim ($SIM_A) (Booted)" "STUB_APP=$T/app/Demo.app" "STUB_METRO_PORT=8081"
           "STUB_METRO_CWD=$WT" "STUB_PID=$APP_PID" "STUB_LOGS_MARKER=1" "STUB_ENTRY_FILE=$WT/index.js")
 check "ios: worktree reads the main worktree's config" 0 \
-  "read from main worktree" rig-check.sh --repo "$WT" --timeout 6
+  "read from main worktree" rig-check.sh --repo "$WT" --timeout 6 --settle 1
+
+# The marker is seen, but the clean launch after it dies at once: never RIG OK (2026-11-20).
+rm -f "$T/stub-launches"
+CASE_ENV=("STUB_BOOTED=    Demo Sim ($SIM_A) (Booted)" "STUB_APP=$T/app/Demo.app" "STUB_METRO_PORT=8081"
+          "STUB_METRO_CWD=$R" "STUB_PID=$APP_PID" "STUB_RELAUNCH_PID=999999" "STUB_LOGS_MARKER=1" "STUB_ENTRY_FILE=$R/index.js")
+CASE_NOT="RIG OK" check "ios: app dies after the clean launch that follows the marker" 1 \
+  "RIG DEAD: your code reached the app, but the app DIED within 3s" rig-check.sh --repo "$R" --timeout 6 --settle 3
+CASE_NOT=""
+rm -f "$T/stub-launches"
+CASE_ENV=("STUB_BOOTED=    Demo Sim ($SIM_A) (Booted)" "STUB_APP=$T/app/Demo.app" "STUB_METRO_PORT=8081"
+          "STUB_METRO_CWD=$R" "STUB_PID=$APP_PID" "STUB_LOGS_MARKER=1" "STUB_ENTRY_FILE=$R/index.js")
+check "ios: settle names how long the app stayed up" 0 \
+  "settle:  the app stayed alive 2s after a clean launch" rig-check.sh --repo "$R" --timeout 6 --settle 2
+check "ios: --settle must be a number" 2 "--settle must be whole seconds" rig-check.sh --repo "$R" --settle soon
+
+# Metro cannot build the bundle: a resolution error naming a file that IS on disk is a stale
+# watchman crawl (2026-11-23), one naming a missing file is just the error.
+mkdir -p "$R/node_modules/lottie"; echo "module.exports = 1;" > "$R/node_modules/lottie/index.js"
+rm -f "$T/stub-launches"
+CASE_ENV=("STUB_BOOTED=    Demo Sim ($SIM_A) (Booted)" "STUB_APP=$T/app/Demo.app" "STUB_METRO_PORT=8081"
+          "STUB_METRO_CWD=$R" "STUB_PID=$APP_PID"
+          "STUB_BUNDLE_BODY={\"type\":\"UnableToResolveError\",\"message\":\"While trying to resolve module lottie from file $R/App.tsx, the package $R/node_modules/lottie/package.json was successfully found. However, this package itself specifies a main module field that could not be resolved ($R/node_modules/lottie/index.js. Indeed, none of these files exist)\"}")
+check "ios: bundle error on a file that is on disk = stale watchman" 1 \
+  "watchman's view of the tree is stale.*watchman watch-del" rig-check.sh --repo "$R" --timeout 2
+CASE_ENV=("STUB_BOOTED=    Demo Sim ($SIM_A) (Booted)" "STUB_APP=$T/app/Demo.app" "STUB_METRO_PORT=8081"
+          "STUB_METRO_CWD=$R" "STUB_PID=$APP_PID"
+          "STUB_BUNDLE_BODY={\"type\":\"UnableToResolveError\",\"message\":\"Unable to resolve module ./Missing from $R/App.tsx: $R/Missing could not be found\"}")
+CASE_NOT="watchman" check "ios: bundle error on a missing file = just the error" 1 \
+  "RIG DEAD: Metro cannot build the bundle for index.js" rig-check.sh --repo "$R" --timeout 2
+CASE_NOT=""
 kill "$APP_PID" 2>/dev/null; APP_PID=""
 
 # ============================================== rig-check.sh: who else is on this Metro
@@ -313,17 +351,17 @@ else
   CASE_ENV=("STUB_PHONE=$PHONE")
   metro_case "phone: on Metro with a simulator - OK, and the simulator is named as sharing it" 0 \
     "WARN:    shared Metro :[0-9]+ - also attached: iPhone 17 Pro \(com\.example\.app\)" "" "[$SIM_T,$PHONE_T]" \
-    --udid "$PHONE" --host 127.0.0.1 --timeout 6
+    --udid "$PHONE" --host 127.0.0.1 --timeout 6 --settle 1
   CASE_ENV=("STUB_PHONE=$PHONE")
   metro_case "phone: alone on its Metro - OK, no shared warning" 0 \
-    "RIG OK" "shared Metro" "[$PHONE_T]" --udid "$PHONE" --host 127.0.0.1 --timeout 6
+    "RIG OK" "shared Metro" "[$PHONE_T]" --udid "$PHONE" --host 127.0.0.1 --timeout 6 --settle 1
 
   sleep 120 & APP_PID=$!
   CASE_ENV=("STUB_BOOTED=    Demo Sim ($SIM_A) (Booted)" "STUB_APP=$T/app/Demo.app" "STUB_PID=$APP_PID" "STUB_LOGS_MARKER=1")
   metro_case "sim: a phone on the same Metro is named as sharing it" 0 \
-    "WARN:    shared Metro :[0-9]+ - also attached: iPhone \(com\.example\.app\)" "also attached: .*Demo Sim" "[$DEMO_T,$PHONE_T]" --timeout 6
+    "WARN:    shared Metro :[0-9]+ - also attached: iPhone \(com\.example\.app\)" "also attached: .*Demo Sim" "[$DEMO_T,$PHONE_T]" --timeout 6 --settle 1
   CASE_ENV=("STUB_BOOTED=    Demo Sim ($SIM_A) (Booted)" "STUB_APP=$T/app/Demo.app" "STUB_PID=$APP_PID" "STUB_LOGS_MARKER=1")
-  metro_case "sim: alone on its Metro - no shared warning" 0 "RIG OK" "shared Metro" "[$DEMO_T]" --timeout 6
+  metro_case "sim: alone on its Metro - no shared warning" 0 "RIG OK" "shared Metro" "[$DEMO_T]" --timeout 6 --settle 1
   kill "$APP_PID" 2>/dev/null; APP_PID=""
 fi
 CASE_ENV=(); CASE_NOT=""

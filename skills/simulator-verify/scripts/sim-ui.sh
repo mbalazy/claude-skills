@@ -41,6 +41,8 @@
 #   sim-ui.sh devices                       # booted simulators
 #   sim-ui.sh waitfor REGEX [--timeout S] [--all]   # poll the tree until it matches (beats a fixed sleep)
 #   sim-ui.sh wait [SECONDS]                # plain pause, for use inside `do`
+#   sim-ui.sh record start OUT.mov | record stop   # screen video, simulator or phone (video only);
+#                                           #  stop lists the files and fails when none has content
 #   sim-ui.sh location still LAT LON [--jitter M] | location stop
 #                                           # simulator only: hold a position (alternates M metres, default 1.1,
 #                                           #  because identical fixes never arrive); stop also clears it
@@ -1140,6 +1142,107 @@ print(json.dumps(v, ensure_ascii=False))'
         eval "dispatch $_step"
       fi
     done
+    ;;
+
+  # Screen recording, simulator or phone, with a stop that proves the file exists.
+  # Simulator: `simctl io recordVideo` in the background. A recorder that dies WITHOUT its
+  # SIGINT (kill -9, a killed parent) keeps the simulator's one recording slot: every later
+  # recordVideo fails "A recording is already in progress" with no recorder process left,
+  # and only a shutdown + boot of that simulator frees it (both verified 2026-12-04). A bash
+  # `wait` meant for other background jobs also waited on a recorder (2026-12-03, a 10-minute
+  # stall and a 1.6 GB file); here the recorder belongs to no batch.
+  # Phone: ios-screen-record.swift over USB (video only - no audio track, so nothing plays
+  # on the Mac), one file per segment because iOS ends a recording when the screen rotates.
+  # Not `devicectl capture screenshot` in a loop: ~1 s a frame, and WDA taps landed 5-10 s
+  # late while it ran. A static screen writes no frames, so a file's duration ends at its
+  # last change, not at the stop.
+  record)
+    _dev="$(udid)"; mkdir -p "$SIMUI_CACHE_DIR"; _rf="$SIMUI_CACHE_DIR/record-$_dev"
+    _ralive() { [ -f "$_rf.pid" ] && kill -0 "$(cat "$_rf.pid")" 2>/dev/null; }
+    _rfiles() { if [ "$(cat "$_rf.kind" 2>/dev/null)" = device ]; then ls "${1%.*}"-[0-9][0-9].mov 2>/dev/null; else ls "$1" 2>/dev/null; fi; }
+    case "${1:-}" in
+      start)
+        _out="${2:-}"
+        case "$_out" in *.mov|*.mp4) ;; *) echo "usage: record start OUT.mov   |   record stop" >&2; exit 2 ;; esac
+        case "$_out" in /*) ;; *) _out="$PWD/$_out" ;; esac
+        if _ralive; then echo "ERROR: a recording of $_dev already runs (pid $(cat "$_rf.pid"), $(cat "$_rf.out")) - record stop first." >&2; exit 1; fi
+        mkdir -p "$(dirname "$_out")"
+        : > "$_rf.log"
+        if [ "$(kind)" = device ]; then
+          _bin="$SIMUI_CACHE_DIR/ios-screen-record"
+          if [ ! -x "$_bin" ] || [ "$HERE/ios-screen-record.swift" -nt "$_bin" ]; then
+            echo "building the phone recorder (once, ~1 min)..." >&2
+            swiftc -O -o "$_bin" "$HERE/ios-screen-record.swift" >"$_rf.log" 2>&1 || {
+              echo "ERROR: could not build $HERE/ios-screen-record.swift:" >&2; tail -5 "$_rf.log" >&2; exit 1; }
+          fi
+          _name="$(xcrun devicectl list devices 2>/dev/null | grep -F "$_dev" | sed -E 's/  +.*//' | head -1)"
+          rm -f "${_out%.*}"-[0-9][0-9].mov
+          nohup "$_bin" "$_dev" "$_out" "$_name" >"$_rf.log" 2>&1 &
+          echo $! > "$_rf.pid"; echo device > "$_rf.kind"; echo "$_out" > "$_rf.out"
+          for _i in $(seq 1 60); do
+            grep -q '^RECORDING' "$_rf.log" && break
+            _ralive || break
+            sleep 0.5
+          done
+          if ! grep -q '^RECORDING' "$_rf.log"; then
+            echo "ERROR: the phone recording did not start:" >&2; tail -3 "$_rf.log" >&2
+            _ralive && kill -INT "$(cat "$_rf.pid")" 2>/dev/null; rm -f "$_rf.pid"; exit 1
+          fi
+          echo "recording $_dev to ${_out%.*}-00.mov (a new -NN file after each rotation; pid $(cat "$_rf.pid")). stop: sim-ui.sh record stop"
+        else
+          rm -f "$_out"
+          nohup xcrun simctl io "$_dev" recordVideo --codec h264 --force "$_out" >"$_rf.log" 2>&1 &
+          echo $! > "$_rf.pid"; echo sim > "$_rf.kind"; echo "$_out" > "$_rf.out"
+          sleep 1.5
+          if ! _ralive || grep -q 'already in progress' "$_rf.log"; then
+            if grep -q 'already in progress' "$_rf.log"; then
+              echo "ERROR: $_dev's recording slot is taken, and no recorder of this driver holds it - a recorder" >&2
+              echo "  was killed without its SIGINT (kill -9, a killed parent). Only a reboot of that simulator frees it:" >&2
+              echo "  xcrun simctl shutdown $_dev && xcrun simctl boot $_dev" >&2
+            else
+              echo "ERROR: simctl recordVideo ended at once:" >&2; tail -3 "$_rf.log" >&2
+            fi
+            rm -f "$_rf.pid"; exit 1
+          fi
+          echo "recording $_dev to $_out (pid $(cat "$_rf.pid")). stop: sim-ui.sh record stop"
+        fi
+        ;;
+      stop)
+        if ! _ralive; then
+          echo "ERROR: no recording of $_dev is running${_rf:+ (last: $(cat "$_rf.out" 2>/dev/null || echo none))}." >&2
+          rm -f "$_rf.pid"; exit 1
+        fi
+        _pid="$(cat "$_rf.pid")"; _out="$(cat "$_rf.out")"
+        kill -INT "$_pid" 2>/dev/null || true
+        for _i in $(seq 1 60); do kill -0 "$_pid" 2>/dev/null || break; sleep 0.5; done
+        if kill -0 "$_pid" 2>/dev/null; then
+          # Never SIGKILL a simulator recorder: that is what takes the slot until a reboot.
+          echo "ERROR: the recorder (pid $_pid) did not finish within 30 s of its SIGINT; it was left running." >&2
+          exit 1
+        fi
+        rm -f "$_rf.pid"
+        _n=0
+        while read -r _f; do
+          [ -n "$_f" ] || continue
+          _sz="$(stat -f %z "$_f" 2>/dev/null || echo 0)"
+          [ "$_sz" -gt 0 ] || continue
+          # Each step guarded: under set -e a failing last command of an && list ends the
+          # script, and an unreadable file (ffprobe exit 1) did so with no message at all.
+          _dur=""
+          if command -v ffprobe >/dev/null; then
+            _dur="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$_f" 2>/dev/null || true)"
+          fi
+          if [ -n "$_dur" ]; then _dur="$(printf '%.1f' "$_dur" 2>/dev/null || true)"; fi
+          echo "recorded $_f ($((_sz / 1024)) KiB${_dur:+, $_dur s of video})"
+          _n=$((_n + 1))
+        done < <(_rfiles "$_out")
+        if [ "$_n" -eq 0 ]; then
+          echo "ERROR: the recording stopped but left no non-empty file at $_out - nothing was recorded. Recorder log:" >&2
+          tail -5 "$_rf.log" >&2; exit 1
+        fi
+        ;;
+      *) echo "usage: record start OUT.mov   |   record stop" >&2; exit 2 ;;
+    esac
     ;;
 
   # A phone lying still, on a simulator. With one point set again every second, the app's
