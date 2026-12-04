@@ -540,24 +540,51 @@ js_startup_error() {
 }
 
 # The error Metro answers for this entry's bundle, or nothing when it builds (or when Metro
-# does not answer at all - the verdicts above already cover a missing Metro).
+# does not answer at all - the verdicts above already cover a missing Metro). Metro answers a
+# resolution error with 500 (404 when the entry itself is unknown) and a JSON body.
 metro_bundle_error() {
   local out code
   out="$(mktemp -t rigcheck-bundle)"
   code="$(curl -s -m 120 -o "$out" -w '%{http_code}' \
     "http://localhost:$PORT/${ENTRY%.*}.bundle?platform=ios&dev=true&minify=false" 2>/dev/null)"
-  if [[ "$code" == 5* ]]; then
+  if [[ "$code" == [45]* ]]; then
     python3 -c '
-import json, sys
+import json, re, sys
 raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 try:
     v = json.loads(raw)
-    msg = v.get("message") or ""
-    print(msg.strip() or raw[:400])
 except Exception:
-    print(raw[:400])' "$out"
+    sys.exit(0)        # not Metro speaking (a proxy, another server): say nothing
+if "Error" not in str(v.get("type", "")):
+    sys.exit(0)
+msg = re.sub(r"\x1b\[[0-9;]*m", "", v.get("message") or "")
+print(msg.strip())' "$out"
   fi
   rm -f "$out"
+}
+
+# stdin: Metro's resolution error. Prints the first file it says it could not find that IS on
+# disk - only from the parts that name what is missing, never the importing file, which
+# exists by definition (a plain missing import must stay "Metro cannot build the bundle").
+#   "... main module field that could not be resolved (`/abs/node_modules/x/index.js`. ..."
+#   "Unable to resolve module ./x from /abs/dir/file.js: None of these files exist: * x(.js|.ts|...)"
+stale_resolution_target() {
+  python3 -c '
+import os, re, sys
+msg = sys.stdin.read()
+for m in re.finditer(r"could not be resolved \(`?(/[^`\s()]+)", msg):
+    p = m.group(1).rstrip(".:,")
+    if os.path.exists(p):
+        print(p); sys.exit(0)
+m = re.search(r"Unable to resolve module (\S+) from (/[^\s:]+)", msg)
+if m and m.group(1).startswith("."):
+    base = os.path.join(os.path.dirname(m.group(2)), m.group(1))
+    tail = msg.split("None of these files exist", 1)[-1]
+    exts = re.search(r"\(([^)]*)\)", tail)
+    for e in [""] + (exts.group(1).split("|") if exts else []):
+        if os.path.isfile(base + e):
+            print(os.path.normpath(base + e)); sys.exit(0)
+'
 }
 
 # mtime (epoch) of the app bundle's executable = when the installed binary was BUILT.
@@ -821,10 +848,7 @@ else
   BUNDLE_ERR="$(metro_bundle_error)"
   if [[ -n "$BUNDLE_ERR" ]]; then
     note "metro:   the bundle does not build: $(printf '%s' "$BUNDLE_ERR" | head -1 | cut -c1-300)"
-    ONDISK=""
-    while read -r f; do
-      [[ -n "$f" && -e "$f" ]] && { ONDISK="$f"; break; }
-    done < <(printf '%s\n' "$BUNDLE_ERR" | grep -oE '/[^ `"(),]+' | sed -E 's/[.:]$//')
+    ONDISK="$(printf '%s' "$BUNDLE_ERR" | stale_resolution_target)"
     if [[ -n "$ONDISK" ]]; then
       WROOT="$(watchman watch-project "$REPO" 2>/dev/null | python3 -c 'import sys,json; print(json.load(sys.stdin).get("watch",""))' 2>/dev/null)"
       note "         it cannot resolve $ONDISK, which IS on disk - Metro's file map is stale."

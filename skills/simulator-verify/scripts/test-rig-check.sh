@@ -88,10 +88,10 @@ cat > "$T/bin/curl" <<'EOF'
 #!/bin/bash
 [[ -n "${STUB_REAL_CURL:-}" ]] && exec /usr/bin/curl "$@"
 case "$*" in *"/status"*) echo "${STUB_STATUS:-packager-status:running}" ;; esac
-# STUB_BUNDLE_BODY: Metro answers the bundle request with a 500 and this body
+# STUB_BUNDLE_BODY: Metro answers the bundle request with STUB_BUNDLE_CODE (500) and this body
 if [[ "$*" == *".bundle?"* && -n "${STUB_BUNDLE_BODY:-}" ]]; then
   out=""; prev=""; for a in "$@"; do [[ "$prev" == -o ]] && out="$a"; prev="$a"; done
-  [[ -n "$out" ]] && printf '%s' "$STUB_BUNDLE_BODY" > "$out"; printf '500'
+  [[ -n "$out" ]] && printf '%s' "$STUB_BUNDLE_BODY" > "$out"; printf '%s' "${STUB_BUNDLE_CODE:-500}"
 fi
 exit 0
 EOF
@@ -276,11 +276,19 @@ CASE_ENV=("STUB_BOOTED=    Demo Sim ($SIM_A) (Booted)" "STUB_APP=$T/app/Demo.app
           "STUB_BUNDLE_BODY={\"type\":\"UnableToResolveError\",\"message\":\"While trying to resolve module lottie from file $R/App.tsx, the package $R/node_modules/lottie/package.json was successfully found. However, this package itself specifies a main module field that could not be resolved ($R/node_modules/lottie/index.js. Indeed, none of these files exist)\"}")
 check "ios: bundle error on a file that is on disk = stale watchman" 1 \
   "watchman's view of the tree is stale.*watchman watch-del" rig-check.sh --repo "$R" --timeout 2
+# Metro's own wording (measured 2026-12-04 on Metro 0.83): the message names the IMPORTING
+# file, which exists - only the target it lists decides. The importer here is on disk.
+echo "export default 1;" > "$R/App.tsx"; echo "export default 2;" > "$R/Here.ts"
 CASE_ENV=("STUB_BOOTED=    Demo Sim ($SIM_A) (Booted)" "STUB_APP=$T/app/Demo.app" "STUB_METRO_PORT=8081"
           "STUB_METRO_CWD=$R" "STUB_PID=$APP_PID"
-          "STUB_BUNDLE_BODY={\"type\":\"UnableToResolveError\",\"message\":\"Unable to resolve module ./Missing from $R/App.tsx: $R/Missing could not be found\"}")
-CASE_NOT="watchman" check "ios: bundle error on a missing file = just the error" 1 \
+          "STUB_BUNDLE_BODY={\"type\":\"UnableToResolveError\",\"message\":\"Unable to resolve module ./Missing from $R/App.tsx: \\n\\nNone of these files exist:\\n  * Missing(.native|.ios.ts|.ts|.tsx|.js)\\n  * Missing\\n> 1 | import x from './Missing';\"}")
+CASE_NOT="watchman" check "ios: bundle error on a missing import (its importer on disk) = just the error" 1 \
   "RIG DEAD: Metro cannot build the bundle for index.js" rig-check.sh --repo "$R" --timeout 2
+CASE_ENV=("STUB_BOOTED=    Demo Sim ($SIM_A) (Booted)" "STUB_APP=$T/app/Demo.app" "STUB_METRO_PORT=8081"
+          "STUB_METRO_CWD=$R" "STUB_PID=$APP_PID" "STUB_BUNDLE_CODE=404"
+          "STUB_BUNDLE_BODY={\"type\":\"UnableToResolveError\",\"message\":\"Unable to resolve module ./Here from $R/App.tsx: \\n\\nNone of these files exist:\\n  * Here(.native|.ios.ts|.ts|.tsx|.js)\\n  * Here\"}")
+check "ios: a 404 resolution error for an import that IS on disk = stale watchman" 1 \
+  "Metro cannot see a file that is on disk \\($R/Here.ts\\)" rig-check.sh --repo "$R" --timeout 2
 CASE_NOT=""
 kill "$APP_PID" 2>/dev/null; APP_PID=""
 
