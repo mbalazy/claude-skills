@@ -24,7 +24,7 @@ S=$SV/sim-ui.sh
 | `$SV/sim-ui.sh` | the driver (WebDriverAgent + `simctl` / `devicectl`); no args = command list |
 | `$SV/rn-devtools.mjs` | the app's JS runtime: eval, React component tree, JS network log |
 | `$SV/wda-sim.sh` | WebDriverAgent on a simulator (`ensure <udid> --port <p>` = install + start + proof) |
-| `$SV/wda-device.sh` | WebDriverAgent on a physical iPhone over USB |
+| `$SV/wda-device.sh` | WebDriverAgent on a physical iPhone over USB, or over Wi-Fi with `--wifi` |
 | `$SV/read-rn-logs-cdp.py`, `$SV/read-rn-logs.sh` | JS console logs (CDP for RN >= 0.77, os_log before) |
 | `$SV/measure-*.py`, `$SV/probe-collector.py` | pixel measurement and instrumentation |
 | `$SV/simbench.sh`, `$SV/regress.sh`, `$SV/test-wda-diagnostics.sh` | only when changing the driver itself |
