@@ -275,6 +275,14 @@ FX_INSTALL=installed FX_LISTEN="8107:$TARGET" FX_STATUS_SID="$FX/status-sid" FX_
 case_ session_keeps_dying_errors 1 "Another client keeps replacing the one session WDA holds" "^tapped" -- \
   env SIM_UDID=$TARGET WDA_PORT=8107 "$S" tap 100 100
 
+# location: simulator only, coordinates checked before anything runs.
+FX_INSTALL=installed FX_LISTEN="" \
+case_ location_refuses_phone 2 "location is simulator-only" "holding" -- \
+  env SIM_UDID=00008101-000A1B2C3D4E5F60 "$S" location still 52.2 21.0
+FX_INSTALL=installed FX_LISTEN="" \
+case_ location_bad_coords 2 "usage: location still LAT LON" "holding" -- \
+  env SIM_UDID=$TARGET SIMUI_CACHE_DIR="$FX/cache" "$S" location still north 21.0
+
 FX_INSTALL=absent FX_LISTEN="" FX_ROOT="$FX/empty" \
 case_ gate_no_source 1 "WDA NOT READY on $TARGET: no usable runner bundle to install" "WDA READY" -- \
   "$G" ensure $TARGET --port 8107

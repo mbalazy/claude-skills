@@ -41,6 +41,9 @@
 #   sim-ui.sh devices                       # booted simulators
 #   sim-ui.sh waitfor REGEX [--timeout S] [--all]   # poll the tree until it matches (beats a fixed sleep)
 #   sim-ui.sh wait [SECONDS]                # plain pause, for use inside `do`
+#   sim-ui.sh location still LAT LON [--jitter M] | location stop
+#                                           # simulator only: hold a position (alternates M metres, default 1.1,
+#                                           #  because identical fixes never arrive); stop also clears it
 #   sim-ui.sh do 'STEP' 'STEP' ...          # run several of the above in ONE process and ONE round trip
 #                                           # (steps read from stdin when no args; '?step' may fail; '#step' is a comment)
 #
@@ -1137,6 +1140,51 @@ print(json.dumps(v, ensure_ascii=False))'
         eval "dispatch $_step"
       fi
     done
+    ;;
+
+  # A phone lying still, on a simulator. With one point set again every second, the app's
+  # run tracker got ONE fix in 15 s, and `start` with identical waypoints gave none
+  # (2026-11-21); that silence read as "standing still adds nothing to the route". The drop
+  # is above locationd: it logged a fix for every identical set and handed it to its client
+  # (2026-12-04, 15 s: 25 simulated, 24 to the client) - so something in the app's location
+  # stack (a distance filter, not established which) discards a fix that did not move. A
+  # still phone outdoors still jitters by GPS noise; this imitates that by alternating the
+  # position JITTER metres north and back once a second (1.1 m by default; that recipe gave
+  # 59 tracker fixes in 60 s, and the route grew by the jitter). A control with truly zero
+  # movement is a device check. Runs in the background until `location stop`, which also
+  # clears the simulated location.
+  location)
+    if [ "$(kind)" != sim ]; then echo "ERROR: location is simulator-only - a phone uses its real position." >&2; exit 2; fi
+    _dev="$(udid)"; mkdir -p "$SIMUI_CACHE_DIR"; _pidf="$SIMUI_CACHE_DIR/location-$_dev.pid"
+    _alive() { [ -f "$_pidf" ] && kill -0 "$(cat "$_pidf")" 2>/dev/null; }
+    case "${1:-}" in
+      still)
+        _lat="${2:-}"; _lon="${3:-}"; _jit=1.1
+        if [ "${4:-}" = --jitter ]; then _jit="${5:-}"; fi
+        if [[ ! "$_lat" =~ ^-?[0-9]+([.][0-9]+)?$ || ! "$_lon" =~ ^-?[0-9]+([.][0-9]+)?$ ]]; then
+          echo "usage: location still LAT LON [--jitter METRES]   |   location stop" >&2; exit 2; fi
+        need_num "--jitter" "$_jit"
+        if _alive; then echo "ERROR: a location hold already runs for $_dev (pid $(cat "$_pidf")) - location stop first." >&2; exit 1; fi
+        _lat2="$(python3 -c "print('%.7f' % ($_lat + $_jit / 111320.0))")"
+        # The first set must work, or the background loop would fail where nobody reads it.
+        xcrun simctl location "$_dev" set "$_lat,$_lon" || { echo "ERROR: simctl location set failed on $_dev" >&2; exit 1; }
+        nohup bash -c 'while :; do xcrun simctl location "$0" set "$1" >/dev/null 2>&1 || exit 1; sleep 1
+                         xcrun simctl location "$0" set "$2" >/dev/null 2>&1 || exit 1; sleep 1; done' \
+          "$_dev" "$_lat2,$_lon" "$_lat,$_lon" >/dev/null 2>&1 &
+        echo $! > "$_pidf"
+        echo "holding $_dev still at $_lat,$_lon: alternating ${_jit} m north and back, one fix a second (pid $!)."
+        echo "  Every fix moves ${_jit} m, so a route or distance grows by that much a second - zero movement is a device check."
+        echo "  stop: sim-ui.sh location stop"
+        ;;
+      stop)
+        if _alive; then kill "$(cat "$_pidf")" 2>/dev/null || true; echo "stopped the location hold (pid $(cat "$_pidf"))"
+        else echo "no location hold was running for $_dev"; fi
+        rm -f "$_pidf"
+        xcrun simctl location "$_dev" clear || { echo "ERROR: simctl location clear failed on $_dev" >&2; exit 1; }
+        echo "cleared the simulated location"
+        ;;
+      *) echo "usage: location still LAT LON [--jitter METRES]   |   location stop" >&2; exit 2 ;;
+    esac
     ;;
 
   # A named pause, so a route reads as a route. Prefer `waitid` / `waitfor` - they cost
