@@ -84,8 +84,9 @@ part of the tool name `mcp__<server>__jira_get_issue`).
 
    Tested 2026-12-08 on two camera-filmed iPhone recordings of the same bug - one a tap on
    the header back arrow, one an edge swipe from mid-height (both checked by hand at
-   30 fps, cropped). Two Sonnet 4.5 runs called both a swipe and one named the wrong
-   edited field. Three Opus runs got the tap right; only one got the swipe - the one that
+   30 fps, cropped). One Sonnet 4.5 run called both a swipe and gave one reporter the
+   other's edited field; another called the tap unreadable and missed an edited field.
+   Three Opus runs got the tap right; only one got the swipe - the one that
    wrote down the screen's offset per frame (11%, 35%, 55%) and said its call was not
    certain; the other two said "tap". So: this skill runs as an Opus fork
    (`model: opus`), a gesture comes with its per-frame numbers, and a gesture named
