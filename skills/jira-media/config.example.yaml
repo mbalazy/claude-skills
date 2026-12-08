@@ -1,0 +1,12 @@
+# jira-media config. Copy to ~/.claude/jira-media/config.yaml (never into a repo).
+# Key = the MCP server name as in ~/.claude.json (the middle part of mcp__<server>__jira_get_issue).
+# A server that is not listed is ignored: the hook stays silent for it.
+
+work_dir: /tmp/jira-media   # downloads and frame sheets, <work_dir>/<ISSUE-KEY>/
+max_mb: 200                 # a bigger attachment is skipped with a note
+
+servers:
+  # env file with JIRA_URL + JIRA_USERNAME + JIRA_API_TOKEN (or JIRA_PERSONAL_TOKEN)
+  jira-acme:  { env_file: ~/.config/acme/jira.env }
+  # the same variables from this server's env block in ~/.claude.json
+  jira-orbit: { from_claude_json: true }
