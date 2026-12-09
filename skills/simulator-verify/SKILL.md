@@ -39,6 +39,18 @@ S=$SV/sim-ui.sh
 
 The Metro port and the bundle id always come from `.simulator-verify/config.md` (`$PORT`, `$BUNDLE` below) - never from an example in this skill.
 
+## Sound gate (before the first launch, every device, every run)
+
+**Volume is 0 on every device you drive, always** - unless the user says otherwise in this session or the ticket under test is about sound. The user works (and takes calls) next to these machines; test audio is a broken requirement, not a nuisance.
+
+- **Android emulator:** always start it with `-no-audio` - that is the guarantee. On top, mute media (TTS, music, video play on stream 3) and read it back:
+  `adb -s $SERIAL shell dumpsys audio | grep -A1 '^- STREAM_MUSIC'` - if `Muted: false`, send `adb -s $SERIAL shell input keyevent 164` once (it is a TOGGLE: never send it blind) and re-read until `Muted: true`.
+  Measured on API 36 (2026-12-08): `cmd media_session volume --stream 3 --set 0` stops at 1, not 0; streams 0 (voice call - WebRTC), 4 and 10 have a minimum of 1; `--set` on ring/notification (2, 5) is ignored. So `--set 0` is NOT a mute - do not rely on it. Repeat after every cold boot.
+- **Android phone:** the same media mute; the phone is the user's - anything beyond media volume is theirs to set.
+- **iOS simulator (Xcode 27+):** `xcrun devicectl device settings audio --device $SIM_UDID --volume 0`, read back with `xcrun devicectl device info audio --device $SIM_UDID` (`Volume: 0`). **Re-apply after EVERY boot**: after a reboot devicectl still reports 0 while the simulator's own volume is back at its default (an in-simulator `AVAudioSession.outputVolume` probe read 0.6 after boot, 0.0 after re-applying; measured 2026-12-08). Never mute the Mac instead - it cuts the user's own call. On an older Xcode with no `devicectl ... audio`, there is no verified per-simulator mute (`button VOLUME_*` is refused on a simulator): do not start a flow that plays audio there without the user's OK.
+- **After every check that started playback:** stop it (terminate the app, or confirm the pause in the tree) - never leave it "probably paused".
+- A device you cannot silence is a device you do not drive: ask first.
+
 ## Setup gate (first thing, every run)
 
 Look for `<repo-root>/.simulator-verify/config.md`. It holds everything project-specific: bundle id, scheme, device, Metro port, screen map, deep links, design system pointers.
