@@ -1102,6 +1102,15 @@ print(json.dumps(v, ensure_ascii=False))'
       xcrun devicectl device capture screenshot --device "$dev" --destination "$out" >/dev/null 2>&1
     else
       xcrun simctl io "$dev" screenshot "$out" >/dev/null 2>&1
+      # A locked simulator's picture of a Live Activity can lag its state: after a button
+      # tap the card kept the old Pause pill until the next lock while the element tree
+      # already had the new one, and a "fix" for the picture was committed and reverted
+      # (2026-11-21, journal solo 20261121-f554). Asked only of a WDA that is already up.
+      if [ "$(curl -s -m 1 "$WDA/wda/locked" 2>/dev/null | python3 -c 'import sys,json
+try: print(json.load(sys.stdin).get("value") is True)
+except Exception: print(False)' 2>/dev/null)" = True ]; then
+        echo "NOTE: the simulator is LOCKED - its picture of a Live Activity can lag the card's state until the next lock; judge the card from \`elements\`, not from this picture." >&2
+      fi
     fi
     if [ -z "$width" ]; then
       # default: resample to the device's point width so 1px == 1pt on any simulator.
