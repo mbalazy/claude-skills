@@ -26,6 +26,10 @@
 #     --no-relaunch      keep the running app (and its navigation state) when its process
 #                        started after the install; start it only when it is not running
 #     --settle N         seconds the fresh process must stay alive (default 5)
+#     --allow-sound      skip the sound gate (lib/sound-gate.sh; same as SV_ALLOW_SOUND=1) -
+#                        only on the user's word or for a ticket about sound. Without it the
+#                        device's volume must read back 0 (Android: media muted) before the app
+#                        is started or kept, else RIG DEAD (sound).
 #   Accepted from the Metro checks and ignored with a note: --port, --entry, --host,
 #   --no-jslocation, --timeout; --reload means --no-relaunch.
 #
@@ -36,6 +40,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../lib/native.sh"
+. "$HERE/../lib/sound-gate.sh"
 
 REPO=""; PLATFORM=""; UDID="${SIM_UDID:-}"; APP_ID=""; RELAUNCH=1; SETTLE=5
 LAUNCH_ARGS=(); IGNORED=()
@@ -54,9 +59,10 @@ while [ "$#" -gt 0 ]; do
     --launch-arg) LAUNCH_ARGS+=("$2"); shift 2 ;;
     --no-relaunch|--reload) RELAUNCH=""; shift ;;
     --settle)     SETTLE="$2"; shift 2 ;;
+    --allow-sound) export SV_ALLOW_SOUND=1; shift ;;
     --port|--entry|--host|--timeout) IGNORED+=("$1 $2"); shift 2 ;;
     --no-jslocation) IGNORED+=("$1"); shift ;;
-    -h|--help)    sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)    sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -216,6 +222,8 @@ if [ "$PLATFORM" = ios ]; then
       fi
     fi
   fi
+  if sg_ios_sim "$UDID"; then note "$SG_LINE"
+  else verdict DEAD "sound: $SG_REASON. (--allow-sound only when the user said so or the ticket is about sound)"; fi
   STARTED=""
   if [ -z "$PID" ]; then
     xcrun simctl terminate "$UDID" "$APP_ID" >/dev/null 2>&1 || true
@@ -251,6 +259,8 @@ else
       fi
     fi
   fi
+  if sg_android "$ADB" "$SERIAL"; then note "$SG_LINE"
+  else verdict DEAD "sound: $SG_REASON. (--allow-sound only when the user said so or the ticket is about sound)"; fi
   STARTED=""
   T0="$(sh_dev "date '+%m-%d %H:%M:%S.000'")"
   if [ -z "$PID" ]; then

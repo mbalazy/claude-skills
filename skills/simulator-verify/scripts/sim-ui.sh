@@ -81,6 +81,7 @@ WDA_URL="${WDA_URL:-}"
 WDA_DEVICE_HOME="${WDA_DEVICE_HOME:-$HOME/.cache/wda-device}"
 WDA_RUNNER="com.facebook.WebDriverAgentRunner.xctrunner"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HERE/../lib/sound-gate.sh"
 
 # --- setup caches -----------------------------------------------------------
 # Every command used to re-derive the same three immutable facts: the device's screen
@@ -107,6 +108,17 @@ udid_kind() {
   fi
 }
 
+# Sound gate (lib/sound-gate.sh) before anything that starts or fronts an app on a
+# simulator: its volume must read back 0 from inside it, or nothing is launched (exit 1).
+# A physical iPhone's volume is the holder's. SV_ALLOW_SOUND=1 lifts it - only on the
+# user's word or for a ticket about sound.
+sound_gate() {
+  [ "$(kind)" = device ] && return 0
+  if sg_ios_sim "$(udid)"; then echo "$SG_LINE" >&2; return 0; fi
+  echo "ERROR: $SG_REASON" >&2
+  echo "  (SV_ALLOW_SOUND=1 only when the user said so or the ticket is about sound)" >&2
+  exit 1
+}
 kind() {
   [ -n "$_MEMO_KIND" ] || _MEMO_KIND="$(udid_kind "$(udid)")"
   echo "$_MEMO_KIND"
@@ -947,6 +959,7 @@ print("true" if v else "false")'
   activate)
     ensure_wda
     if [ -z "${1:-}" ]; then echo "usage: activate BUNDLE_ID" >&2; exit 2; fi
+    sound_gate
     session
     # json.dumps, not string pasting: a quote in the argument used to add fields to the body.
     wda_post "/session/$_MEMO_SID/wda/apps/activate" \
@@ -1102,6 +1115,7 @@ print(json.dumps(v, ensure_ascii=False))'
   launch)
     if [ -z "${1:-}" ]; then echo "usage: launch BUNDLE_ID [ARG...]" >&2; exit 2; fi
     bundle="$1"; shift
+    sound_gate
     if [ "$(kind)" = device ]; then
       xcrun devicectl device process launch --device "$(udid)" "$bundle" -- "$@"
     else
@@ -1111,6 +1125,7 @@ print(json.dumps(v, ensure_ascii=False))'
   relaunch)
     if [ -z "${1:-}" ]; then echo "usage: relaunch BUNDLE_ID [ARG...]" >&2; exit 2; fi
     bundle="$1"; shift
+    sound_gate
     if [ "$(kind)" = device ]; then
       xcrun devicectl device process launch --terminate-existing --device "$(udid)" "$bundle" -- "$@"
     else
@@ -1129,6 +1144,7 @@ print(json.dumps(v, ensure_ascii=False))'
     ;;
   openurl)
     if [ -z "${1:-}" ]; then echo "usage: openurl URL" >&2; exit 2; fi
+    sound_gate
     if [ "$(kind)" = device ]; then
       xcrun devicectl device process openURL --device "$(udid)" "$1"
     else

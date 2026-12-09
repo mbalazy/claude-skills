@@ -23,6 +23,12 @@
 #                       on an app that is already up: a reload during startup left a lasting
 #                       redbox in 9 of 12 runs (Reanimated)
 #     --timeout N       seconds to wait for the marker (default 30)
+#     --allow-sound     skip the sound gate (same as SV_ALLOW_SOUND=1) - only when the user
+#                       said so in this session or the ticket under test is about sound
+#
+# Sound gate: nothing is started until the device's media (STREAM_MUSIC) reads back
+# `Muted: true` in dumpsys audio (lib/sound-gate.sh presses the mute toggle only after a
+# read that says false); a device that cannot be muted is RIG DEAD (sound).
 #
 # Where the app loads JS from: a debug build reads the Metro host from the
 # `debug_http_host` string in its shared_prefs (there are no launch arguments on Android).
@@ -47,6 +53,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ -n "$ADB" ] || exit 1
 . "$HERE/../lib/rig-config.sh"
 . "$HERE/../lib/native.sh"
+. "$HERE/../lib/sound-gate.sh"
 # A native app (config: `app type: native`) has no Metro and no entry file: the native check
 # proves it by content instead, with the same verdicts and exit codes (lib/native.sh).
 nv_dispatch android "$HERE/native-rig-check.sh" "$@"
@@ -66,8 +73,9 @@ while [ "$#" -gt 0 ]; do
     --serial)  export ANDROID_SERIAL="${2:-}"; shift 2 ;;
     --port)    PORT="${2:-}"; PORT_EXPLICIT=1; shift 2 ;;
     --reload)  TRIGGER="reload"; shift ;;
+    --allow-sound) export SV_ALLOW_SOUND=1; shift ;;
     --timeout) TIMEOUT="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,35p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,41p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -348,6 +356,15 @@ fi
 # end on an error screen, so the cause is known now - waiting out --timeout would add nothing.
 if [ -z "$EMBEDDED" ] && [ -z "$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null)" ]; then
   verdict DEAD "nothing listens on :$PORT on this Mac, no Metro at all there - the app has nothing to load. Start this tree's Metro on :$PORT (or pass the port it runs on)."
+fi
+
+# --- sound gate -------------------------------------------------------------------------------
+# Before the start, never after (2026-12-08: an emulator and a simulator played a workout
+# during the user's call; 2026-12-09: a simulator did after a set that did not hold).
+if sg_android "$ADB" "$SERIAL"; then
+  note "$SG_LINE"
+else
+  verdict DEAD "sound: $SG_REASON. (--allow-sound only when the user said so or the ticket is about sound)"
 fi
 
 # --- marker -----------------------------------------------------------------------------------

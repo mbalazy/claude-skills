@@ -79,6 +79,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HERE/../lib/sound-gate.sh"
 . "$HERE/android-lib.sh"
 
 _MEMO_SERIAL=""     # the target serial, decided once per process
@@ -209,6 +210,16 @@ am_start() {
     return 1
   fi
   return 0
+}
+
+# Sound gate (lib/sound-gate.sh) before anything that starts or fronts an app: media
+# (STREAM_MUSIC) must read Muted: true, or nothing is launched (exit 1). SV_ALLOW_SOUND=1
+# lifts it - only on the user's word or for a ticket about sound.
+sound_gate() {
+  if sg_android "$ADB" "$_MEMO_SERIAL"; then echo "$SG_LINE" >&2; return 0; fi
+  echo "ERROR: $SG_REASON" >&2
+  echo "  (SV_ALLOW_SOUND=1 only when the user said so or the ticket is about sound)" >&2
+  exit 1
 }
 
 app_pid() { "$ADB" -s "$_MEMO_SERIAL" shell pidof "$1" 2>/dev/null </dev/null | tr -d '\r' || true; }
@@ -536,6 +547,7 @@ case "$cmd" in
     no_launch_args launch "$@"
     _MEMO_SERIAL="$(serial)" || exit $?
     need_pkg "$1"
+    sound_gate
     if [ -n "$(app_pid "$1")" ]; then am_start -n "$(launcher_activity "$1")" || exit 1
     else start_app "$1"; fi
     echo "launched $1 pid $(app_pid "$1")"
@@ -545,6 +557,7 @@ case "$cmd" in
     no_launch_args relaunch "$@"
     _MEMO_SERIAL="$(serial)" || exit $?
     need_pkg "$1"
+    sound_gate
     "$ADB" -s "$_MEMO_SERIAL" shell am force-stop "$1" </dev/null
     start_app "$1"
     echo "relaunched $1 pid $(app_pid "$1")"
@@ -561,6 +574,7 @@ case "$cmd" in
     if [ -z "${1:-}" ]; then echo "usage: activate PACKAGE" >&2; exit 2; fi
     _MEMO_SERIAL="$(serial)" || exit $?
     need_pkg "$1"
+    sound_gate
     _act="$(launcher_activity "$1")" || exit $?
     am_start -n "$_act" || exit 1
     echo "activated $1"
@@ -583,6 +597,7 @@ case "$cmd" in
     fi
     _MEMO_SERIAL="$(serial)" || exit $?
     need_pkg "$_pkg"
+    sound_gate
     am_start -a android.intent.action.VIEW -d "$_url" "$_pkg" || exit 1
     echo "opened $_url in $_pkg"
     ;;

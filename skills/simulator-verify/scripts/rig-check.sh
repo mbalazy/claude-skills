@@ -38,6 +38,13 @@
 #     --settle N         after the marker: seconds the app, launched clean once more, must
 #                        stay alive before RIG OK (default 10; 0 = skip). 2026-11-20: twice
 #                        RIG OK, and the app was dead 4-15 s after the launch.
+#     --allow-sound      skip the sound gate (same as SV_ALLOW_SOUND=1) - only when the user
+#                        said so in this session or the ticket under test is about sound
+#
+# Sound gate: on a simulator nothing is launched until its volume reads back 0 from inside
+# the simulator (lib/sound-gate.sh: it waits out the boot-time volume reset, sets 0 and
+# re-reads); a simulator that cannot be made silent is RIG DEAD (sound). A physical iPhone's
+# volume belongs to the person holding it and is not read.
 #
 # On the relaunch trigger this script starts the app with
 # `-RCT_jsLocation localhost:<port>`, so the app comes back on the Metro that serves --repo
@@ -68,6 +75,7 @@ READ_LOGS="$SCRIPT_DIR/read-rn-logs.sh"
 READ_CDP="$SCRIPT_DIR/read-rn-logs-cdp.py"
 . "$SCRIPT_DIR/../lib/rig-config.sh"
 . "$SCRIPT_DIR/../lib/native.sh"
+. "$SCRIPT_DIR/../lib/sound-gate.sh"
 # A native app (config: `app type: native`) has no Metro and no entry file: the native check
 # proves it by content instead, with the same verdicts and exit codes (lib/native.sh).
 nv_dispatch ios "$SCRIPT_DIR/native-rig-check.sh" "$@"
@@ -90,7 +98,8 @@ while [[ $# -gt 0 ]]; do
     --no-jslocation) AUTO_JSLOCATION=""; shift ;;
     --timeout)       TIMEOUT="$2"; shift 2 ;;
     --settle)        SETTLE="$2"; shift 2 ;;
-    -h|--help)       sed -n '2,43p' "$0"; exit 0 ;;
+    --allow-sound)   export SV_ALLOW_SOUND=1; shift ;;
+    -h|--help)       sed -n '2,54p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -431,6 +440,17 @@ if [[ -z "$PORT" ]]; then
   PORT="$METRO_FOR_REPO"
 elif [[ -n "$PORT_EXPLICIT" && -z "$METRO_FOR_REPO" ]]; then
   note "WARN:    no Metro serves this repo; using :$PORT as told - it may belong to another session"
+fi
+
+# --- sound gate ----------------------------------------------------------------------
+# Before the first launch, never after: on 2026-12-09 a set right after the boot printed
+# "Volume: 0", was lost to the simulator's boot-time reset, and a workout voice played.
+if [[ "$KIND" == device ]]; then
+  note "sound:   physical iPhone - its volume is the holder's, not read by this check"
+elif sg_ios_sim "$UDID"; then
+  note "$SG_LINE"
+else
+  verdict DEAD "sound: $SG_REASON. (--allow-sound only when the user said so or the ticket is about sound)"
 fi
 
 # --- marker --------------------------------------------------------------------------
