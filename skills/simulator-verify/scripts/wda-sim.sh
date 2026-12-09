@@ -161,8 +161,13 @@ prove() {
   [ -n "$owner" ] || not_ready "the listener on :$PORT (pid ${pid:-none}) could not be attributed to any simulator"
   [ "$owner" = "$UDID" ] || not_ready ":$PORT is served by simulator $owner - not this one"
   echo "listener :$PORT pid $pid runs out of Devices/$owner - owned by the target"
-  tree="$(SIM_UDID="$UDID" WDA_PORT="$PORT" "$HERE/sim-ui.sh" elements --all 2>/dev/null)" \
-    || not_ready "sim-ui.sh elements --all failed with SIM_UDID=$UDID WDA_PORT=$PORT"
+  # The driver's own error is the reason - it used to go to /dev/null, and the gate said
+  # only "failed" (2026-12-04 and 2026-12-09: a tree read slower than the driver's timeout).
+  local err; err="$(mktemp -t wda-sim-prove)"
+  tree="$(SIM_UDID="$UDID" WDA_PORT="$PORT" "$HERE/sim-ui.sh" elements --all 2>"$err")" \
+    || { local why; why="$(grep -v '^NOTE: reading the a11y tree' "$err" | tail -3 | tr '\n' ' ')"; rm -f "$err"
+         not_ready "sim-ui.sh elements --all failed with SIM_UDID=$UDID WDA_PORT=$PORT: ${why:-no message}"; }
+  rm -f "$err"
   n="$(printf '%s' "$tree" | python3 -c 'import sys,json
 try:
     v = json.load(sys.stdin); print(len(v) if isinstance(v, list) else 0)
@@ -212,7 +217,7 @@ gate() {
       wda_answers "$PORT" && break
       sleep 1
     done
-    wda_answers "$PORT" || not_ready "runner is installed but WDA did not answer on :$PORT within ${START_TIMEOUT}s (diagnose: SIM_UDID=$UDID WDA_PORT=$PORT $HERE/sim-ui.sh elements)"
+    wda_answers "$PORT" || not_ready "runner is installed but WDA did not answer on :$PORT within ${START_TIMEOUT}s (Mac load average $(sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{print $1}'); a loaded Mac slows the start - WDA_SIM_START_TIMEOUT raises it; diagnose: SIM_UDID=$UDID WDA_PORT=$PORT $HERE/sim-ui.sh elements)"
   else
     echo "WDA already answering on :$PORT"
   fi

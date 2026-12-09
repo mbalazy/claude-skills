@@ -106,7 +106,8 @@ for l in $FX_LISTEN; do
       if [ -n "$post" ]; then echo "${FX_ROTATE_RESP:-{\"value\":null\}}"
       else echo "{\"value\":\"${FX_ORIENT:-PORTRAIT}\"}"; fi ;;
     */wda/activeAppInfo) if [ -n "${FX_APPINFO:-}" ]; then echo "$FX_APPINFO"; else echo '{"value":{}}'; fi ;;
-    */source*) echo '{"value":{"type":"XCUIElementTypeApplication","label":"Home","rect":{"x":0,"y":0,"width":402,"height":874},"isVisible":"1","children":[{"type":"XCUIElementTypeIcon","label":"Maps","rect":{"x":20,"y":80,"width":64,"height":64},"isVisible":"1"}]}}' ;;
+    */source*) [ -n "${FX_SOURCE_EMPTY:-}" ] && exit 28
+               echo '{"value":{"type":"XCUIElementTypeApplication","label":"Home","rect":{"x":0,"y":0,"width":402,"height":874},"isVisible":"1","children":[{"type":"XCUIElementTypeIcon","label":"Maps","rect":{"x":20,"y":80,"width":64,"height":64},"isVisible":"1"}]}}' ;;
     *) echo '{"value":{}}' ;;
   esac
   exit 0
@@ -342,6 +343,14 @@ case_ gate_inspection_fails 1 "could not inspect installation state" "installing
   "$G" ensure $TARGET --port 8107
 FX_INSTALL=installed FX_LISTEN="8107:$TARGET" \
 case_ gate_ready 0 "WDA READY on $TARGET :8107" "installing from|starting WDA" -- \
+  "$G" check $TARGET --port 8107
+# A tree read slower than the driver's timeout (2026-12-04, 2026-12-09): a named error with
+# the timeout and the load, never a JSON traceback, and the gate repeats it.
+FX_INSTALL=installed FX_LISTEN="8107:$TARGET" FX_SOURCE_EMPTY=1 \
+case_ source_timeout_named 1 "ERROR: WDA http://localhost:8107/source gave no answer within 20s \(curl exit 28; Mac load average" "Traceback|JSONDecodeError" -- \
+  env SIM_UDID=$TARGET WDA_PORT=8107 "$S" elements --all
+FX_INSTALL=installed FX_LISTEN="8107:$TARGET" FX_SOURCE_EMPTY=1 \
+case_ gate_names_why_the_tree_failed 1 "WDA NOT READY on $TARGET: sim-ui.sh elements --all failed .*: ERROR: WDA .*/source gave no answer within" "WDA READY" -- \
   "$G" check $TARGET --port 8107
 FX_INSTALL=installed FX_LISTEN="" \
 case_ gate_refuses_phone 2 "physical iPhone - use wda-device.sh" "" -- \

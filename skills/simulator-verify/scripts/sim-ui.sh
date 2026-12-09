@@ -745,6 +745,18 @@ case "$cmd" in
 
   elements)
     ensure_wda
+    # The tree read, or a named failure. `curl -m` used to hand an empty body to wda_tree.py,
+    # which died in a JSON traceback, and wda-sim.sh's gate printed only "elements --all
+    # failed" (2026-12-04, again 2026-12-09: /source took 16-26 s at load average 25-50).
+    _source() {
+      local _t="${SIMUI_SOURCE_TIMEOUT:-20}" _o _rc=0
+      _o="$(curl -s -m "$_t" "$WDA/source?format=json")" || _rc=$?
+      if [ -z "$_o" ]; then
+        echo "ERROR: WDA $WDA/source gave no answer within ${_t}s (curl exit $_rc; Mac load average $(sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{print $1}')). On a loaded Mac one tree read took 16-26 s (2026-12-09): retry when the load drops, or raise SIMUI_SOURCE_TIMEOUT." >&2
+        exit 1
+      fi
+      printf '%s\n' "$_o"
+    }
     ALL=""
     SETTLED=0
     _fmt=()
@@ -765,7 +777,8 @@ case "$cmd" in
     # (2026-07-30: a lazy tab mounted by the read itself). Never use it to prove a screen was not mounted.
     echo "NOTE: reading the a11y tree mounts every tab's controller - it is not a passive read." >&2
     if [ "$SETTLED" -eq 0 ]; then
-      curl -s -m 20 "$WDA/source?format=json" | python3 "$HERE/wda_tree.py" $ALL "${_fmt[@]+"${_fmt[@]}"}"
+      _src="$(_source)" || exit 1
+      printf '%s\n' "$_src" | python3 "$HERE/wda_tree.py" $ALL "${_fmt[@]+"${_fmt[@]}"}"
     else
       # One read right after a tap is a FRAME of an animation, not the state: a
       # dismissing keyboard or a sheet mid-transition reads as "gone" and is back
@@ -775,9 +788,11 @@ case "$cmd" in
       # The status-bar clock is in the tree, so a minute boundary inside the gap
       # would read as motion - compare with every HH:MM label normalised.
       _gap="${SIMUI_SETTLE_SECONDS:-2}"
-      _first="$(curl -s -m 20 "$WDA/source?format=json" | python3 "$HERE/wda_tree.py" $ALL)"
+      _src="$(_source)" || exit 1
+      _first="$(printf '%s\n' "$_src" | python3 "$HERE/wda_tree.py" $ALL)"
       sleep "$_gap"
-      _second="$(curl -s -m 20 "$WDA/source?format=json" | python3 "$HERE/wda_tree.py" $ALL)"
+      _src="$(_source)" || exit 1
+      _second="$(printf '%s\n' "$_src" | python3 "$HERE/wda_tree.py" $ALL)"
       _norm() { sed -E 's/"label":"[0-9]{1,2}:[0-9]{2}"/"label":"HH:MM"/g'; }
       if [ "$(printf '%s' "$_first" | _norm)" != "$(printf '%s' "$_second" | _norm)" ]; then
         echo "ERROR: the a11y tree changed between two reads ${_gap}s apart - the screen is still moving (keyboard, sheet, transition), so neither read is its state. Wait and read again; what changed:" >&2
