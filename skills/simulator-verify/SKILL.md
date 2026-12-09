@@ -43,13 +43,15 @@ The Metro port and the bundle id always come from `.simulator-verify/config.md` 
 
 **Volume is 0 on every device you drive, always** - unless the user says otherwise in this session or the ticket under test is about sound. The user works (and takes calls) next to these machines; test audio is a broken requirement, not a nuisance.
 
-- **Android emulator:** always start it with `-no-audio` - that is the guarantee. On top, mute media (TTS, music, video play on stream 3) and read it back:
-  `adb -s $SERIAL shell dumpsys audio | grep -A1 '^- STREAM_MUSIC'` - if `Muted: false`, send `adb -s $SERIAL shell input keyevent 164` once (it is a TOGGLE: never send it blind) and re-read until `Muted: true`.
-  Measured on API 36 (2026-12-08): `cmd media_session volume --stream 3 --set 0` stops at 1, not 0; streams 0 (voice call - WebRTC), 4 and 10 have a minimum of 1; `--set` on ring/notification (2, 5) is ignored. So `--set 0` is NOT a mute - do not rely on it. Repeat after every cold boot.
-- **Android phone:** the same media mute; the phone is the user's - anything beyond media volume is theirs to set.
-- **iOS simulator (Xcode 27+):** `xcrun devicectl device settings audio --device $SIM_UDID --volume 0`, read back with `xcrun devicectl device info audio --device $SIM_UDID` (`Volume: 0`). **Re-apply after EVERY boot**: after a reboot devicectl still reports 0 while the simulator's own volume is back at its default (an in-simulator `AVAudioSession.outputVolume` probe read 0.6 after boot, 0.0 after re-applying; measured 2026-12-08). Never mute the Mac instead - it cuts the user's own call. On an older Xcode with no `devicectl ... audio`, there is no verified per-simulator mute (`button VOLUME_*` is refused on a simulator): do not start a flow that plays audio there without the user's OK.
+**The scripts enforce it** (`lib/sound-gate.sh`): `rig-check.sh`, `android-rig-check.sh`, `native-rig-check.sh` and the drivers' `launch` / `relaunch` / `activate` / `openurl` read the volume back before they start anything, set it when it is not 0, read again, and refuse when it stays audible (`RIG DEAD: sound: ...`, driver exit 1). Every verdict and launch prints one `sound:` line saying what was read. So:
+
+- **Launch apps only through the scripts.** A bare `xcrun simctl launch`, `simctl openurl`, `devicectl ... launch` or `adb shell am start` skips the gate - that is how the rule was broken three times.
+- **iOS simulator:** the gate reads the volume INSIDE the simulator (`AVAudioSession.outputVolume`, a probe built once into `~/.cache/sound-gate`). `devicectl device info audio` alone is not a read early in a boot: it said `Volume: 0` while the simulator played at 0.6. A simulator also resets its volume once, early in its boot: a set 5-7 s after `simctl boot` read back 0 and was gone by 16-18 s (measured on 5 boots, 2026-12-09); every set after that held. So on a simulator booted less than 45 s ago (`SV_SOUND_SETTLE`) the gate first waits - it says so on stderr - and a fresh boot's first launch takes up to ~45 s longer. Never mute the Mac instead - it cuts the user's own call. An Xcode with no `devicectl ... audio` and no probe is refused: do not launch there without the user's OK.
+- **Android emulator or phone:** STREAM_MUSIC must read `Muted: true` in `dumpsys audio`; the gate presses `input keyevent 164` only after a read that says false (it is a TOGGLE - never send it blind) and reads again. `cmd media_session volume --stream 3 --set 0` stops at 1, not 0 (API 36, 2026-12-08) - it is not a mute. Start an emulator with `-no-audio` as well. On a phone the gate touches media only; anything beyond that is the user's.
+- **Physical iPhone:** not gated - its volume belongs to the person holding it (the rig check notes it).
+- **The exception:** `--allow-sound` on a rig check, `SV_ALLOW_SOUND=1` for the drivers - only when the user said so in this session or the ticket is about sound. The `sound:` line then says `NOT GATED`.
 - **After every check that started playback:** stop it (terminate the app, or confirm the pause in the tree) - never leave it "probably paused".
-- A device you cannot silence is a device you do not drive: ask first.
+- A device the gate cannot silence is a device you do not drive: ask first.
 
 ## Setup gate (first thing, every run)
 
