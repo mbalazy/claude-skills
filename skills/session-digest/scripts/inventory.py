@@ -28,6 +28,7 @@ UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 MD_RE = re.compile(r"(?:~|/Users/[^/\s\"'\\]+|/home/[^/\s\"'\\]+|/tmp|/private/tmp)/[^\s\"'`<>|,;()\[\]\\]+?\.md\b")
 HASH_RE = re.compile(r"\b[0-9a-f]{9,40}\b")
 SHOWN_MIN_WORDS = 60
+SAME_NAME = []  # older transcripts with the same name, not read (set by resolve)
 
 
 def local(ts):
@@ -57,22 +58,23 @@ def resolve(session):
         hits = glob.glob(os.path.join(CFG, "projects", "*", session + ".jsonl"))
         return hits[0] if hits else None
     if session:
-        # A name: /rename title or agent name. Prefer the cwd's project, then any.
+        # A name: /rename title or agent name. A name is reused: a resumed
+        # session continues in a new transcript that carries the same title,
+        # so several transcripts match. Take the NEWEST (last modified), never
+        # the one with the most title lines - that is the oldest, longest one.
+        # Prefer the cwd's project, then any.
         needles = ['"customTitle":"%s"' % session, '"agentName":"%s"' % session]
         dirs = [d for d in [cwd_project_dir()] if d] + project_dirs()
-        best = None
         for d in dirs:
+            hits = []
             for f in glob.glob(os.path.join(d, "*.jsonl")):
-                n = 0
                 with open(f, errors="replace") as fh:
-                    for line in fh:
-                        if any(x in line for x in needles):
-                            n += 1
-                if n:
-                    cand = (n, os.path.getmtime(f), f)
-                    best = max(best, cand) if best else cand
-            if best:
-                return best[2]
+                    if any(any(x in line for x in needles) for line in fh):
+                        hits.append(f)
+            if hits:
+                hits.sort(key=os.path.getmtime, reverse=True)
+                SAME_NAME[:] = hits[1:]
+                return hits[0]
         return None
     d = cwd_project_dir()
     if not d:
@@ -250,6 +252,10 @@ def main():
         fh.write("- Names: %s\n" % (", ".join(sorted(titles)) or "-"))
         fh.write("- Repo/cwd: %s\n" % (", ".join(sorted(cwds)) or "-"))
         fh.write("- Span: %s -> %s (local)\n" % (local(first), local(last)))
+        for f in SAME_NAME:
+            fh.write("- Older transcript with the same name, NOT read: `%s` (modified %s)\n" % (
+                f.replace(os.path.expanduser("~"), "~"),
+                dt.datetime.fromtimestamp(os.path.getmtime(f)).astimezone().strftime("%Y-%m-%d %H:%M")))
         fh.write("- Compactions: %d\n" % compactions)
         fh.write("- Asks: %d (asks.md); shown texts: %d (shown-messages.md)\n" % (len(asks), len(shown)))
         fh.write("- Files: %d md, %d words\n" % (len(files), total_words))
@@ -273,6 +279,9 @@ def main():
         for inside, subj, br in commits:
             fh.write("- %s%s [%s]\n" % ("" if inside else "(before the session) ", subj, br or "no local branch"))
     print(os.path.join(a.out, "inventory.md"))
+    print("transcript: %s (span %s -> %s)" % (path, local(first), local(last)))
+    if SAME_NAME:
+        print("note: %d older transcript(s) share this name and were NOT read" % len(SAME_NAME))
     print("suggested output dir: %s" % suggested)
     return 0
 

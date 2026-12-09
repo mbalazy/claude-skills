@@ -13,6 +13,10 @@ python3 -I <skill>/scripts/inventory.py --session <name|uuid|path> --out <work-d
   as a background agent, omit `--session` - the script takes the newest
   transcript of the cwd's project - and name the session it picked in
   `digest.md`'s `Na dole`, so a wrong pick is visible.
+- A name is reused: a resumed session continues in a new transcript with
+  the same title. The script reads the newest one and lists the older ones
+  as `Older transcript with the same name, NOT read`. Name the transcript
+  read and its span in `Na dole`, so a wrong pick is visible.
 - The script lists; it does not judge. It writes `inventory.md` (header,
   asks, sessions messaged, agents, skills, pm ids, md files with words and
   mtime, commits), `asks.md` (everything the user typed, in full) and
