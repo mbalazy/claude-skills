@@ -22,6 +22,11 @@ contract forbids regardless of what the model has been told:
     development, develop, or the marker's BASE); on a task branch they pass -
     bringing the base into the task branch before verification is required
   - git branch -D/-d, git reset --hard, git clean, git stash drop/clear   always
+  - git checkout [<rev>] -- <paths> / git restore <paths> when those paths hold
+    more than RESTORE_MAX_LINES uncommitted changed lines: restoring a file to
+    revert a control's flip also threw away a spike's uncommitted edits in it
+    (2026-11-20, journal solo 20261121-0809). A one-line control (the gate
+    proof's `expect(1).toBe(2)`) still passes.
   - pm mv/move <id> done|archived, pm archive, pm add, pm delete  (CLI twins)
   pm MCP
   - pm_move_task / pm_update_task to done or archived   always
@@ -178,6 +183,51 @@ def on_base_branch(flags, cwd, gdir):
     return branch in bases, branch
 
 
+RESTORE_MAX_LINES = 3
+
+
+def restore_paths(sub, args):
+    """Paths a worktree restore overwrites: `git checkout [<rev>] -- <paths>` or
+    `git restore [--source X] <paths>` (not `--staged` alone). [] = not a restore."""
+    if sub == "checkout":
+        return args[args.index("--") + 1:] if "--" in args else []
+    if sub != "restore":
+        return []
+    if "--staged" in args and not ({"--worktree", "-W"} & set(args)):
+        return []
+    paths, skip, dd = [], False, False
+    for a in args:
+        if dd:
+            paths.append(a)
+        elif a == "--":
+            dd = True
+        elif a in ("-s", "--source"):
+            skip = True
+        elif skip:
+            skip = False
+        elif not a.startswith("-"):
+            paths.append(a)
+    return paths
+
+
+def uncommitted_lines(cwd, gdir, paths):
+    """Changed lines (added + deleted, staged or not) under <paths> against HEAD, or None."""
+    import subprocess
+    d = gdir if gdir and os.path.isabs(gdir) else os.path.join(cwd or os.getcwd(), gdir or "")
+    try:
+        out = subprocess.run(["git", "-C", d, "diff", "HEAD", "--numstat", "--", *paths],
+                             capture_output=True, text=True, timeout=5)
+    except Exception:
+        return None
+    if out.returncode != 0:
+        return None
+    n = 0
+    for line in out.stdout.splitlines():
+        a, r = (line.split("\t") + ["", ""])[:2]
+        n += (int(a) if a.isdigit() else 10 ** 6) + (int(r) if r.isdigit() else 0)   # binary = a lot
+    return n
+
+
 def check_bash(command, flags, cwd=None):
     push_ok = flags.get("PUSH") == "1"
     pr_ok = flags.get("PR") == "1"
@@ -207,6 +257,12 @@ def check_bash(command, flags, cwd=None):
             return f"git clean discards untracked work; list and delete files by name instead: `{seg}`"
         elif sub == "stash" and any(a in ("drop", "clear") for a in args):
             return f"git stash drop/clear discards work: `{seg}`"
+        elif restore_paths(sub, args):
+            n = uncommitted_lines(cwd, gdir, restore_paths(sub, args))
+            if n is not None and n > RESTORE_MAX_LINES:
+                return (f"git {sub} would discard {n} uncommitted changed lines in those paths - every edit "
+                        f"in them, not only the one you mean to revert. Commit the work first, or undo your "
+                        f"change with an inverse edit: `{seg}`")
         if head == "gh" and len(toks) >= 3:
             kind, verb = toks[1], toks[2]
             if kind == "pr" and verb == "create" and not pr_ok:
@@ -273,7 +329,7 @@ def explain(argv):
     tool = argv[0]
     inp = {"command": " ".join(argv[1:])} if len(argv) > 1 else {}
     flags = {"PUSH": "0", "PR": "0", "SHIFT_ID": "explain"}
-    reason = decide(tool, inp, flags)
+    reason = decide(tool, inp, flags, os.getcwd())
     server, _ = split_mcp(tool)
     if reason:
         print(f"BLOCK  {tool}  -> {reason}")
