@@ -54,6 +54,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../lib/rig-config.sh"
 . "$HERE/../lib/native.sh"
 . "$HERE/../lib/sound-gate.sh"
+. "$HERE/../lib/metro-load.sh"
 # A native app (config: `app type: native`) has no Metro and no entry file: the native check
 # proves it by content instead, with the same verdicts and exit codes (lib/native.sh).
 nv_dispatch android "$HERE/native-rig-check.sh" "$@"
@@ -187,6 +188,12 @@ while read -r cmd pid port; do
       [ -n "$METRO_FOR_REPO" ] || METRO_FOR_REPO="$port"
       REPO_PORTS="$REPO_PORTS$port "
       note "listen:  :$port $cmd pid $pid  <- serves this repo"
+    elif [ "$cmd" = node ] && ml_slow_status 127.0.0.1 "$port" "$pid"; then
+      # Slow is not wedged: an overloaded Metro still serves this tree (lib/metro-load.sh).
+      [ -n "$METRO_FOR_REPO" ] || METRO_FOR_REPO="$port"
+      REPO_PORTS="$REPO_PORTS$port "
+      note "listen:  :$port $cmd pid $pid  <- serves this repo, SLOWLY"
+      note "$ML_NOTE"
     elif [ "$cmd" = node ]; then
       WEDGED_METRO="$port"
       note "listen:  :$port $cmd pid $pid  <- node serving this repo, but /status is silent: WEDGED Metro"

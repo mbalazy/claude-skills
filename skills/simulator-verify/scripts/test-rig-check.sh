@@ -106,7 +106,11 @@ EOF
 cat > "$T/bin/curl" <<'EOF'
 #!/bin/bash
 [[ -n "${STUB_REAL_CURL:-}" ]] && exec /usr/bin/curl "$@"
-case "$*" in *"/status"*) echo "${STUB_STATUS:-packager-status:running}" ;; esac
+# STUB_STATUS_SLOW: Metro misses the rig checks' 2 s /status limit but answers a longer one
+# (2026-12-04: 2.7-7.5 s while it served three apps).
+case "$*" in *"/status"*)
+  if [[ -n "${STUB_STATUS_SLOW:-}" && " $* " == *" -m 2 "* ]]; then exit 28; fi
+  echo "${STUB_STATUS:-packager-status:running}" ;; esac
 # STUB_BUNDLE_BODY: Metro answers the bundle request with STUB_BUNDLE_CODE (500) and this body
 if [[ "$*" == *".bundle?"* && -n "${STUB_BUNDLE_BODY:-}" ]]; then
   out=""; prev=""; for a in "$@"; do [[ "$prev" == -o ]] && out="$a"; prev="$a"; done
@@ -349,6 +353,12 @@ amute "sound android: a lost press is pressed again after a read" 0 "after 2 mut
 amute "sound android: never muted - refused" 1 "is NOT muted after 3 mute key presses" 3 "STUB_MUTED=false" "STUB_KEYS_LOST=99"
 amute "sound android: no STREAM_MUSIC line - refused, no key pressed" 1 "cannot be read" 0 "STUB_MUTED=none"
 amute "sound android: SV_ALLOW_SOUND=1 - nothing read or pressed" 0 "NOT GATED" 0 "STUB_MUTED=false" "SV_ALLOW_SOUND=1"
+
+# --- an overloaded Metro is not a wedged one (lib/metro-load.sh, android-rig 20261204-0117)
+sound "metro: a slow /status is OVERLOADED, not WEDGED - the check goes on" 0 \
+  "WARN:    Metro :8081 answered /status only after .* - OVERLOADED, not wedged" "STUB_STATUS_SLOW=1" --
+CASE_NOT="RIG OK|OVERLOADED" sound "metro: a /status that never answers is still WEDGED" 1 \
+  "RIG DEAD: Metro on :8081 is WEDGED" "STUB_STATUS=nothing" "METRO_SLOW_TIMEOUT=1" --
 
 # A linked worktree has no .simulator-verify/ of its own: the bundle id comes from the main one.
 git -C "$R" worktree add -q "$T/wt" >/dev/null 2>&1

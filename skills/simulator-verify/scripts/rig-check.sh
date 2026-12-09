@@ -76,6 +76,7 @@ READ_CDP="$SCRIPT_DIR/read-rn-logs-cdp.py"
 . "$SCRIPT_DIR/../lib/rig-config.sh"
 . "$SCRIPT_DIR/../lib/native.sh"
 . "$SCRIPT_DIR/../lib/sound-gate.sh"
+. "$SCRIPT_DIR/../lib/metro-load.sh"
 # A native app (config: `app type: native`) has no Metro and no entry file: the native check
 # proves it by content instead, with the same verdicts and exit codes (lib/native.sh).
 nv_dispatch ios "$SCRIPT_DIR/native-rig-check.sh" "$@"
@@ -268,6 +269,11 @@ while read -r cmd pid port; do
     if [[ "$(curl -s -m 2 "http://localhost:$port/status" 2>/dev/null)" == *packager-status:running* ]]; then
       METRO_FOR_REPO="$port"
       note "listen:  :$port $cmd pid $pid  <- serves this repo"
+    elif [[ "$cmd" == node ]] && ml_slow_status localhost "$port" "$pid"; then
+      # Slow is not wedged: an overloaded Metro still serves this tree (lib/metro-load.sh).
+      METRO_FOR_REPO="$port"
+      note "listen:  :$port $cmd pid $pid  <- serves this repo, SLOWLY"
+      note "$ML_NOTE"
     elif [[ "$cmd" == node ]]; then
       # A node process serving this repo that will not say packager-status:running is a
       # Metro that WEDGED, not a stranger on the port - it keeps the socket open while the
