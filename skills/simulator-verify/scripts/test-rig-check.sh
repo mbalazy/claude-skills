@@ -42,6 +42,21 @@ chmod +x "$T/skill/scripts/"*.sh
 # --- stubs ------------------------------------------------------------------------------
 cat > "$T/bin/xcrun" <<'EOF'
 #!/bin/bash
+# A simulator's volume (lib/sound-gate.sh): $TMPDIR/stub-volume holds it (0-100, starts at
+# STUB_VOLUME, default 0). A set always ECHOES "Volume: 0", like the real devicectl, but the
+# first STUB_SETS_LOST sets do not change the volume (the boot-time reset that ate the set
+# on 2026-12-09). STUB_NO_AUDIO = an Xcode without devicectl audio. STUB_DC_LIE = devicectl
+# reads 0 whatever the volume (seen early in a boot, while the simulator played at 0.6).
+if [[ "$1" == devicectl && "$*" == *" audio "* ]]; then
+  vf="$TMPDIR/stub-volume"; [[ -f "$vf" ]] || echo "${STUB_VOLUME:-0}" > "$vf"
+  [[ -n "${STUB_NO_AUDIO:-}" ]] && { echo "ERROR: Unknown subcommand 'audio'" >&2; exit 64; }
+  case "$*" in
+    *"settings audio"*) sf="$TMPDIR/stub-sets"; c="$(cat "$sf" 2>/dev/null || echo 0)"; echo $((c + 1)) > "$sf"
+                        (( c >= ${STUB_SETS_LOST:-0} )) && echo 0 > "$vf"; echo "Volume: 0" ;;
+    *"info audio"*) if [[ -n "${STUB_DC_LIE:-}" ]]; then echo "Volume: 0"; else echo "Volume: $(cat "$vf")"; fi ;;
+  esac
+  exit 0
+fi
 if [[ "$1" == devicectl && -n "${STUB_PHONE:-}" ]]; then
   # a plugged-in phone with the app installed and running (pid 77); --json-output names the file
   out=""; prev=""; for a in "$@"; do [[ "$prev" == --json-output ]] && out="$a"; prev="$a"; done
@@ -66,7 +81,11 @@ case "$1" in
   # STUB_RELAUNCH_PID: what the SECOND launch (rig-check's clean one after the marker) answers
   launch) n="$TMPDIR/stub-launches"; c="$(cat "$n" 2>/dev/null || echo 0)"; echo $((c + 1)) > "$n"
           if [[ -n "${STUB_RELAUNCH_PID:-}" && "$c" -ge 1 ]]; then echo "$3: $STUB_RELAUNCH_PID"; else echo "$3: ${STUB_PID:-}"; fi ;;
-  spawn) ;;
+  # the in-simulator volume probe (SG_PROBE=$TMPDIR/stub-probe) reads the same volume
+  spawn) if [[ "${3:-}" == */stub-probe ]]; then
+           vf="$TMPDIR/stub-volume"; [[ -f "$vf" ]] || echo "${STUB_VOLUME:-0}" > "$vf"
+           awk -v v="$(cat "$vf")" 'BEGIN { printf "outputVolume=%.2f\n", v / 100 }'
+         fi ;;
 esac
 exit 0
 EOF
@@ -142,8 +161,10 @@ PASS=0; FAIL=0
 check() {
   local name="$1" want="$2" re="$3" script="$4"; shift 4
   local out rc
+  rm -f "$T/stub-volume" "$T/stub-sets"
+  # The sound gate runs with the stub probe and no boot-age wait unless a case says otherwise.
   out="$(cd "$T" && env -i HOME="$T/home" PATH="${CASE_PATH:-$BASE_PATH}" TMPDIR="$T" \
-          ${CASE_ENV[@]+"${CASE_ENV[@]}"} bash "$T/skill/scripts/$script" "$@" 2>&1)"
+          SV_SOUND_SETTLE=0 SG_PROBE="$T/stub-probe" ${CASE_ENV[@]+"${CASE_ENV[@]}"} bash "$T/skill/scripts/$script" "$@" 2>&1)"
   rc=$?
   if [[ "$rc" == "$want" ]] && grep -qE -- "$re" <<< "$out" \
      && { [[ -z "${CASE_NOT:-}" ]] || ! grep -qE -- "$CASE_NOT" <<< "$out"; }; then
@@ -244,6 +265,90 @@ happy "ios: entry line in the config" "$R2" app/_layout.tsx
 
 R2="$(mkrepo index.js app/_layout.tsx)"; config "$R2" "$OK_ID" '- **entry**: `index.js`'
 happy "ios: --entry wins over the config line" "$R2" app/_layout.tsx --entry app/_layout.tsx
+
+# --- sound gate (lib/sound-gate.sh), 2026-12-09: a set right after the boot echoed
+# "Volume: 0", did not hold, and a workout voice played. Every case below gave RIG OK, with
+# no sound line, on the code before the gate.
+# sound <name> <want exit> <regex> [env...] -- [rig-check args...]; also fails the case when
+# a gate that refused let the app be launched anyway.
+sound() {
+  local name="$1" want="$2" re="$3"; shift 3
+  local envs=()
+  while [[ $# -gt 0 && "$1" != -- ]]; do envs+=("$1"); shift; done
+  [[ "${1:-}" == -- ]] && shift
+  CASE_ENV=("STUB_BOOTED=    Demo Sim ($SIM_A) (Booted)" "STUB_APP=$T/app/Demo.app" "STUB_METRO_PORT=8081"
+            "STUB_METRO_CWD=$R" "STUB_PID=$APP_PID" "STUB_LOGS_MARKER=1" "STUB_ENTRY_FILE=$R/index.js"
+            ${envs[@]+"${envs[@]}"})
+  rm -f "$T/stub-launches"
+  check "$name" "$want" "$re" rig-check.sh --repo "$R" --timeout 6 --settle 1 "$@" || return 0
+  if [[ "$want" != 0 && -f "$T/stub-launches" ]]; then
+    FAIL=$((FAIL + 1)); echo "FAIL  $name: the app was launched although the gate refused"
+  fi
+}
+sound "sound: already 0 - read inside the simulator, no set" 0 \
+  "sound:   0 - read inside the simulator \(outputVolume 0\.00, devicectl Volume 0\)$" -- 
+sound "sound: volume 60 is set to 0 and read back before the launch" 0 \
+  "sound:   0 - read inside the simulator \(outputVolume 0\.00, devicectl Volume 0\), after 1 set" "STUB_VOLUME=60" --
+sound "sound: a set that is lost (boot-time reset) is set again" 0 \
+  "sound:   0 - .*after 2 set\(s\)" "STUB_VOLUME=60" "STUB_SETS_LOST=1" --
+sound "sound: devicectl reads 0 while the simulator plays - the in-simulator read decides" 0 \
+  "sound:   0 - read inside the simulator .*after 1 set" "STUB_VOLUME=60" "STUB_DC_LIE=1" --
+CASE_NOT="RIG OK" sound "sound: a volume that never reads 0 is RIG DEAD - the set's own echo is not a read" 1 \
+  "RIG DEAD: sound: simulator $SIM_A is NOT silent after 3 volume sets \(in-simulator outputVolume 0\.60, devicectl Volume 60\)" \
+  "STUB_VOLUME=60" "STUB_SETS_LOST=99" --
+CASE_NOT="RIG OK" sound "sound: no way to read the volume (older Xcode, no probe) is RIG DEAD" 1 \
+  "RIG DEAD: sound: the volume of simulator $SIM_A cannot be read" "STUB_NO_AUDIO=1" "SG_PROBE=none" --
+sound "sound: no probe - devicectl alone, said so" 0 \
+  "sound:   0 - devicectl Volume 0 \(the in-simulator probe could not be built or run" "STUB_VOLUME=60" "SG_PROBE=none" --
+sound "sound: --allow-sound skips the gate and says so" 0 "sound:   NOT GATED" \
+  "STUB_VOLUME=60" "STUB_SETS_LOST=99" -- --allow-sound
+# A simulator booted 1 s ago: the gate waits for the boot-time reset before it sets anything.
+cat > "$T/bin/ps" <<'EOS'
+#!/bin/bash
+if [[ -n "${STUB_SIM_AGE:-}" ]]; then
+  echo "${STUB_SIM_AGE} launchd_sim /x/CoreSimulator/Devices/${STUB_SIM_AGE_UDID}/data/var/run/launchd_bootstrap.plist"
+fi
+exec /bin/ps "$@"
+EOS
+chmod +x "$T/bin/ps"
+sound "sound: a fresh boot is waited out before the volume is set" 0 \
+  "booted 1s ago - waiting 2s for its boot-time volume reset" \
+  "STUB_VOLUME=60" "STUB_SIM_AGE=00:01" "STUB_SIM_AGE_UDID=$SIM_A" "SV_SOUND_SETTLE=3" --
+
+# Android media mute (sg_android), on a stub adb that keeps STREAM_MUSIC's state:
+# STUB_MUTED true|false|none, keyevent 164 toggles it unless STUB_KEYS_LOST presses are lost.
+cat > "$T/sadb" <<'EOS'
+#!/bin/bash
+mf="$TMPDIR/stub-muted"; [[ -f "$mf" ]] || echo "${STUB_MUTED:-true}" > "$mf"
+case "$*" in
+  *"dumpsys audio"*)
+    m="$(cat "$mf")"; [[ "$m" == none ]] && { echo "- STREAM_ALARM:"; echo "   Muted: false"; exit 0; }
+    printf -- '- STREAM_MUSIC:\n   Muted: %s\n   Muted Internally: false\n   Min: 0\n\n- STREAM_ALARM:\n   Muted: false\n' "$m" ;;
+  *"keyevent 164"*)
+    kf="$TMPDIR/stub-keys"; c="$(cat "$kf" 2>/dev/null || echo 0)"; echo $((c + 1)) > "$kf"
+    (( c < ${STUB_KEYS_LOST:-0} )) && exit 0
+    [[ "$(cat "$mf")" == true ]] && echo false > "$mf" || echo true > "$mf" ;;
+esac
+exit 0
+EOS
+chmod +x "$T/sadb"
+amute() { # amute <name> <want exit> <regex> <keys pressed> [env...]
+  local name="$1" want="$2" re="$3" keys="$4" out rc; shift 4
+  rm -f "$T/stub-muted" "$T/stub-keys"
+  out="$(env -i PATH="$BASE_PATH" TMPDIR="$T" "$@" bash -c '. "$1"; sg_android "$2" emulator-5554; rc=$?; echo "$SG_LINE$SG_REASON"; exit $rc' _ "$T/skill/lib/sound-gate.sh" "$T/sadb" 2>&1)"; rc=$?
+  if [[ "$rc" == "$want" ]] && grep -qE -- "$re" <<< "$out" && [[ "$(cat "$T/stub-keys" 2>/dev/null || echo 0)" == "$keys" ]]; then
+    PASS=$((PASS + 1)); echo "PASS  $name"
+  else
+    FAIL=$((FAIL + 1)); echo "FAIL  $name (exit $rc, want $want; keys $(cat "$T/stub-keys" 2>/dev/null || echo 0), want $keys; want: $re)"
+    printf '%s\n' "$out" | sed 's/^/      | /'
+  fi
+}
+amute "sound android: muted already - no key pressed (164 is a toggle)" 0 "Muted: true$" 0 "STUB_MUTED=true"
+amute "sound android: unmuted - one press, read back muted" 0 "after 1 mute key press" 1 "STUB_MUTED=false"
+amute "sound android: a lost press is pressed again after a read" 0 "after 2 mute key press" 2 "STUB_MUTED=false" "STUB_KEYS_LOST=1"
+amute "sound android: never muted - refused" 1 "is NOT muted after 3 mute key presses" 3 "STUB_MUTED=false" "STUB_KEYS_LOST=99"
+amute "sound android: no STREAM_MUSIC line - refused, no key pressed" 1 "cannot be read" 0 "STUB_MUTED=none"
+amute "sound android: SV_ALLOW_SOUND=1 - nothing read or pressed" 0 "NOT GATED" 0 "STUB_MUTED=false" "SV_ALLOW_SOUND=1"
 
 # A linked worktree has no .simulator-verify/ of its own: the bundle id comes from the main one.
 git -C "$R" worktree add -q "$T/wt" >/dev/null 2>&1
