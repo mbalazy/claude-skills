@@ -3,7 +3,7 @@
 # A server that is not listed is ignored: the hook stays silent for it.
 
 work_dir: /tmp/jira-media   # downloads and frame sheets, <work_dir>/<ISSUE-KEY>/
-max_mb: 200                 # a bigger attachment is skipped with a note
+max_mb: 1000                # a bigger attachment is skipped with a note
 
 servers:
   # env file with JIRA_URL + JIRA_USERNAME + JIRA_API_TOKEN (or JIRA_PERSONAL_TOKEN)

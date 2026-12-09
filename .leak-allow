@@ -33,3 +33,5 @@ com.mobilenext.mobilecli.DeviceServer
 com.callstack.agentdevice
 com.callstack.agentdevice.imehelper
 com.callstack.agentdevice.snapshothelper
+# Fictional Slack workspace used in skill tests
+example.slack.com

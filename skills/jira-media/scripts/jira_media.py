@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""jira-media: fetch the video attachments of a Jira issue and cut them into frame sheets.
+"""jira-media: fetch the video attachments of a Jira issue and cut them into frame sheets;
+name the images, the Slack threads and the outside sources an issue points at.
 
     jira_media.py hook                          PostToolUse hook on mcp__<server>__jira_get_issue (stdin JSON)
     jira_media.py list   KEY --server NAME      attachments of KEY as JSON (--all: not only videos)
+    jira_media.py links  KEY --server NAME      Slack threads and outside sources linked in the issue text, as JSON
     jira_media.py fetch  KEY --server NAME      download the videos to <work_dir>/<KEY>/, print their paths
+                                                (--images: the images instead, --heic: only HEIC ones; HEIC also saved as .jpg)
+    jira_media.py heic   FILE                   convert a HEIC image (any extension) to FILE.jpg next to it
     jira_media.py frames FILE [--crop x,y,w,h]  overview sheets of the whole video (2 fps up to 60 s)
     jira_media.py window FILE START END         dense sheets of START..END s (--fps 6 --cols 6 --crop x,y,w,h)
     jira_media.py config                        print the resolved config (secrets masked)
@@ -18,7 +22,33 @@ HOME = os.path.expanduser("~")
 CFG_DIR = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude")
 CONFIG_PATH = os.environ.get("JIRA_MEDIA_CONFIG") or os.path.join(CFG_DIR, "jira-media", "config.yaml")
 VIDEO_EXT = {".mov", ".mp4", ".m4v", ".webm", ".mkv", ".avi", ".3gp", ".hevc"}
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".heic", ".heif"}
+HEIC_EXT = {".heic", ".heif"}
+DEFAULT_MAX_MB = 1000
 SCRIPT = os.path.abspath(__file__)
+
+# Hosts whose links usually hold recordings, screenshots or files. Matched on the host
+# itself or any subdomain; a "/path" suffix narrows the match to links under that path.
+FILE_HOSTS = {
+    "drive.google.com": "Google Drive", "photos.google.com": "Google Photos", "photos.app.goo.gl": "Google Photos",
+    "dropbox.com": "Dropbox", "dropboxusercontent.com": "Dropbox", "db.tt": "Dropbox",
+    "loom.com": "Loom", "youtube.com": "YouTube", "youtu.be": "YouTube", "vimeo.com": "Vimeo",
+    "box.com": "Box", "wetransfer.com": "WeTransfer", "we.tl": "WeTransfer",
+    "onedrive.live.com": "OneDrive", "1drv.ms": "OneDrive", "sharepoint.com": "SharePoint / OneDrive",
+    "microsoftstream.com": "Microsoft Stream", "icloud.com": "iCloud", "streamable.com": "Streamable",
+    "imgur.com": "Imgur", "frame.io": "Frame.io", "zoom.us/rec": "Zoom recording",
+    "user-images.githubusercontent.com": "GitHub image", "private-user-images.githubusercontent.com": "GitHub image",
+    "github.com/user-attachments": "GitHub attachment",
+}
+# Hosts of documents and designs that may hold the spec or the expected look.
+DOC_HOSTS = {
+    "docs.google.com": "Google Docs", "figma.com": "Figma", "miro.com": "Miro", "notion.so": "Notion",
+    "notion.site": "Notion", "atlassian.net/wiki": "Confluence", "confluence": "Confluence",
+}
+FILE_URL_EXT = VIDEO_EXT | IMAGE_EXT | {".zip", ".pdf", ".log", ".txt", ".csv", ".json", ".har"}
+CODE_HOSTS = {"github.com", "gitlab.com", "bitbucket.org"}
+URL_RE = re.compile(r"https?://[^\s<>\"'\]\[|)]+")
+SLACK_RE = re.compile(r"/archives/([A-Z0-9]+)/p(\d{10})(\d{6})")
 
 
 # ---------------------------------------------------------------- config
@@ -100,7 +130,7 @@ def load_config(required=True):
         cfg = parse_yaml(f.read())
     cfg.setdefault("servers", {})
     cfg["work_dir"] = os.path.expanduser(str(cfg.get("work_dir") or "/tmp/jira-media"))
-    cfg["max_mb"] = float(cfg.get("max_mb") or 200)
+    cfg["max_mb"] = float(cfg.get("max_mb") or DEFAULT_MAX_MB)
     return cfg
 
 
@@ -174,15 +204,27 @@ def is_video(att):
     return (att.get("mimeType") or "").startswith("video/") or os.path.splitext(att.get("filename", ""))[1].lower() in VIDEO_EXT
 
 
-def list_attachments(creds, key, timeout=10):
-    fake = os.environ.get("JIRA_MEDIA_FAKE_ATTACHMENTS")  # tests only
+def is_image(att):
+    return (att.get("mimeType") or "").startswith("image/") or os.path.splitext(att.get("filename", ""))[1].lower() in IMAGE_EXT
+
+
+def is_heic(att):
+    return (att.get("mimeType") or "").lower() in ("image/heic", "image/heif") or os.path.splitext(att.get("filename", ""))[1].lower() in HEIC_EXT
+
+
+def get_issue(creds, key, timeout=10, text=True):
+    """{"attachments": [...], "description": ADF dict or wiki str, "comments": [bodies]}.
+    One GET: the issue endpoint returns every comment (Cloud, checked on 21 of 21)."""
+    fake = os.environ.get("JIRA_MEDIA_FAKE_ATTACHMENTS")  # tests only: a list = attachments, a dict = the whole issue
     if fake:
         with open(fake) as f:
-            return json.load(f)
+            data = json.load(f)
+        return data if isinstance(data, dict) else {"attachments": data, "description": None, "comments": []}
+    fields = "attachment,description,comment" if text else "attachment"
     last = None
     for api in ("3", "2"):  # Cloud, then Server / Data Center
         try:
-            with _get(f"{creds['url']}/rest/api/{api}/issue/{urllib.parse.quote(key)}?fields=attachment", creds["auth"], timeout) as r:
+            with _get(f"{creds['url']}/rest/api/{api}/issue/{urllib.parse.quote(key)}?fields={fields}", creds["auth"], timeout) as r:
                 data = json.load(r)
             break
         except urllib.error.HTTPError as e:
@@ -191,8 +233,112 @@ def list_attachments(creds, key, timeout=10):
                 raise
     else:
         raise last
+    f = data.get("fields") or {}
+    return {"attachments": _attachments(f), "description": f.get("description"),
+            "comments": [c.get("body") for c in (f.get("comment") or {}).get("comments") or []]}
+
+
+def list_attachments(creds, key, timeout=10):
+    return get_issue(creds, key, timeout, text=False)["attachments"]
+
+
+def _walk(node, where, out):
+    """URLs from an ADF tree (Cloud) or a wiki-markup string (Server / DC): (url, where, how)."""
+    if isinstance(node, str):
+        out.extend((u, where, "text") for u in URL_RE.findall(node))
+    elif isinstance(node, list):
+        for n in node:
+            _walk(n, where, out)
+    elif isinstance(node, dict):
+        t, attrs = node.get("type"), node.get("attrs") or {}
+        if t in ("inlineCard", "blockCard", "embedCard") and attrs.get("url"):
+            out.append((attrs["url"], where, "card"))
+        if t == "media" and attrs.get("type") == "external" and attrs.get("url"):
+            out.append((attrs["url"], where, "embedded image"))
+        for m in node.get("marks") or []:
+            if m.get("type") == "link" and (m.get("attrs") or {}).get("href"):
+                out.append((m["attrs"]["href"], where, "link"))
+        if t == "text" and node.get("text"):
+            out.extend((u, where, "text") for u in URL_RE.findall(node["text"]))
+        _walk(node.get("content"), where, out)
+
+
+def _host_match(host, path, table):
+    for pat, name in table.items():
+        h, _, p = pat.partition("/")
+        if (host == h or host.endswith("." + h) or (h == "confluence" and "confluence" in host)) and \
+                (not p or path.startswith("/" + p)):
+            return name
+    return None
+
+
+def classify(url, jira_url=""):
+    """('slack', ...) / ('file', service) / ('doc', service) / ('file-url', host) / None."""
+    p = urllib.parse.urlparse(url)
+    host = (p.hostname or "").lower()
+    if not host:
+        return None
+    jira_host = (urllib.parse.urlparse(jira_url).hostname or "").lower()
+    if host == jira_host:
+        return ("doc", "Confluence") if p.path.startswith("/wiki") else None  # other issues, own attachments
+    if host.endswith("slack.com") and (p.path.startswith("/archives/") or p.path.startswith("/files/")):
+        return ("slack", "Slack")
+    name = _host_match(host, p.path, FILE_HOSTS)
+    if name:
+        return ("file", name)
+    name = _host_match(host, p.path, DOC_HOSTS)
+    if name:
+        return ("doc", name)
+    ext = os.path.splitext(urllib.parse.unquote(p.path))[1].lower()
+    if ext in FILE_URL_EXT:
+        if host in CODE_HOSTS and ext not in VIDEO_EXT | IMAGE_EXT | {".pdf"}:
+            return None  # a source file in a repo (config, fixture), not material
+        return ("file-url", host)
+    return None
+
+
+def slack_target(url):
+    """channel_id + message_ts for slack_read_thread: the thread parent when the link is a reply."""
+    p = urllib.parse.urlparse(url)
+    m = SLACK_RE.search(p.path)
+    if not m:
+        fid = re.search(r"/files/[A-Z0-9]+/(F[A-Z0-9]+)", p.path)
+        return {"file_id": fid.group(1)} if fid else {}
+    q = urllib.parse.parse_qs(p.query)
+    ts = f"{m.group(2)}.{m.group(3)}"
+    parent = (q.get("thread_ts") or [ts])[0]
+    out = {"channel_id": m.group(1), "message_ts": parent}
+    if parent != ts:
+        out["reply_ts"] = ts
+    return out
+
+
+def issue_links(issue, jira_url=""):
+    """{"slack": [...], "outside": [...]} - each link once, first place it appears."""
+    raw = []
+    _walk(issue.get("description"), "description", raw)
+    for i, body in enumerate(issue.get("comments") or [], 1):
+        _walk(body, f"comment {i}", raw)
+    seen, slack, outside = set(), [], []
+    for url, where, how in raw:
+        url = url.rstrip(".,;:")
+        if url in seen:
+            continue
+        seen.add(url)
+        kind = classify(url, jira_url)
+        if not kind:
+            continue
+        item = {"url": url, "where": where, "service": kind[1]}
+        if kind[0] == "slack":
+            slack.append({**item, **slack_target(url)})
+        else:
+            outside.append({**item, "kind": "embedded image" if how == "embedded image" else kind[0]})
+    return {"slack": slack, "outside": outside}
+
+
+def _attachments(fields):
     out = []
-    for a in (data.get("fields") or {}).get("attachment") or []:
+    for a in fields.get("attachment") or []:
         out.append({
             "id": a.get("id"),
             "filename": a.get("filename"),
@@ -244,6 +390,28 @@ def fetch(creds, cfg, key, atts):
         os.replace(tmp, path)
         results.append({"file": path, "status": f"downloaded {mb:.1f} MB"})
     return results
+
+
+def heic_to_jpg(path):
+    """Read cannot open HEIC; write <path>.jpg next to it (sips on macOS, else ffmpeg). Returns the jpg path."""
+    out = path + ".jpg"
+    if os.path.exists(out) and os.path.getmtime(out) >= os.path.getmtime(path):
+        return out
+    tries = []
+    if subprocess.run(["which", "sips"], capture_output=True).returncode == 0:
+        tries.append(["sips", "-s", "format", "jpeg", path, "--out", out])
+    tries.append(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", path, "-frames:v", "1", out])
+    err = ""
+    for cmd in tries:
+        try:
+            r = _run(cmd)
+        except FileNotFoundError as e:
+            err = str(e)
+            continue
+        if r.returncode == 0 and os.path.exists(out) and os.path.getsize(out) > 0:
+            return out
+        err = (r.stderr or r.stdout).strip()[-300:]
+    raise RuntimeError(f"could not convert {path} to jpg: {err}")
 
 
 # ---------------------------------------------------------------- frames
@@ -427,21 +595,65 @@ def hook():
         return 0
     try:
         creds = credentials(cfg, server, data.get("cwd"))
-        vids = [a for a in list_attachments(creds, key, timeout=8) if is_video(a)]
+        issue = get_issue(creds, key, timeout=8)
+        msg = hook_message(key, server, issue, creds["url"])
     except Exception as e:  # noqa: BLE001 - a hook must not break the session
         _log(cfg, f"{server} {key}: {type(e).__name__}: {e}")
         return 0
-    if not vids:
-        return 0
-    listed = ", ".join(f"{a['filename']} ({a['size'] / 1e6:.1f} MB, {a['created']}, {a['author']})" for a in vids)
-    msg = (f"jira-media: {key} has {len(vids)} video attachment(s) on the issue or its comments: {listed}. "
-           f"What they show is not in the issue text. Before you describe, reproduce or fix this issue, have them watched: "
-           f"invoke the Skill tool with skill `jira-media` and args `{key} --server {server}` (add what to look for). "
-           f"It runs as its own Opus agent and returns what the videos show. "
-           f"Without the Skill tool: Read {os.path.join(os.path.dirname(os.path.dirname(SCRIPT)), 'SKILL.md')} and follow it; "
-           f"it starts with `python3 {SCRIPT} fetch {key} --server {server}`.")
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": msg}}))
+    if msg:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": msg}}))
     return 0
+
+
+def _names(items, fmt, cap=6):
+    shown = ", ".join(fmt(x) for x in items[:cap])
+    return shown + (f", +{len(items) - cap} more" if len(items) > cap else "")
+
+
+def hook_message(key, server, issue, jira_url=""):
+    """The one block the model gets after jira_get_issue; "" when the issue points at nothing outside its text."""
+    atts = issue.get("attachments") or []
+    vids = [a for a in atts if is_video(a)]
+    imgs = [a for a in atts if is_image(a) and not is_video(a)]
+    heic = [a for a in imgs if is_heic(a)]
+    links = issue_links(issue, jira_url)
+    slack, outside = links["slack"], links["outside"]
+    if not (vids or imgs or slack or outside):
+        return ""
+    lines = [f"jira-media: {key} has material outside the issue text."]
+    if vids:
+        lines.append(f"- Videos: {len(vids)} attachment(s) on the issue or its comments: "
+                     + _names(vids, lambda a: f"{a['filename']} ({a['size'] / 1e6:.1f} MB, {a['created']}, {a['author']})") + ".")
+    if slack:
+        lines.append(f"- Slack: {len(slack)} linked message(s)/thread(s): "
+                     + _names(slack, lambda s: f"{s['url']} ({s['where']})")
+                     + ". An issue made from a Slack thread often carries none of the thread's recordings and screenshots.")
+    if vids or slack:
+        what = " and ".join(x for x in ("the videos" if vids else "", "the Slack threads" if slack else "") if x)
+        lines.append(f"  Before you describe, reproduce or fix this issue, have {what} watched: invoke the Skill tool with "
+                     f"skill `jira-media` and args `{key} --server {server}` (add what to look for). It runs as its own "
+                     f"Opus agent{', reads the linked Slack threads with the Slack MCP,' if slack else ''} and returns "
+                     f"what the videos and screenshots show. Without the Skill tool: Read "
+                     f"{os.path.join(os.path.dirname(os.path.dirname(SCRIPT)), 'SKILL.md')} and follow it.")
+    if imgs:
+        line = (f"- Images: {len(imgs)} attachment(s): " + _names(imgs, lambda a: a["filename"])
+                + f". Look at them before you answer: call `mcp__{server}__jira_get_issue_images` with issue_key {key}.")
+        if heic:
+            line += (f" It skips HEIC ({len(heic)}: " + _names(heic, lambda a: a["filename"]) + "): run "
+                     f"`python3 {SCRIPT} fetch {key} --server {server} --heic` and Read the .jpg files it prints.")
+        lines.append(line)
+    files = [o for o in outside if o["kind"] != "doc"]
+    docs = [o for o in outside if o["kind"] == "doc"]
+    fmt = lambda o: f"{o['service']} {o['url']} ({o['where']})"  # noqa: E731
+    if files:
+        lines.append(f"- Not opened, may hold recordings, screenshots or files: {len(files)} outside source(s): "
+                     + _names(files, fmt, cap=8) + ". Tell the user explicitly in your answer that these were not "
+                     "opened and may need their access; never describe what they hold.")
+    if docs:
+        lines.append(f"- Documents and designs linked: {len(docs)}: " + _names(docs, fmt, cap=8)
+                     + ". Open the ones the question depends on (Confluence: `mcp__" + server + "__confluence_get_page`"
+                     " when this server has it; Figma: its own MCP or skill); name the ones left unopened to the user.")
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- cli
@@ -480,10 +692,17 @@ def main(argv):
             print(f"{name}: {state}")
         print(f"work_dir: {cfg['work_dir']}  max_mb: {cfg['max_mb']:g}  config: {CONFIG_PATH}")
         return 0
-    if cmd in ("list", "fetch"):
+    if cmd == "heic":
+        if len(args) != 1:
+            die("usage: heic FILE", 2)
+        print(heic_to_jpg(os.path.abspath(args[0])))
+        return 0
+    if cmd in ("list", "fetch", "links"):
         server = _arg(args, "--server")
         show_all = "--all" in args
-        args = [a for a in args if a != "--all"]
+        heic_only = "--heic" in args
+        images = "--images" in args or heic_only
+        args = [a for a in args if a not in ("--all", "--images", "--heic")]
         if len(args) != 1 or not server:
             die(f"usage: {cmd} KEY --server NAME", 2)
         key = args[0].strip().upper()
@@ -491,18 +710,31 @@ def main(argv):
         if server not in cfg["servers"]:
             die(f"server {server} is not in {CONFIG_PATH}", 2)
         creds = credentials(cfg, server)
+        if cmd == "links":
+            print(json.dumps(issue_links(get_issue(creds, key), creds["url"]), indent=1, ensure_ascii=False))
+            return 0
         atts = list_attachments(creds, key)
-        vids = atts if show_all else [a for a in atts if is_video(a)]
+        what = "HEIC" if heic_only else "image" if images else "video"
+        picked = atts if show_all else [a for a in atts if (is_heic(a) if heic_only else
+                                                            is_image(a) and not is_video(a) if images else is_video(a))]
         if cmd == "list":
-            print(json.dumps([{k: v for k, v in a.items() if k != "content"} for a in vids], indent=1, ensure_ascii=False))
+            print(json.dumps([{k: v for k, v in a.items() if k != "content"} for a in picked], indent=1, ensure_ascii=False))
             return 0
-        if not vids:
-            print(f"{key}: no video attachments")
+        if not picked:
+            print(f"{key}: no {what} attachments")
             return 0
-        res = fetch(creds, cfg, key, vids)
-        for r in res:
+        res = fetch(creds, cfg, key, picked)
+        failed = False
+        for r, a in zip(res, picked):
             print(f"{r['status']}: {r['file']}")
-        return 1 if any(r["status"].startswith("FAILED") for r in res) else 0
+            failed |= r["status"].startswith("FAILED")
+            if images and is_heic(a) and os.path.isabs(r["file"]):
+                try:
+                    print(f"converted for Read: {heic_to_jpg(r['file'])}")
+                except RuntimeError as e:
+                    print(f"FAILED: {e}")
+                    failed = True
+        return 1 if failed else 0
     if cmd == "frames":
         out = _arg(args, "--out")
         crop = _arg(args, "--crop")
