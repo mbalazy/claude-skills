@@ -25,3 +25,11 @@ those sessions the main source of leaks.
   (`~/.config/claude-skills/denylist.txt`), so this file and the script never contain them.
   When it reports a hit, fix the text; never commit with `--no-verify`. A FICTIONAL value
   that looks real (a fake udid in a test) goes into `.leak-allow`.
+
+## Testing the tooling on the user's Mac
+
+The user works on the Mac these tests run on. One iOS simulator boot costs about three cores for three minutes, and a loop of boots made the Mac unusable (`skills/simulator-verify/references/benchmarks.md`, "Simulator boot cost").
+
+- Reuse one booted test simulator for the whole test session. Never shut it down and boot it, or erase it, in a loop.
+- A check that needs a cold boot (a setting that resets on boot) gets one boot per check, not one per attempt. Batch such checks together.
+- Shut the test simulator down when the testing is over.

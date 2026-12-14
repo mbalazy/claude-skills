@@ -84,6 +84,13 @@ The same Mac and server, one Android 16 (API 36) retail phone on USB, `user` bui
   10 s); `unlock` exit 1 naming the PIN; the rig check's locked verdict in 3 s. A new
   install of the 57 MB debug APK on the locked phone: 3 s, no consent dialog.
 
+## Simulator boot cost (2026-12-09)
+
+An Apple Silicon Mac with 18 cores (6 performance + 12 efficiency) and 64 GB; iOS 27.0 simulator runtime, a stock iPhone 17 device type; `ps` CPU time of the processes under the simulator's `launchd_sim`.
+
+- **One boot**: about 8 CPU-minutes in the first 3 minutes (about three cores on average), `diagnosticd` alone 2.1 of them; about 160 processes started. Host-side processes (render server, Metal host, kernel) come on top and are not counted.
+- **A test loop that shut down and booted one simulator every 1.5-4 minutes** (three boots in six minutes): in the boot windows with no test runner going, the Mac at 0-12% idle with 58-77% system time, load average 144-285.
+
 ## Where the other dated numbers live
 
 Numbers that justify one specific rule stay next to that rule, with their date:
