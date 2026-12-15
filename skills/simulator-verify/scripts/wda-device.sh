@@ -12,6 +12,7 @@
 #   wda-device.sh [<udid>] [--port N] [--team TEAM_ID] [--bundle-id ID] [--timeout S]
 #   wda-device.sh [<udid>] --status
 #   wda-device.sh [<udid>] --stop
+#   wda-device.sh [<udid>] --log-check   # one WARN line when this phone's live test log is too big
 #   wda-device.sh [<udid>] --wifi [--team TEAM_ID] ...   # no cable: WDA on the phone's own address
 #
 #   <udid>        the phone (0000XXXX-XXXXXXXXXXXXXXXX from `xcrun devicectl list devices`);
@@ -23,7 +24,10 @@
 #                 com.$USER.WebDriverAgentRunner); the installed runner is <id>.xctrunner
 #   --timeout S   how long to wait for /status (default 420: a cold build takes ~5 min)
 #   --status      report whether the tunnel and WDA answer, exit 0/1, change nothing
-#   --stop        end this phone's WDA and iproxy screens
+#   --stop        end this phone's WDA run and iproxy tunnel - the screens and, by pid, whatever
+#                 survived them - and remove the test results nothing uses any more
+#   --log-check   print one WARN line when this phone's live run has a test log over
+#                 $WDA_LOG_CAP_MB (default 2048), else nothing; exit 0 either way
 #   --wifi        the phone is paired over the network only (devicectl "Transport Type:
 #                 localNetwork", nothing on USB): no iproxy, WebDriverAgent is reached at the
 #                 address its run prints (ServerURLHere http://<phone-ip>:8100). The address
@@ -65,6 +69,23 @@
 # Team profile lives 7 days, and without the flag xcodebuild cannot renew an expired one
 # ("No profiles for '<id>.xctrunner' were found ... Automatic signing is disabled",
 # 2026-12-15, iPhone 12 - the runner already on the phone kept working until it was stopped).
+#
+# Quitting a screen does not end what runs in it. The run is SCREEN -> login -> bash -c ->
+# xcodebuild, and the hangup the quit sends does not always reach the end of that chain:
+# on 2026-12-14 an xcodebuild run was found writing its test log three days after its screen
+# was gone, and quitting an iproxy screen left iproxy and its login running. So --stop and a
+# fresh start end this phone's xcodebuild WDA run and iproxy by pid after the screens, and
+# check they are gone.
+#
+# Test logs: every run writes an .xcresult under <home>/DerivedData/Logs/Test (one directory
+# for all phones), and its Session log grows with every request WDA serves - ~25 MB per
+# minute of driving (2026-12-14); a run polled for three days reached 15 GB. Nothing rotates
+# it. So --stop and a start remove a result only when BOTH hold: no process has a file open
+# in it, and nothing in it changed for $WDA_RESULT_MIN_AGE minutes (default 60) - either one
+# alone keeps a live run safe, another phone's included. The result of the run this script
+# just ended skips the age test (it was open until now). --status, a start that finds WDA up
+# and rig-check.sh warn when this phone's live run passes $WDA_LOG_CAP_MB; restarting the run
+# is what starts a new, empty log.
 
 set -uo pipefail
 
@@ -77,6 +98,8 @@ PORT="${WDA_DEVICE_PORT:-8200}"
 TEAM="${WDA_TEAM_ID:-}"
 BUNDLE="${WDA_BUNDLE_ID:-com.${USER}.WebDriverAgentRunner}"
 TIMEOUT=420
+MIN_AGE="${WDA_RESULT_MIN_AGE:-60}"
+CAP_MB="${WDA_LOG_CAP_MB:-2048}"
 MODE="up"
 UDID=""
 WIFI=""
@@ -89,6 +112,7 @@ while [[ $# -gt 0 ]]; do
     --timeout)   TIMEOUT="$2"; shift 2 ;;
     --status)    MODE="status"; shift ;;
     --stop)      MODE="stop"; shift ;;
+    --log-check) MODE="logcheck"; shift ;;
     --wifi)      WIFI=1; shift ;;
     -h|--help)   sed -n '2,40p' "$0"; exit 0 ;;
     -*)          echo "unknown option: $1" >&2; exit 2 ;;
@@ -140,7 +164,7 @@ elif [[ -z "$UDID" ]]; then
   UDID="$PHONES"
 # --stop asks nothing of the phone: a USB run whose cable was pulled is still two screens
 # on this Mac to end (2026-12-04: --stop refused exactly then, leaving the run up).
-elif [[ "$MODE" != stop ]] && ! connected_devices | grep -x "$UDID" >/dev/null; then
+elif [[ "$MODE" != stop && "$MODE" != logcheck ]] && ! connected_devices | grep -x "$UDID" >/dev/null; then
   echo "ERROR: $UDID is not a plugged-in physical iPhone right now:" >&2
   xcrun devicectl list devices 2>/dev/null | sed 's/^/  /' >&2
   if paired_devices | grep -x "$UDID" >/dev/null; then
@@ -156,10 +180,92 @@ LOG="$HOME_DIR/wda-$UDID.log"
 URL_FILE="$HOME_DIR/wda-$UDID.url"
 PKG="$HOME_DIR/package"
 DD="$HOME_DIR/DerivedData"
+RESULTS="$DD/Logs/Test"
 
 # `screen -ls` exits non-zero when every session is detached, which under pipefail
 # would hide a match - so its status is dropped and grep's is the answer.
 screen_up() { { screen -ls 2>/dev/null || true; } | grep -E "[0-9]+\.$1[[:space:]]" >/dev/null; }
+
+# Processes by the program they run, never by a pattern anywhere in the command line:
+# `pgrep -f` also matches a shell whose command only mentions the words (a session's own
+# `zsh -c "... xcodebuild ... id=<udid>"`). $1 = the program's basename; the rest = strings
+# its command line must all contain.
+pids_running() {
+  local prog="$1"; shift
+  ps -axo pid=,args= 2>/dev/null | awk -v prog="$prog" -v words="$*" '
+    { n = split($2, p, "/"); if (p[n] != prog) next
+      k = split(words, w, " "); for (i = 1; i <= k; i++) if (index($0, w[i]) == 0) next
+      print $1 }'
+}
+wda_run_pids() { pids_running xcodebuild WebDriverAgentRunner "id=$UDID"; }
+tunnel_pids()  { pids_running iproxy "$UDID"; }
+
+# What survived the screens: this phone's xcodebuild WDA run and its iproxy, ended by pid
+# (TERM, then KILL after 10 s) and checked. Exit 1 when something is still alive.
+end_leftovers() {
+  local pids pid i left
+  pids="$(wda_run_pids) $(tunnel_pids)"
+  [[ -n "${pids//[[:space:]]/}" ]] || return 0
+  for pid in $pids; do
+    echo "stopping leftover pid $pid: $(ps -o args= -p "$pid" 2>/dev/null | cut -c1-80)"
+    kill "$pid" 2>/dev/null
+  done
+  for ((i = 0; i < 40; i++)); do
+    left=""; for pid in $pids; do kill -0 "$pid" 2>/dev/null && left="$left $pid"; done
+    [[ -z "$left" ]] && return 0
+    sleep 0.25
+  done
+  for pid in $left; do kill -9 "$pid" 2>/dev/null && echo "killed pid $pid (it ignored TERM for 10 s)"; done
+  sleep 0.5
+  left=""; for pid in $pids; do kill -0 "$pid" 2>/dev/null && left="$left $pid"; done
+  [[ -z "$left" ]] && return 0
+  echo "ERROR: still alive after KILL:$left - end them by hand (ps -o pid,args -p ${left# })" >&2
+  return 1
+}
+
+# .xcresult directories under $RESULTS that a live xcodebuild has a file open in; the
+# arguments narrow it like pids_running (none = every xcodebuild on the Mac).
+open_results() {
+  local pids
+  pids="$(pids_running xcodebuild "$@" | paste -sd, -)"
+  [[ -n "$pids" ]] || return 0
+  # lsof prints resolved paths (/var -> /private/var), so both spellings are matched and
+  # the result is given back as $RESULTS spells it.
+  lsof -b -w -p "$pids" -Fn 2>/dev/null | awk -v r="$RESULTS/" -v rr="$(cd "$RESULTS" 2>/dev/null && pwd -P)/" '
+    substr($0, 1, 1) == "n" { f = substr($0, 2)
+      if (index(f, r) == 1) rest = substr(f, length(r) + 1)
+      else if (index(f, rr) == 1) rest = substr(f, length(rr) + 1)
+      else next
+      i = index(rest, ".xcresult"); if (i) print r substr(rest, 1, i + 8) }' | sort -u
+}
+
+# prune_results [<newline-separated result dirs of the run just ended>] - see "Test logs"
+# in the header.
+prune_results() {
+  [[ -d "$RESULTS" ]] || return 0
+  local open d n=0 kb=0 s nl=$'\n' ended
+  ended="$nl${1:-}$nl"
+  open="$(open_results)"
+  for d in "$RESULTS"/*.xcresult; do
+    [[ -d "$d" ]] || continue
+    grep -qxF -- "$d" <<< "$open" && continue
+    if [[ "$ended" != *"$nl$d$nl"* ]] && [[ -n "$(find "$d" -mmin "-$MIN_AGE" -print 2>/dev/null | head -1)" ]]; then continue; fi
+    s="$(du -sk "$d" 2>/dev/null | cut -f1)"
+    rm -rf "$d" && { n=$((n + 1)); kb=$((kb + ${s:-0})); }
+  done
+  (( n == 0 )) || echo "removed $n old WDA test result(s), $((kb / 1024)) MB, from $RESULTS (no process had them open; ended by this script or unchanged for ${MIN_AGE} min)"
+}
+
+# One WARN line when this phone's live run has a test log over $CAP_MB, else nothing.
+log_check() {
+  local d kb
+  while IFS= read -r d; do
+    [[ -n "$d" ]] || continue
+    kb="$(du -sk "$d" 2>/dev/null | cut -f1)"
+    (( ${kb:-0} > CAP_MB * 1024 )) || continue
+    echo "WARN: iPhone $UDID's WDA test log is $((kb / 1024)) MB (over WDA_LOG_CAP_MB=$CAP_MB) and grows with every request; restart the run when nothing drives it: $HERE/wda-device.sh $UDID --stop && $HERE/wda-device.sh $UDID ($d)"
+  done <<< "$(open_results WebDriverAgentRunner "id=$UDID")"
+}
 
 # The tunnel that already leads to this phone, whatever port it was started on.
 existing_tunnel_port() {
@@ -209,6 +315,7 @@ report_status() {
     if [[ -n "$u" ]] && url_answers "$u"; then
       echo "WDA UP for $UDID over Wi-Fi: $u (screen: $(screen_up "$SCREEN_WDA" && echo "$SCREEN_WDA" || echo "no $SCREEN_WDA"))"
       echo "  drive it: SIM_UDID=$UDID $HERE/sim-ui.sh elements   (sim-ui.sh reads the address from $URL_FILE)"
+      log_check
       return 0
     fi
     echo "WDA DOWN for $UDID: ${u:+nothing answers at $u; }no Wi-Fi run is up${u:+ any more}."
@@ -218,6 +325,7 @@ report_status() {
   if [[ -n "$t" ]] && wda_answers "$t"; then
     echo "WDA UP for $UDID: http://localhost:$t (runner built $(wda_built "$t"); screens: $(screen_up "$SCREEN_WDA" && echo "$SCREEN_WDA" || echo "no $SCREEN_WDA"), $(screen_up "$SCREEN_PROXY" && echo "$SCREEN_PROXY" || echo "no $SCREEN_PROXY"))"
     echo "  drive it: SIM_UDID=$UDID $HERE/sim-ui.sh elements   (WDA_PORT derives itself from the tunnel)"
+    log_check
     return 0
   fi
   if [[ -n "$t" ]]; then
@@ -231,16 +339,19 @@ report_status() {
 
 case "$MODE" in
   status) report_status; exit $? ;;
+  logcheck) log_check; exit 0 ;;
   stop)
     kill_orphaned_diagnose
+    ENDED="$(open_results WebDriverAgentRunner "id=$UDID")"
     for s in "$SCREEN_WDA" "$SCREEN_PROXY"; do
       if screen_up "$s"; then screen -S "$s" -X quit && echo "stopped screen $s"; fi
     done
-    # A tunnel started by hand (not in our screen) is still ours to stop: it names the phone.
-    for pid in $(pgrep -f -- "iproxy .* -u $UDID" 2>/dev/null); do kill "$pid" 2>/dev/null && echo "stopped iproxy pid $pid"; done
+    # A run or tunnel started by hand (not in our screen) is still ours to stop: it names the phone.
+    end_leftovers; RC=$?
     rm -f "$URL_FILE"
     reap_diagnose_after_quit
-    exit 0
+    prune_results "$ENDED"
+    exit $RC
     ;;
 esac
 
@@ -292,12 +403,15 @@ if [ "${WDA_KEEP_KEYBOARD:-1}" = 1 ]; then
   echo "keyboard: building from $BUILD_PKG without WDA's keyboard reset (phone keeps Auto-Correction and Predictive Text)"
 fi
 
-# Stale pieces first: an iproxy on the port with no WDA behind it, an old test run.
+# Stale pieces first: an iproxy on the port with no WDA behind it, an old test run - also one
+# whose screen is long gone (2026-12-14: a second run would have started next to it).
+kill_orphaned_diagnose   # before lsof: an orphaned collector makes it hang
+ENDED="$(open_results WebDriverAgentRunner "id=$UDID")"
 if screen_up "$SCREEN_WDA"; then screen -S "$SCREEN_WDA" -X quit; reap_diagnose_after_quit; else kill_orphaned_diagnose; fi
 if screen_up "$SCREEN_PROXY"; then screen -S "$SCREEN_PROXY" -X quit; fi
-OLD_T="$(existing_tunnel_port)"
-[[ -n "$OLD_T" ]] && for pid in $(pgrep -f -- "iproxy .* -u $UDID"); do kill "$pid" 2>/dev/null; done
+end_leftovers || exit 1
 rm -f "$URL_FILE"
+prune_results "$ENDED"
 if [[ -z "$WIFI" ]] && lsof -ti tcp:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
   echo "ERROR: :$PORT is taken by: $(ps -o command= -p "$(lsof -ti tcp:"$PORT" -sTCP:LISTEN | head -1)")" >&2
   echo "       pick another with --port" >&2

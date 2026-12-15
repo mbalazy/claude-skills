@@ -14,7 +14,9 @@ VERBOSE=""; [[ "${1:-}" == "-v" ]] && VERBOSE=1
 T="$(mktemp -d -t test-reap-diagnose)"
 FAKE="0000FFFF-$(printf '%016X' $$)"        # never a real phone: 0000FFFF is no Apple chip id
 OTHER="0000FFFE-$(printf '%016X' $$)"
+EXTRA_PIDS=""
 cleanup() {
+  [[ -n "$EXTRA_PIDS" ]] && kill -9 $EXTRA_PIDS 2>/dev/null
   pkill -f "devicectl diagnose --devices $FAKE" 2>/dev/null
   pkill -f "devicectl diagnose --devices $OTHER" 2>/dev/null
   pkill -f "reap-diagnose.sh $FAKE" 2>/dev/null
@@ -168,6 +170,52 @@ OUT="$(PATH="$T/wbin:$T/bin:$PATH" WDA_DEVICE_HOME="$T/home" "$HERE/wda-device.s
 [[ "$RC" == 0 ]] && grep -q "stopped screen iproxy-${FAKE:0:8}" <<< "$OUT" && ! screen -ls 2>/dev/null | grep -q "iproxy-${FAKE:0:8}" \
   && ok "--stop ends a USB run after the cable is pulled" || bad "--stop with the cable out: exit $RC: $OUT"
 screen -S "iproxy-${FAKE:0:8}" -X quit >/dev/null 2>&1
+
+# --- wda-device.sh: what survives the screens, and the test logs -----------------------------
+# 2026-12-14: an xcodebuild WDA run wrote its test log for three days after its screen was
+# gone (15 GB), and quitting an iproxy screen left iproxy running. Stand-ins are `sleep`
+# processes renamed to the real command lines; only this test's fake udids are touched.
+# standin <argv0> [ignore-term] - prints its pid; a third argument holds that file open
+standin() {
+  if [[ -n "${3:-}" ]]; then
+    ( [[ -n "${2:-}" ]] && trap '' TERM; exec -a "$1" sleep 120 ) 3>>"$3" >/dev/null 2>&1 &
+  else
+    ( [[ -n "${2:-}" ]] && trap '' TERM; exec -a "$1" sleep 120 ) >/dev/null 2>&1 &
+  fi
+  EXTRA_PIDS="$EXTRA_PIDS $!"; echo $!
+}
+R="$T/home/DerivedData/Logs/Test"
+mkdir -p "$R/old.xcresult/Staging" "$R/young.xcresult" "$R/other-live.xcresult" "$R/ended.xcresult"
+echo x > "$R/old.xcresult/Staging/Session.log"; echo x > "$R/young.xcresult/Session.log"
+echo x > "$R/other-live.xcresult/Session.log"; echo x > "$R/ended.xcresult/Session.log"
+find "$R/old.xcresult" "$R/other-live.xcresult" -exec touch -t 202612010000 {} +
+X1="$(standin "xcodebuild -project WebDriverAgent.xcodeproj -scheme WebDriverAgentRunner -destination id=$FAKE test" "" "$R/ended.xcresult/Session.log")"
+X2="$(standin "xcodebuild -project WebDriverAgent.xcodeproj -scheme WebDriverAgentRunner -destination id=$OTHER test" "" "$R/other-live.xcresult/Session.log")"
+X3="$(standin "iproxy 8291 8100 -u $FAKE" term)"
+X4="$(standin "zsh -c pgrep -f xcodebuild WebDriverAgentRunner id=$FAKE; iproxy -u $FAKE")"
+X5="$(standin "xcodebuild -scheme SomeApp -destination id=$FAKE build")"
+sleep 0.5
+dd if=/dev/zero of="$R/ended.xcresult/big" bs=1024 count=2048 2>/dev/null
+OUT="$(WDA_DEVICE_HOME="$T/home" WDA_LOG_CAP_MB=1 "$HERE/wda-device.sh" "$FAKE" --log-check 2>&1)"
+grep -q "^WARN: iPhone $FAKE's WDA test log is 2 MB (over WDA_LOG_CAP_MB=1)" <<< "$OUT" && grep -q "ended.xcresult" <<< "$OUT" \
+  && ok "--log-check warns about this phone's live run over the cap" || bad "--log-check: $OUT"
+OUT="$(WDA_DEVICE_HOME="$T/home" "$HERE/wda-device.sh" "$FAKE" --log-check 2>&1)"
+[[ -z "$OUT" ]] && ok "--log-check is silent under the cap" || bad "--log-check under the cap: $OUT"
+OUT="$(WDA_DEVICE_HOME="$T/home" "$HERE/wda-device.sh" "$FAKE" --stop 2>&1)"; RC=$?
+[[ -n "$VERBOSE" ]] && printf '%s\n' "$OUT" | sed 's/^/      | /'
+[[ "$RC" == 0 ]] && ok "--stop exits 0 when everything ended" || bad "--stop exit $RC: $OUT"
+alive "$X1" && bad "--stop left this phone's xcodebuild WDA run $X1 (no screen)" || ok "--stop ends this phone's xcodebuild WDA run that has no screen"
+alive "$X3" && bad "--stop left this phone's iproxy $X3 (it ignores TERM)" || ok "--stop ends this phone's iproxy, KILL after TERM is ignored"
+grep -q "killed pid $X3 (it ignored TERM" <<< "$OUT" && ok "--stop says it had to KILL" || bad "no KILL line: $OUT"
+alive "$X2" && ok "--stop leaves another phone's WDA run" || bad "--stop killed $OTHER's run $X2"
+alive "$X4" && ok "--stop leaves a shell that only mentions the words" || bad "--stop killed shell stand-in $X4"
+alive "$X5" && ok "--stop leaves an app build to the same phone" || bad "--stop killed the app build $X5"
+[[ ! -e "$R/ended.xcresult" ]] && ok "the result of the run it ended is removed" || bad "ended.xcresult left"
+[[ ! -e "$R/old.xcresult" ]] && ok "an old result nobody has open is removed" || bad "old.xcresult left"
+[[ -d "$R/young.xcresult" ]] && ok "a result changed within the last hour is kept" || bad "young.xcresult removed"
+[[ -d "$R/other-live.xcresult" ]] && ok "an old result another phone's live run has open is kept" || bad "other-live.xcresult removed"
+grep -q "removed 2 old WDA test result(s)" <<< "$OUT" && ok "--stop names what it removed" || bad "no removal line: $OUT"
+kill -9 "$X2" "$X4" "$X5" 2>/dev/null
 
 echo
 echo "$PASS passed, $FAIL failed"

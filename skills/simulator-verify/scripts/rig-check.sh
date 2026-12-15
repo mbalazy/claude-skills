@@ -360,6 +360,9 @@ fi
 KIND="$(udid_kind "$UDID")"
 if [[ "$KIND" == device ]]; then
   note "target:  physical iPhone $UDID (lifecycle via devicectl, marker via Metro's CDP inspector)"
+  # A WDA run on the phone keeps a test log nothing rotates (wda-device.sh, "Test logs").
+  _wl="$("$SCRIPT_DIR/wda-device.sh" "$UDID" --log-check 2>/dev/null)"
+  [[ -n "$_wl" ]] && note "${_wl/#WARN: /WARN:    }"
   if ! connected_devices | grep -x "$UDID" >/dev/null; then
     verdict DEAD "iPhone $UDID is not plugged in (xcrun devicectl list devices)"
   fi
