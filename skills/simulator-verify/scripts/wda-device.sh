@@ -61,7 +61,10 @@
 # profile ("iOS Team Provisioning Profile: *") that already lists the phone needs no Apple
 # account in Xcode; manual signing with that profile is refused ("profile is Xcode
 # managed", "WebDriverAgentLib does not support provisioning profiles"). So this passes
-# CODE_SIGN_STYLE=Automatic and the team, nothing else.
+# CODE_SIGN_STYLE=Automatic and the team, plus -allowProvisioningUpdates: a free Personal
+# Team profile lives 7 days, and without the flag xcodebuild cannot renew an expired one
+# ("No profiles for '<id>.xctrunner' were found ... Automatic signing is disabled",
+# 2026-12-15, iPhone 12 - the runner already on the phone kept working until it was stopped).
 
 set -uo pipefail
 
@@ -304,7 +307,8 @@ fi
 : > "$LOG"
 screen -dmS "$SCREEN_WDA" bash -c "cd '$BUILD_PKG' && xcodebuild -project WebDriverAgent.xcodeproj -scheme WebDriverAgentRunner \
   -destination 'id=$UDID' -derivedDataPath '$DD' CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM='$TEAM' \
-  CODE_SIGN_IDENTITY='Apple Development' PRODUCT_BUNDLE_IDENTIFIER='$BUNDLE' -collect-test-diagnostics never test > '$LOG' 2>&1"
+  CODE_SIGN_IDENTITY='Apple Development' PRODUCT_BUNDLE_IDENTIFIER='$BUNDLE' -allowProvisioningUpdates \
+  -collect-test-diagnostics never test > '$LOG' 2>&1"
 [[ -n "$WIFI" ]] || screen -dmS "$SCREEN_PROXY" bash -c "iproxy $PORT 8100 -u $UDID"
 # The run's guard against the orphaned collector (see the header): it follows the screen's pid,
 # so it ends with this run and never outlives it by more than its tail.
@@ -355,7 +359,7 @@ except Exception: print("?")'))"
       echo "     or a fresh runner install); keep the phone unlocked and retry." >&2
     fi
     if grep -qiE 'not been trusted|Developer Mode' "$LOG"; then echo "  => trust the Mac on the phone / enable Developer Mode (Settings > Privacy & Security) and retry" >&2; fi
-    if grep -qiE 'No profiles|provisioning|Signing for' "$LOG"; then echo "  => signing: the team's Xcode-managed profile must already list this phone (--team)" >&2; fi
+    if grep -qiE 'No profiles|provisioning|Signing for' "$LOG"; then echo "  => signing: the team's Xcode-managed profile must list this phone (--team); renewing an expired one needs that team's Apple ID signed in to Xcode (Settings > Accounts)" >&2; fi
     [[ -n "$WIFI" ]] && grep -q ServerURLHere "$LOG" && echo "  => the run printed $(run_url) but it never answered from this Mac - is the Mac on the phone's network?" >&2
     screen -S "$SCREEN_PROXY" -X quit 2>/dev/null
     exit 1
