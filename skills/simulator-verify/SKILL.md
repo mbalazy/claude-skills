@@ -48,7 +48,7 @@ The Metro port and the bundle id always come from `.simulator-verify/config.md` 
 - **Launch apps only through the scripts.** A bare `xcrun simctl launch`, `simctl openurl`, `devicectl ... launch` or `adb shell am start` skips the gate - that is how the rule was broken three times.
 - **iOS simulator:** the gate reads the volume INSIDE the simulator (`AVAudioSession.outputVolume`, a probe built once into `~/.cache/sound-gate`). `devicectl device info audio` alone is not a read early in a boot: it said `Volume: 0` while the simulator played at 0.6. A simulator also resets its volume once, early in its boot: a set 5-7 s after `simctl boot` read back 0 and was gone by 16-18 s (measured on 5 boots, 2026-12-09); every set after that held. So on a simulator booted less than 45 s ago (`SV_SOUND_SETTLE`) the gate first waits - it says so on stderr - and a fresh boot's first launch takes up to ~45 s longer. Never mute the Mac instead - it cuts the user's own call. An Xcode with no `devicectl ... audio` and no probe is refused: do not launch there without the user's OK.
 - **Android emulator or phone:** STREAM_MUSIC must read `Muted: true` in `dumpsys audio`; the gate presses `input keyevent 164` only after a read that says false (it is a TOGGLE - never send it blind) and reads again. `cmd media_session volume --stream 3 --set 0` stops at 1, not 0 (API 36, 2026-12-08) - it is not a mute. Start an emulator with `-no-audio` as well. On a phone the gate touches media only; anything beyond that is the user's.
-- **Physical iPhone:** not gated - its volume belongs to the person holding it (the rig check notes it).
+- **Physical iPhone:** the scripts do not gate it, and the two obvious tools do not work there (2026-12-14): `xcrun devicectl device info audio` fails on a phone ("Audio Output Device Selection" is not supported, error 1001), and `$S button VOLUME_DOWN` on the home screen moves the RINGER, not media - 17 presses left an app playing at full media volume. The read that works, before the first launch on a phone: open Control Center over WebDriverAgent (`$S drag <x near the right edge> 2 <same x> 400 0.3`), `$S screenshot`, look at the media slider - it must be empty - then `$S button HOME`. Not empty: do not launch, ask the person holding the phone to set media to 0. A voice or call feature of the app under test (a voice chat, a call screen) plays on the CALL volume, which media 0 does not silence: do not open it on a test device unless the ticket is about it.
 - **The exception:** `--allow-sound` on a rig check, `SV_ALLOW_SOUND=1` for the drivers - only when the user said so in this session or the ticket is about sound. The `sound:` line then says `NOT GATED`.
 - **After every check that started playback:** stop it (terminate the app, or confirm the pause in the tree) - never leave it "probably paused".
 - A device the gate cannot silence is a device you do not drive: ask first.
@@ -161,6 +161,15 @@ Every bit of instrumentation (overlays, logs, hardcoded props, probes) comes out
 - **Rig first**: state that the rig check passed (marker seen). A report without it is not a result.
 - **PASS**: what was verified and how (which elements, which navigation, which instances). If any part depends on input produced by another app, say the device check is still outstanding.
 - **FAIL**: concrete, ordered list of discrepancies - element, expected vs actual, coordinates / screenshot reference. Enough for the calling flow to fix without re-observing.
+
+## Leave nothing running (waiting, or done)
+
+A simulator with the app idling on its home screen keeps about 1.75 cores busy, because its screen is rendered all the time; with the app terminated the same simulator costs under 0.1 core (`references/benchmarks.md`, "Simulator vs phone"). A warm boot costs about a minute of all cores, so shutting down a simulator you need again soon saves no CPU - it saves memory and spares the user guessing which simulator is still in use.
+
+- **Waiting** (a build, a review, the user away) longer than a few minutes: `$S terminate $BUNDLE`. A long wait, or no next check planned: `xcrun simctl shutdown <udid>`.
+- **Done**: shut down every simulator and emulator you booted (a simulator's WebDriverAgent goes with it), stop the Metro you started, end a phone's WebDriverAgent and `iproxy` with `$SV/wda-device.sh <udid> --stop`, and kill helper loops and pollers you started. Check each process is really gone - quitting a `screen` can leave its node or `iproxy` child alive.
+- **Keeping something on purpose** (the user asked to look, an acceptance comes next): say so in the report - which device or server, who needs it, until when. A device left running without that line is one the user cannot tell is safe to shut down.
+- Never shut down what another session started; name it in the report instead.
 
 ## Fallback (WDA unavailable)
 

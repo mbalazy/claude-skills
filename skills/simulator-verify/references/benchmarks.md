@@ -106,3 +106,18 @@ Numbers that justify one specific rule stay next to that rule, with their date:
 | simulator vs device clipboard | 2026-08-14, simulator vs iPhone 12 | `gotchas.md` |
 | runner copied between simulators of one runtime | 2026-09-28/29, iOS 26.2 | `wda.md` |
 | reference numbers of the benchmark itself | 2026-08-27, iPhone 17 Pro Max simulator, RN 0.83 | `scripts/simbench.sh` header |
+
+## Simulator vs phone (2026-12-14)
+
+Same Mac (18 cores). The same scripted work on an iOS 27 simulator (Debug build, Metro) and on a physical iPhone over USB (Release build, WebDriverAgent through `iproxy`): one iteration every ~15 s = a tab walk, an `elements --all --names` read and a screenshot; 10 min baseline without the app, 10 min loop, 5 min with the app idling on its home screen. `ps` every 5 s per process group and `iostat` for the whole machine; two clean runs per device, alternating, the runs agree within ~10%.
+
+| | simulator | phone |
+|---|---|---|
+| loop, cores above baseline | +2.45 | +0.32 |
+| core-seconds per iteration | 41 | 6.5 |
+| app idling on its home screen, cores above baseline | +1.75 | ~0 |
+
+- Simulator loop: the app ~0.82, rendering the simulator screen (SimMetalHost, SimRenderServer, Device Hub) ~0.66, the simulator runtime ~0.63, WebDriverAgent in the simulator ~0.20. Metro ~0.01.
+- Phone loop: `remotepairingd` ~0.10, the WebDriverAgent `xcodebuild` ~0.09, short-lived driver processes ~0.12. The phone pays in disk instead: the test run's Session log in the xcresult grows ~25 MB per minute of driving (15 GB after three days of a polling loop).
+- Not measured: the app's launch (4-8 s, too short for 5 s samples), a Release rebuild for the phone after a JS change (a Release build alone is a full-machine load for minutes), a simulator with the Device Hub window closed.
+- Boots on a throwaway simulator, `iostat` above idle: the first boot of a new simulator ~1840 core-seconds and ~2.5 min until it settles; a warm boot ~780 core-seconds (about 13 cores for a minute) and ~1 min. WebDriverAgent start: ~69 core-seconds with the first install, 8-10 after.
