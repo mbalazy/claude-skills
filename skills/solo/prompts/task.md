@@ -220,7 +220,9 @@ round buys nothing.
   checkpoints and their commits, the gate numbers, the runtime verdicts with
   evidence paths, the reviewer's findings and what was done with each,
   decisions and rejected alternatives.
-- **Links**: `branch` already set; `pr` when `--pr` opened one.
+- **Links**: `branch` already set; `pr` when `--pr` opened one; when this task
+  has screenshots in the user's folder, `screenshots: <the shots: folder>`, and
+  the Log block lists their file names.
 - **State file**: `scripts/state.py <file> append <Section> <text>` for the
   sections, `scripts/note.sh <file> <text>` for the Log - nothing else writes
   to that file (step 1), and `task-start` / `task-end` are separate arguments,

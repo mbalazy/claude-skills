@@ -121,14 +121,10 @@ class Shot(Base):
         self.assertEqual(self.run_("shot.sh", self.state("shots: rel/dir"), "A", "x", self.img).returncode, 1)
         self.assertEqual(self.run_("shot.sh", self.state(f"shots: {self.dir}/s"), "A", "x", "/nope.png").returncode, 1)
 
-    def test_default_dir_uses_the_group(self):
-        for slug, body in (("orbit-ios", "name: x\ngroup: orbit\n"), ("vega", "name: y\n")):
-            os.makedirs(os.path.join(self.dir, "pm", slug))
-            with open(os.path.join(self.dir, "pm", slug, "project.yaml"), "w") as fh:
-                fh.write(body)
-        self.assertRegex(self.run_("shot.sh", "--dir", "orbit-ios", "oi-1").stdout, r"/Documents/orbit/solo-[\d-]{10}/oi-1\n$")
-        self.assertRegex(self.run_("shot.sh", "--dir", "vega", "vega-2").stdout, r"/Documents/vega/solo-[\d-]{10}/vega-2\n$")
-        self.assertRegex(self.run_("shot.sh", "--dir", "none", "n-1").stdout, r"/Documents/none/solo-[\d-]{10}/n-1\n$")
+    def test_default_dir_is_inside_the_pm_project(self):
+        out = self.run_("shot.sh", "--dir", "vega", "vega-2").stdout.strip()
+        self.assertTrue(out.startswith(os.path.join(self.dir, "pm", "vega", ".shift", "screenshots") + "/"), out)
+        self.assertRegex(out, r"/\d{4}-\d{2}-\d{2}-vega-2$")
 
 
 if __name__ == "__main__":

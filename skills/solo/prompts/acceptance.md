@@ -45,7 +45,9 @@ and do not start another queue.
 
 - Each task: one dated Log block - `acceptance <date>: OK | partial | failed`,
   what was checked and how, what was fixed (commit), evidence paths - and its
-  brief corrected where the shift's version proved wrong. The tracker gets one
+  brief corrected where the shift's version proved wrong. Screenshots you take
+  go to the same folder as the shift's (the task's `screenshots` link; set it
+  when it is missing), named `acceptance-<what-it-shows>`. The tracker gets one
   Log line.
 - The user gets ONE answer in chat, for a reader who was away: first what they
   have to do, then per task what works now, what does not and what you checked

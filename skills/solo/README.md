@@ -43,5 +43,6 @@ cd <repo>
 When the shift ends it messages the Claude Code session that prepared the queue
 with `solo-prep`, and that session does the acceptance
 (`prompts/acceptance.md`); `--report-to <session-name>|off` changes that. The
-run's screenshots are copied to `~/Documents/<pm group or
-project>/solo-<date>/<first queue id>/`; `--shots <dir>|off` changes that.
+run's screenshots are copied to the project's pm folder
+(`~/.claude/pm/<slug>/.shift/screenshots/<date>-<first queue id>/`) and linked
+from the tasks; `--shots <dir>|off` changes that.

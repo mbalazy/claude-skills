@@ -113,9 +113,11 @@ within the task's scope and AC, keep everything local. Explicitly:
   `<id> <name>` value the state file keeps.
 - `--shots`: the folder for the user's copies of the shift's screenshots.
   Default: a `shots:` line in the tracker's Spec, else the folder
-  `scripts/shot.sh --dir` prints
-  (`~/Documents/<pm group or project>/solo-<date>/<first queue id>`).
-  `--no-runtime` = `off`.
+  `scripts/shot.sh --dir` prints, inside the project's pm folder
+  (`~/.claude/pm/<slug>/.shift/screenshots/<date>-<first queue id>`). Never a
+  code repo, and never the user's personal folders unless they named one. The
+  tracker and every task with a screenshot carry the folder as their
+  `screenshots` link. `--no-runtime` = `off`.
 - `--digest`: the shift ends with the `session-digest` answer in the chat
   (Step Z). **Hardcoded ON for now**: every shift behaves as if `--digest`
   was given, with or without it - the user's decision (2026-11-21), the flag
@@ -313,8 +315,8 @@ the VPS runner.
 - 2026-12-17, two things the user had to add by hand to two overnight queues
   are now defaults: the shift reports back to the session that prepared the
   queue, which does the acceptance (`report-to:`, `prompts/acceptance.md`),
-  and the screenshots of the run are copied to one folder for the user
-  (`shots:`, `scripts/shot.sh`).
+  and the screenshots of the run are copied to one folder in the project's pm
+  directory, linked from the tasks (`shots:`, `scripts/shot.sh`).
 - 2026-09-21, a stack split across two shifts: a dependency from an earlier
   shift counted only as `pushed` + on origin - a state a shift without
   `--push` can never produce - so the second shift always reported "nie

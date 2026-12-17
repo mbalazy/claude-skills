@@ -11,7 +11,9 @@
   names the state left behind.
 - State file: `## Status: closed <ts>`, every task's `## Progress` line final.
 - Tracker Log (or each task's, for an id list): `solo <shift-id>
-  closed <ts>: <n> done, <m> parked, <k> untouched; report <path>`.
+  closed <ts>: <n> done, <m> parked, <k> untouched; report <path>;
+  screenshots <n> in <folder>`. With at least one screenshot the tracker also
+  gets the link `screenshots: <folder>`.
 - **Every task gets its `task-end` line BEFORE the close.** `scripts/note.sh
   <state> task-end <id> <done|parked> <one line>` for each id that has a
   `task-start` - including the one the budget or the queue cut short.

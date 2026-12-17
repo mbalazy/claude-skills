@@ -131,7 +131,8 @@ screen:
 - It is a copy for a person. The evidence stays under `.shift/evidence/`, and a
   screenshot alone still proves no claim (the controls above do).
 - Never a screen with a visible password, token or code.
-- The folder is outside the repo and never committed. A task without a screen
+- The folder lives in the project's pm directory, outside every repo, and is
+  never committed. The task links to it (`prompts/task.md` step 8). A task without a screen
   needs none; `shots: off` makes the script do nothing.
 
 ## When the rig lied

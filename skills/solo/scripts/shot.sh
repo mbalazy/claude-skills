@@ -13,10 +13,9 @@ set -euo pipefail
 
 if [ "${1:-}" = "--dir" ]; then
   [ $# -eq 3 ] || { echo "usage: shot.sh --dir <project-slug> <first-queue-id>" >&2; exit 2; }
-  # several repos of one client share a `group` in pm: one client, one folder
-  group=$(sed -nE "s/^group:[[:space:]]*[\"']?([A-Za-z0-9._-]+).*/\1/p" \
-    "${PM_DATA_DIR:-$HOME/.claude/pm}/$2/project.yaml" 2>/dev/null | head -1 || true)
-  echo "$HOME/Documents/${group:-$2}/solo-$(date +%F)/$3"
+  # in the project's own pm folder, next to the report and the evidence: per
+  # project, in no code repo, so a client screen can never be committed
+  echo "${PM_DATA_DIR:-$HOME/.claude/pm}/$2/.shift/screenshots/$(date +%F)-$3"
   exit 0
 fi
 
