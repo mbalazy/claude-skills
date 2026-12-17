@@ -35,12 +35,12 @@ When hitting a fork (design choice, ambiguous spec, failing approach):
 2. If both are reversible, prefer the **simpler** one.
 3. If genuinely blocked (both options irreversible, or the choice changes scope): do NOT guess. Park it as an open question, switch to another workable part of the task, or stop and leave a clear report.
 
-**Record each decision the moment it is made** - append a one-liner to a running list (scratchpad file or task Log), never reconstruct from memory at the end. Capture: the fork, what was chosen, what was rejected, and why.
+**Record each decision the moment it is made** - append a one-liner to a running list (a scratchpad file), never reconstruct from memory at the end. Capture: the fork, what was chosen, what was rejected, and why.
 
 ## Checkpoints
 
 - Commit early and often - small logical commits on the feature branch. Uncommitted work dies with a crashed session.
-- At natural checkpoints (subgoal done, direction change), update the pm task: `brief` (where we left off) and `body_append` for significant events. Follow the standard brief format (Goal → Decisions → Dead ends → Status → Files).
+- At natural checkpoints (subgoal done, direction change), update the pm task in one call: `brief` (the state now and the next step), `spec` when a decision was made or a dead end found, and one `body_append` line saying what happened. Outputs and measurements go to a file that line names.
 - If the session is at risk of ending (context long, work wrapping up), save the brief FIRST, then finish the report.
 
 ## Final report (mandatory)

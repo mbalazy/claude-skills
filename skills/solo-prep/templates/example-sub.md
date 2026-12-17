@@ -11,7 +11,7 @@ fields are listed first, then the Spec as written to pm.
 - branch: `feat/ACME-230-position-screen`
 - ac: `pnpm turbo run lint typecheck test build --filter='./packages/*' --filter='./apps/web-*' --force`
 - links: `jira`, `plan`, `draft-contract` (the pinned copy), `parent`
-- brief: `Goal: first usable position screen. Decisions: server components, independent risk failure, manual refresh. Status: not started; forks from the shared-data branch. Files: plan section 4, pinned contract copy.`
+- brief: `Goal: first usable position screen. Status: not started; forks from the shared-data branch. Next: read plan section 4 and the pinned contract copy.`
 
 ## Spec
 
@@ -97,7 +97,7 @@ feat/ACME-230-screen-data (depends_on).
   position". Changes if the frozen contract adds one.
 
 ## Next Steps
-- [ ] Settle the ASSUMPTION and INVESTIGATE lines; record results in the Log.
+- [ ] Settle the ASSUMPTION and INVESTIGATE lines; record results in the task's `record.md`.
 - [ ] Screen for both protocols with component tests.
 - [ ] Independent risk failure and refresh, with e2e for the three scenarios.
 - [ ] Gate, runtime pass, one reviewer, brief and Log.

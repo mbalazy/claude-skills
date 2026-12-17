@@ -110,8 +110,9 @@ wrote one, else derived from the AC):
    instrumentation, never to a second round of looking**: a log line, an
    onLayout print, a probe - inside the budget, stripped before the commit.
 5. Record: `OBSERVED: <screen> · <channel> · positive <value> · negative
-   <value> · <evidence path>` in the task's Log and the state file; screenshots
-   and tree dumps go under `~/.claude/pm/<slug>/.shift/evidence/<task-id>/`.
+   <value> · <evidence path>` in the task's `record.md`, under
+   `~/.claude/pm/<slug>/.shift/evidence/<task-id>/`, where the screenshots and
+   tree dumps go too; the state file gets the verdict in a few words.
 
 Verdicts: CONFIRMED (both controls agree with the claim), REFUTED (the
 positive control contradicts it - reopen the build step for that point),

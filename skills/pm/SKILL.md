@@ -27,7 +27,7 @@ Dispatch layer for the `pm` MCP server. All data lives in `~/.claude/pm/` as mar
 When creating tasks with `pm_add_task`:
 - Enrich from conversation context: include relevant technical details, links, branch names
 - Use descriptive link keys: `azure`, `pr`, `slack`, `figma`, `sentry`, `jira` (freeform key=url)
-- Body should include sections as needed: description, context, acceptance criteria, next steps
+- `spec` carries the substance (what, context, decisions, open questions); `body` stays empty at creation
 - `## Acceptance Criteria` - what must be true for the task to be done. Only criteria the user stated or clearly implied. Never invent criteria.
 - Status defaults to the first project status (usually `todo`)
 
@@ -35,49 +35,29 @@ When creating tasks with `pm_add_task`:
 
 When updating tasks with `pm_update_task`:
 - **Links merge** — new links are added, existing ones are never removed
-- **Body appends** — use `body_append` to add notes; existing content is never replaced
+- **Body appends** — `body_append` adds one line to the Log; existing content is never replaced
 - **Tags replace** — if `tags` is provided, it replaces the entire tags list
 - **Brief overwrites** — latest brief replaces previous (current state, not history)
 - Always set `updated` to today (handled automatically by the tool)
 
-## Brief Field
+## Brief, Spec, Log: one fact, one place
 
-The `brief` field stores a short session context summary in task frontmatter. Use it to capture "where we left off" so the next session can pick up immediately.
-
-- **Overwrites** each time (not append) - it's "current state", not history
-- **Cleared on done/archive** - no longer relevant once task is complete
-- **Returned by pm_context** - CC reads it at session start to resume context
-- Use `/pm brief <project> <task-id>` or `pm_update_task` with `brief` param
+- **Brief** - the state now and the next step, up to ~1000 characters. Overwritten each time, kept after done/archive.
+- **Spec** - what holds: scope, decisions with the rejected alternative, the user's vetoes verbatim, dead ends, open questions. Rewritten whole.
+- **Log** - one dated line per event, with a pointer.
+- **A linked file** - outputs, measurements, reports.
 
 ### How to write a brief (`/pm brief`)
 
-When user says `/pm brief <project> <task-id>`, generate a brief from the current conversation and save it via `pm_update_task` with `brief` param.
-
-**Required sections** (use these exact headers):
+When user says `/pm brief <project> <task-id>`, write it from the current conversation and save it via `pm_update_task`:
 
 ```
-Goal: <one-liner - what we're doing and why>
-
-Decisions:
-- <key decision 1>
-- <key decision 2>
-
-Status:
-- Done: <what's completed>
-- TODO: <what remains>
-- Blocker: <if any - PRs waiting, questions pending, external deps>
-
-Files:
-- <path/to/key/file.go> - <why it matters>
-- <path/to/another.ts> - <what was changed/needs change>
+Goal: <one line>
+Status: <what is done, branch / PR / head, what blocks it>
+Next: <the first thing the next session does>
 ```
 
-Guidelines:
-- Be thorough - this is the only context the next session gets
-- Plain text, no markdown headers (just the labels above)
-- Include concrete values: PR numbers, branch names, error messages, line numbers
-- "Decisions" = choices made AND rejected alternatives worth remembering
-- "Files" = only files actively relevant, not every file touched
+A decision or a dead end from this conversation that the Spec does not hold yet goes into `spec` in the same call, with the rejected alternative. Plain text, concrete values (PR numbers, branch names, the error message).
 
 If no task-id is given but there's an obvious "doing" task from conversation context, use that one. If ambiguous, ask.
 

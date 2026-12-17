@@ -96,7 +96,7 @@ frame, a ticket description, a draft spec on someone's branch.
    stamp, fetch time, local copy path. Subs reference the same copy - one date
    per source across the queue (the checker enforces it).
 3. The shared block says: read the pinned copy, not the live page; a change
-   noticed mid-queue goes into the Log and is not re-pinned mid-queue.
+   noticed mid-queue goes into `record.md` and is not re-pinned mid-queue.
 4. Just before handoff, read the version stamp again. Changed: re-pin now,
    update every reference, and log what changed for the queue in the parent.
 

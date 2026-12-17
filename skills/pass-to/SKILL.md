@@ -97,9 +97,8 @@ session.
 
 ### Step 5: Record the handoff, then wait
 
-- pm: `body_append` on the task with the time, the target name, the handoff
-  file path and the agreed return protocol. If the task has a brief, add one
-  line to its Status.
+- pm: one `body_append` line on the task: the time, the target name and the
+  handoff file path (the return protocol is in that file).
 - Tell the user in two or three sentences: who got what, what may need them
   (a sign-in, an OTP, an approval), and that the return triggers the
   acceptance.
@@ -113,7 +112,8 @@ session.
 Treat it as a teammate's report, not as verified fact: open the branch, run
 the gate, look at the evidence files it names, check the rig state it claims,
 and do the acceptance the way `batch-finish` does (verify every ASSUMPTION
-with evidence). Record the acceptance in the pm task Log and brief.
+with evidence). Record it the way batch-finish Step 3 does: the detail in
+`record.md`, one line in the task Log, the brief brought up to date.
 
 ## Called from a project-watch session
 

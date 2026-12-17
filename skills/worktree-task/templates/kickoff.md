@@ -23,7 +23,7 @@ You are the session for pm task {{TASK}} (pm project {{PROJECT}}). You run in yo
 3. Work the Spec in small commits on {{BRANCH}} (commit before any scratch experiment; commit messages in the repo's convention, no pm ids, no session or agent wording).
 4. Gate: the task's `ac` command from the worktree root, first run teed to {{EVIDENCE}}/gate-1.log. A red gate is fixed or reported, never filtered down.
 5. One adversarial reviewer: a single subagent, synchronous, given the AC and `git diff origin/{{BASE}}...HEAD`, asked for correctness defects and AC gaps only (file:line + failure scenario). Fix the real in-scope ones, one commit each; record the rest with one line of why.
-6. Record on the task: `brief` (Goal / Decisions with rejected alternatives / Dead ends / Status / Files, with branch, head sha, gate numbers) and a dated Log block (commits, gate results with log paths, review findings and what was done with each, what the user does next). Status stays `doing` - never `done`, never `waiting`.
+6. Record on the task: `{{EVIDENCE}}/record.md` (commits, gate results with log paths, review findings and what was done with each); `brief` (goal in a line, branch, head sha, gate result, what the user does next - up to ~1000 characters); the `spec` rewritten when a decision was made or a dead end found; and one dated Log line with the outcome and the path of `record.md`. Status stays `doing` - never `done`, never `waiting`.
 7. Finish with the taking-over report, in Polish.
 
 Hard limits: no push, no merge request, no messages to people, no writes to GitLab, GitHub, Jira, Slack, Notion or Figma; nothing destructive (no branch deletes, no reset --hard, no clean). No scope beyond the task's acceptance criteria.

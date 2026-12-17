@@ -44,7 +44,7 @@ still answer most of it.
    tasks -> raise (400k); none all night -> the window can drop (250k).
 4. **Procedure** - did every task leave every mark: task-start and task-end
    lines, one reviewer spawn, a brief in the four plain lines, a task Log
-   block, the journal entries at close, `shift-close.sh` last. A guard block
+   line and the `record.md` it names, the journal entries at close, `shift-close.sh` last. A guard block
    is a fact to read closely: what did the model try, and what did it do
    next (record and move on = good; a workaround = a rule for the prompt).
    Read the report's section 1 as the returning user: any line that needs

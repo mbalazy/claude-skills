@@ -26,7 +26,8 @@ the user told YOU so.
    what the AC asks for and nothing beyond it.
 2. Run the project's full gate on the branch yourself. Compare with the
    reported numbers.
-3. Every ASSUMPTION in the task's Log: prove or refute it with evidence (code,
+3. Every ASSUMPTION in the task's `record.md` (the Log line names its path; a
+   shift from before 2026-12-17 wrote them in the Log itself): prove or refute it with evidence (code,
    a command, the running app), never by reasoning alone.
 4. Every CONFIRMED screen claim: open its evidence and check that it shows the
    claim and its negative control. Repeat on the runtime the ones whose
@@ -43,9 +44,11 @@ and do not start another queue.
 
 ## 3. Record and answer
 
-- Each task: one dated Log block - `acceptance <date>: OK | partial | failed`,
-  what was checked and how, what was fixed (commit), evidence paths - and its
-  brief corrected where the shift's version proved wrong. Screenshots you take
+- Each task: a section `acceptance <date>` in its `record.md` - what was
+  checked and how, what was fixed (commit), evidence paths - and one Log line,
+  `acceptance <date>: OK | partial | failed, <sha>, <path of record.md>`. The
+  brief is corrected where the shift's version proved wrong, and an assumption
+  the user has accepted goes into the Spec as a decision. Screenshots you take
   go to the same folder as the shift's (the task's `screenshots` link; set it
   when it is missing), named `acceptance-<what-it-shows>`. The tracker gets one
   Log line.

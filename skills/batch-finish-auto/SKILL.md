@@ -231,10 +231,10 @@ The agent prompt MUST carry:
   touch the version file or the project CLAUDE.md version line, never merge
   to main, never open a PR, never change task status.
 - Never point a built binary or a test at the real pm data dir - throwaway
-  stores only. The task Log write via `pm_update_task` is the ONE sanctioned
-  data write.
+  stores only. The sub's own `pm_update_task` and its `record.md`
+  (batch-finish Step 3) are the only sanctioned data writes.
 - **Never `pm_add_task`** - not on `pm`, not on `pm-vps`, no matter how real the
-  finding. Out-of-scope findings are dropped: one line in the sub's Log, nothing
+  finding. Out-of-scope findings are dropped: one line in the sub's `record.md`, nothing
   in what the agent returns (Step 7).
 - Commits only on that sub's own branch, inside the agent's worktree; push
   that branch only. Throwaway probes deleted, `git status` clean at the end.
@@ -251,8 +251,9 @@ The agent prompt MUST carry:
   commit. Traceability lives in LOCAL artifacts instead: keep the acceptance commit
   separate from the worker's (never amend or squash into it) and list its hash
   in the task Log and the final report.
-- Record verdicts in the task: `body_append` a dated acceptance block
-  (CONFIRMED / REFUTED / UNVERIFIED + evidence per line) and overwrite the
+- Record verdicts as in batch-finish Step 3: the block (CONFIRMED / REFUTED /
+  UNVERIFIED + evidence per line) in the task's `record.md`, one `acceptance
+  <date>: ...` line with its path in the task Log - and overwrite the
   brief with the ticket paragraph (batch-finish Step 6/7: the four plain-words
   lines first, then at most two sentences of technical end-state - branch,
   head, acceptance commit). A brief that opens with evidence and enum values
@@ -365,7 +366,7 @@ time on their return and bought nothing.
 ## Step 8: Agent went idle without reporting?
 
 Do not assume success and do not re-run it blindly. Verify from artifacts:
-the task's Log for the acceptance block, `git log` on the branch, `git worktree
+the task's Log for the acceptance line and the `record.md` it names, `git log` on the branch, `git worktree
 list` for a leftover worktree. Report what the artifacts actually show. If
 the pass is genuinely incomplete, finish it yourself - the user is asleep,
 "the agent didn't answer" is not a delivery.

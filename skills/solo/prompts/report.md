@@ -158,8 +158,8 @@ reads the cost against them). This is the section the old acceptance report
 consisted of; still wanted, in its own file.
 
 **The details are a COPY, not new writing.** Every field above is already in
-the state file (`## Progress` and the Log lines of that task) - assemble them
-in ONE pass over it. Do not re-read the transcript, do not re-run anything, do
+the state file (`## Progress` and the Log lines of that task) or in the task's
+`record.md` - assemble them in ONE pass over the two. Do not re-read the transcript, do not re-run anything, do
 not reconstruct what happened from memory. The report stays under 600 words;
 the details have no limit, because nothing in them is written twice.
 

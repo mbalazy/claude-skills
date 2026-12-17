@@ -79,8 +79,8 @@ goes inside:
 - **Sub:** parent, order, branch, depends_on, status (+ `waiting_for` when
   blocked), spec, brief, links, literal `ac`, model, tags.
 
-**Brief at creation:** Goal / Decisions / Dead ends / Status / Files. Status
-says "not started". The run overwrites the brief with the runner's four lines.
+**Brief at creation:** the goal in a line, "not started", the first step;
+decisions and dead ends stand in the Spec only. The run overwrites the brief with the runner's four lines.
 
 ## An executable verification recipe
 

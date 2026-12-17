@@ -30,7 +30,8 @@ previous task or of the shift's beginning.
    nie naprawione`, the missing thing named). A PRODUCT decision the AC does
    not settle does NOT park: take the simplest reversible reading (the one
    the existing code makes cheapest to change), record it as `ASSUMPTION:
-   default = X, EXCLUDED: Y because ...` in the Log and in `Przed PR-em:`,
+   default = X, EXCLUDED: Y because ...` in `record.md` (step 8) and in
+   `Przed PR-em:`,
    and continue - the same rule `prompts/intake.md` applies when it derives
    criteria. Ten minutes of certainty beat an hour of guessing; a night lost
    to a question nobody can answer is worse than either.
@@ -68,7 +69,7 @@ by what you worked on last:
     field) exists - locally or on origin, either is a foundation - with
     commits beyond `origin/<base>`, and its last recorded outcome was
     green: the brief's `Stan:` reads `naprawione` / `zrobione`, or its
-    Log's last `solo <shift-id>` block records a green gate. A push is NOT
+    Log's last `solo <shift-id>` entry records a green gate. A push is NOT
     required: a shift without `--push` never pushes and never reaches
     `pushed`, so demanding it blocked every stack split across two shifts;
   - THIS task's Spec carries an override line, which wins over all of the
@@ -83,8 +84,8 @@ by what you worked on last:
   then `git switch -c <branch>`; with several dependencies, fork from the
   first one in queue order and `git merge` the others' branches in. A
   dependency already in the base is satisfied and contributes nothing - the
-  base carries it. Record `parent: <dep-branch>` in the task's Log and in
-  the state file's `## Progress` line.
+  base carries it. Record `parent: <dep-branch>` in `record.md` (step 8) and
+  in the state file's `## Progress` line.
 - **A branch another checkout holds** (`git worktree list`: the main
   checkout, a pm worktree slot, another shift): git refuses to switch to
   it. Fork from `origin/<that-branch>`, or from its sha (`git switch -c
@@ -189,8 +190,8 @@ list is a valid answer". Run it synchronously.
 Then triage yourself: fix only findings that are real defects INSIDE the
 task's scope (commit separately: one commit per finding, message names the
 defect, not the review). Findings outside the task's scope are DROPPED - one
-line in the task Log at most, never a proposed ticket and never a fix.
-Findings you disagree with are recorded in the task Log with one line of why.
+line in `record.md` at most, never a proposed ticket and never a fix.
+Findings you disagree with are recorded in `record.md` with one line of why.
 **No second review round** - the morning PR review is the second pair of
 eyes, and a reviewer almost never returns an empty list, so a confirming
 round buys nothing.
@@ -216,13 +217,20 @@ round buys nothing.
   report will carry them - `Bug:` / `Stan:` / `Sprawdzone:` / `Przed PR-em:`
   (format in `prompts/report.md`) - then at most two sentences of technical
   end state (branch, head sha, gate numbers).
-- **Log** (`body_append`): a dated block `solo <shift-id>` with the
-  checkpoints and their commits, the gate numbers, the runtime verdicts with
-  evidence paths, the reviewer's findings and what was done with each,
-  decisions and rejected alternatives.
+- **`record.md`** in `~/.claude/pm/<slug>/.shift/evidence/<task-id>/`, filled
+  as you go: the checkpoints and their commits, the gate numbers, the
+  `OBSERVED:` lines and runtime verdicts with evidence paths, the reviewer's
+  findings and what was done with each, the `ASSUMPTION:` lines with the
+  excluded alternative. A later shift on the same task appends a section
+  headed `solo <shift-id>`, never overwrites.
+- **Log** (`body_append`): ONE line, `<date> solo <shift-id>: done | parked,
+  gate green | red, <branch>@<sha>, <path of record.md>`. The gate word is
+  read by a later shift that stacks on this task (step 1), so it is always
+  there. The Spec stays as prepared: an assumption becomes a decision only
+  when the user accepts it.
 - **Links**: `branch` already set; `pr` when `--pr` opened one; when this task
   has screenshots in the user's folder, `screenshots: <the shots: folder>`, and
-  the Log block lists their file names.
+  `record.md` lists their file names.
 - **State file**: `scripts/state.py <file> append <Section> <text>` for the
   sections, `scripts/note.sh <file> <text>` for the Log - nothing else writes
   to that file (step 1), and `task-start` / `task-end` are separate arguments,

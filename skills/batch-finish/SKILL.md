@@ -311,8 +311,9 @@ confirmed; "the worker saw it on the simulator" never appears there.
 
 ### Step 3: Record the verdicts
 
-Append to the task Log (`pm_update_task` with `body_append`) a dated
-verification block:
+Write a dated verification block to the task's record file,
+`~/.claude/pm/<slug>/.shift/evidence/<task-id>/record.md` on the machine doing
+the acceptance (append when it exists):
 
 ```
 **Acceptance (<date>)** - assumption verification:
@@ -323,8 +324,12 @@ verification block:
 - OBSERVED REFUTED:   <worker reading> - actual: <...> -> fixed in <commit> / journal <sim-rig|android-rig> <id>
 ```
 
-This is the audit trail: next time the executor's assumptions drift in some
-area, `/executor-retro` can see which kinds go wrong.
+Then ONE line in the task Log (`pm_update_task` with `body_append`):
+`acceptance <date>: OK | partial | failed - <n> confirmed, <n> refuted
+(<which, in a few words>), <n> unverified, <acceptance commit>, <path of
+record.md>`. Naming the refuted ones is what lets `/executor-retro` see which
+kinds of assumption go wrong. A confirmed or corrected assumption that the
+next session must build on goes into the Spec in the same call.
 
 ### Step 4: Work the TODO list
 
@@ -344,20 +349,20 @@ real the finding is.
 
 What to do instead:
 
-1. Append the evidence (file:line, the measured numbers) to THIS task's Log via
-   `body_append`, in at most one line per finding. The Log is where it stays;
-   whoever hits the same thing later will find it there.
+1. Append the evidence (file:line, the measured numbers) to THIS task's
+   `record.md` (Step 3), in at most one line per finding. That is where it
+   stays; whoever hits the same thing later will find it there.
 2. Say nothing about it in the report. No "proposed tickets" section, no
    numbered list of ideas, no "worth a ticket?" question.
 
 The only exception: a finding that would lose user data or take the shipped
 product down gets ONE line in the report, named as that. Everything else is
-Log-only.
+in `record.md` only.
 
 Why the change: a proposed-ticket list reads as work the user must triage, and
 in practice none of them were ever acted on - so the list cost reading time and
 bought nothing. Fixing it inflates the diff and buries the reviewable change;
-filing it buries the backlog. The Log entry is the durable output.
+filing it buries the backlog. The line in `record.md` is the durable output.
 
 ### Step 5: Verify and gate
 
