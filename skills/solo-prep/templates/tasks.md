@@ -35,7 +35,7 @@ heading is never renamed, merged or demoted: `## Shared context` is not
 | `## Queue and delivery` | per sub: result, order, depends_on, branch; stacked or independent; final MR/PR shape; blocked follow-ups |
 | `## Shared constraints` | the canonical shared block |
 | `## Acceptance Criteria` | every source criterion, mapped to its sub(s) |
-| `## Verification and launch` | literal commands (gate, e2e, others), automated vs runtime, profile discrepancies, the launch block |
+| `## Verification and launch` | literal commands (gate, e2e, others), automated vs runtime, profile discrepancies, the launch block, the `report-to:` line (SKILL.md Step 7.5) |
 | `## Open Questions` | genuine blockers with owner and artifact |
 | `## Next Steps` | not-yet-done steps ending at delivery |
 

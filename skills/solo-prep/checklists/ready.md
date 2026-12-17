@@ -38,4 +38,6 @@ text in the tasks.
 
 - The launch block matches the checker's base, runtime flag and model; `--push`
   and `--pr` appear only with the user's explicit word.
+- The `report-to:` line names the session the user expects to do the acceptance,
+  and the handoff says that session stays open in bypass mode.
 - A review-only request wrote nothing and lists the proposed changes.

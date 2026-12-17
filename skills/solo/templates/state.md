@@ -7,6 +7,8 @@ flags: <--push --pr --max-tasks N --max-hours H>
 window: <output of scripts/window.sh, e.g. 400k (flag --autocompact) | 400k (settings <config-dir>/settings.json)>
 budget: <120 | N (queue of one: max-hours*60-30)>
 env: SIM_UDID=<...> WDA_PORT=<...> WEB_PORT=<...>   (from the runtime skill's config)
+report-to: <session-id> <name> | off   (--report-to, else the tracker's Spec line, else off)
+shots: <absolute dir> | off   (--shots, else the tracker's Spec line, else scripts/shot.sh --dir <slug> <first-queue-id>; off with runtime off)
 rig: <not checked | OK <ts> | DEAD <ts>: <verdict> | cold start attempted <ts>: <result>>
 
 ## Queue

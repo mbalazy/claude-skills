@@ -80,6 +80,39 @@ def sv_script(name):
     return None
 
 
+def report_to_script():
+    here = os.path.dirname(os.path.realpath(__file__))
+    for cand in (os.path.join(here, "..", "..", "solo", "scripts", "report_to.py"),
+                 os.path.expanduser("~/.claude/skills/solo/scripts/report_to.py")):
+        if os.path.isfile(cand):
+            return os.path.realpath(cand)
+    return None
+
+
+# Who accepts the shift: `report-to: <session-id> <name>` or `report-to: off` in the
+# parent's Spec. Without it the run ends silently, so a missing line is a WARN.
+def report_to_check(rep, where, spec):
+    values = re.findall(r"^report-to:[ \t]*(.*?)[ \t]*$", spec, re.M)
+    if not values:
+        rep.warn(where, "no 'report-to:' line - the shift will report to no session "
+                        "(solo/scripts/report_to.py line prints it; 'report-to: off' when that is intended)")
+        return
+    if len(values) > 1:
+        rep.err(where, f"{len(values)} 'report-to:' lines - keep one")
+        return
+    script = report_to_script()
+    if not script:
+        rep.warn(where, "solo/scripts/report_to.py not found - the 'report-to:' line was not checked")
+        return
+    code, out, err = run([sys.executable, script, "resolve", "--value", values[0]])
+    if code != 0:
+        rep.err(where, err.strip() or f"report_to.py exit {code}")
+    elif "not running" in out or "running sessions" in out:
+        rep.warn(where, f"report-to: {out.strip()[len('skip: '):]}")
+    else:
+        rep.ok(where, f"report-to {out.strip()}")
+
+
 def wda_sim_script():
     return sv_script("wda-sim.sh")
 
@@ -372,6 +405,8 @@ def main():
     if pinned is not None and not PATH_RE.search(pinned):
         rep.warn(P, "'## Pinned sources' names no local copy path")
     context = section_text(psecs, "Context") or ""
+
+    report_to_check(rep, P, parent["spec"])
 
     # ---- launch line ----------------------------------------------------------
     launch, flags = None, []

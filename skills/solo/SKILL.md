@@ -1,6 +1,6 @@
 ---
 name: solo
-description: Works one or more tasks in ONE unattended Claude Code session - the user is away, day or night - instead of an executor batch plus an acceptance run. Input is a pm tracker, pm task ids, ticket keys, Linear / Jira / Slack / GitHub links or pasted text; anything that is not a pm task becomes one first, with criteria derived from the source when the reporter gave none. Per task, in order: cold start from pm, branch off the base, implement, gate, verify on the live runtime itself (simulator-verify / web-verify), one reviewer pass, brief + Log, next. Procedure and state live in files so auto-compaction loses nothing, a guard hook enforces the no-push/no-PR/no-done contract, and the shift ends with one report for a cold reader. Flags - --sim / --web / --no-runtime, --push, --pr, --max-tasks N, --max-hours H, --digest (always on for now), resume. Use when the user says "/solo", "leć solo", "odpal solo", "solo z tymi taskami", "leć z listą", "dowieź to jak mnie nie będzie", "zrób to sam po kolei", or hands over work and leaves. With the user present use developing-features.
+description: Works one or more tasks in ONE unattended Claude Code session - the user is away, day or night - instead of an executor batch plus an acceptance run. Input is a pm tracker, pm task ids, ticket keys, Linear / Jira / Slack / GitHub links or pasted text; anything that is not a pm task becomes one first, with criteria derived from the source when the reporter gave none. Per task, in order: cold start from pm, branch off the base, implement, gate, verify on the live runtime itself (simulator-verify / web-verify), one reviewer pass, brief + Log, next. Procedure and state live in files so auto-compaction loses nothing, a guard hook enforces the no-push/no-PR/no-done contract, and the shift ends with one report for a cold reader. Flags - --sim / --web / --no-runtime, --push, --pr, --max-tasks N, --max-hours H, --report-to, --shots, --digest (always on for now), resume. Use when the user says "/solo", "leć solo", "odpal solo", "solo z tymi taskami", "leć z listą", "dowieź to jak mnie nie będzie", "zrób to sam po kolei", or hands over work and leaves. With the user present use developing-features.
 ---
 
 # Solo
@@ -25,6 +25,8 @@ The rules that matter are not left to memory. **Mechanics** (all in
 | `note.sh <state> <text>` | appends one timestamped line to the state file's `## Log`; `note.sh <state> task-start <id>` stamps the clock |
 | `tick.sh <state> [budget]` | prints minutes on the current task and on the shift, exit 1 when over budget - you have no clock, this is it. The budget comes from the marker (`shift-open.sh --budget`), default 120 |
 | `launch-check.sh [repo]` | preflight, exit 1 = relaunch: the auto-compact window this session really runs with (`window.sh`: the `--autocompact` flag on the claude process, else the config dir's `autoCompactWindow`), bypass mode on the process, and the repo's shared `.claude/settings.json` `ask` rules - **an `ask` rule prompts in every mode, bypass included**, so such a repo needs `--setting-sources user,local` (project settings skipped) with the shared DENY list mirrored in `.claude/settings.local.json` (the script checks the mirror). The model cannot see its own launch flags; this can |
+| `report_to.py` | finds the session that does the acceptance: `resolve <state>` prints `send: <its current name>` or `skip: <reason>`; `line` prints the `report-to:` line solo-prep puts in the tracker |
+| `shot.sh` | copies a screenshot into the folder the user looks through in the morning, under one naming scheme; `--dir` prints the default folder, `--count` the number of files |
 
 A blocked call is a fact to record (brief, state file), never something to
 work around with another command.
@@ -37,7 +39,8 @@ within the task's scope and AC, keep everything local. Explicitly:
 - No `git push`, no PR, no merge, no status `done` - unless `--push` / `--pr`
   say otherwise (below). `main`/`development` are never touched.
 - No messages to people, no external systems written (Linear/Jira comments
-  included). Reading them is fine.
+  included). Reading them is fine. The one message a shift sends goes to the
+  user's OWN Claude Code session named by `report-to:` (Step Z).
 - No `pm_add_task` for a finding, and no proposed-ticket list either: a
   finding outside the task's scope is DROPPED - not fixed, not filed, not
   suggested. The user has never acted on such a list, so producing one only
@@ -63,6 +66,7 @@ within the task's scope and AC, keep everything local. Explicitly:
 ```
 /solo <tracker-id | task-id | ticket-key | url ...> [--sim|--web|--no-runtime]
              [--push] [--pr] [--max-tasks N] [--max-hours H] [--base <branch>]
+             [--report-to <session-name>|off] [--shots <dir>|off]
 /solo resume            # continue the newest unfinished shift of this project in THIS checkout
 ```
 
@@ -101,6 +105,17 @@ within the task's scope and AC, keep everything local. Explicitly:
   `resume` it - a smaller context (below) pushes that ceiling out.
 - `--base`: the branch every task forks from (default: `executor.base_branch`
   from `pm executor show`, else the repo's default branch).
+- `--report-to`: the running Claude Code session that gets ONE message when the
+  shift ends and does the acceptance of the whole run. Default: the
+  `report-to:` line in the tracker's Spec, which solo-prep writes and which
+  names the session that prepared the queue. No line and no flag = `off`.
+  `scripts/report_to.py line <session-name>` turns the flag's name into the
+  `<id> <name>` value the state file keeps.
+- `--shots`: the folder for the user's copies of the shift's screenshots.
+  Default: a `shots:` line in the tracker's Spec, else the folder
+  `scripts/shot.sh --dir` prints
+  (`~/Documents/<pm group or project>/solo-<date>/<first queue id>`).
+  `--no-runtime` = `off`.
 - `--digest`: the shift ends with the `session-digest` answer in the chat
   (Step Z). **Hardcoded ON for now**: every shift behaves as if `--digest`
   was given, with or without it - the user's decision (2026-11-21), the flag
@@ -173,7 +188,9 @@ shifts run on one project at the same time. You are in a slot when
    never waited on); anything else via `prompts/intake.md`, which creates
    the tasks NOW - this is the one moment `pm_add_task` is legal. Write the
    state file from `templates/state.md` to
-   `~/.claude/pm/<slug>/.shift/<YYYY-MM-DD>-<shift-id>.md`. Only then arm
+   `~/.claude/pm/<slug>/.shift/<YYYY-MM-DD>-<shift-id>.md`; its `report-to:`
+   and `shots:` lines are the flag, else the line in the tracker's Spec (an id
+   list: the first id's parent), else the default above. Only then arm
    the guard: `scripts/shift-open.sh --project <slug> --shift <shift-id>
    --state <state-file> [--push] [--pr] [--max-hours H] --base <base>
    [--budget MIN]` (the guard uses `--base` to tell the base branch from a
@@ -245,6 +262,10 @@ nothing - section 1 in plain words, TL;DR last; the chat answer follows
 `../session-digest/reference/format.md`, the one format solo, taking-over and
 session-digest share.
 
+Then, as the very last action, **report back** (`prompts/report.md` section 5):
+one message to the session `scripts/report_to.py resolve <state>` names. It
+applies to every way a shift ends: queue done, `--max-hours`, an early stop.
+
 ## Resume
 
 `/solo resume`: newest `.shift/*.md` of the project whose `## Status`
@@ -277,8 +298,9 @@ fell and whether the procedure left its marks - that is where the
 | start of EVERY task | `prompts/task.md` |
 | the runtime pass of a task | `prompts/runtime.md` |
 | closing the shift | `prompts/report.md` |
+| after the shift, read by the session that gets the message | `prompts/acceptance.md` |
 | Step 0 | `templates/state.md` |
-| the whole shift | `scripts/` (guard, open/close, note, state, tick) |
+| the whole shift | `scripts/` (guard, open/close, note, state, tick, shot, report_to) |
 
 ## Out of scope
 
@@ -288,6 +310,11 @@ the VPS runner.
 
 ## Changelog
 
+- 2026-12-17, two things the user had to add by hand to two overnight queues
+  are now defaults: the shift reports back to the session that prepared the
+  queue, which does the acceptance (`report-to:`, `prompts/acceptance.md`),
+  and the screenshots of the run are copied to one folder for the user
+  (`shots:`, `scripts/shot.sh`).
 - 2026-09-21, a stack split across two shifts: a dependency from an earlier
   shift counted only as `pushed` + on origin - a state a shift without
   `--push` can never produce - so the second shift always reported "nie

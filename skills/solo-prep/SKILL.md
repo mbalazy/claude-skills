@@ -149,6 +149,18 @@ Read `templates/tasks.md` (heading contract, shared block, parent sections) and
    to people; the repo gets the ticket key and plain words.
 4. The parent's `## Verification and launch` carries the launch block from
    Step 9.
+5. The same section carries **who does the acceptance**, one line at the start
+   of a line, outside any code fence. Default, without asking: THIS session -
+   the output of `python3 ~/.claude/skills/solo/scripts/report_to.py line`.
+   The user named another session: `report_to.py line <its name>` (it must be
+   running). The user wants none, or the host is Codex and the user named no
+   Claude Code session: `report-to: off`. The shift messages that session when
+   it ends. The line holds the id and the name, so neither a later /rename nor
+   a resume breaks it.
+6. Screenshots need no line: the shift picks the folder itself
+   (`solo/SKILL.md`, `--shots`). Only when the user named another folder or
+   wants none: `shots: <absolute dir>` (create it) or `shots: off`, next to
+   the `report-to:` line.
 
 A write that fails: keep what exists, report exact ids and what is missing,
 and do not call the queue ready. A field pm drops is reported; task files are
@@ -165,7 +177,8 @@ python3 ~/.claude/skills/solo-prep/scripts/check-queue.py <tracker-id>
 The script checks what can be checked mechanically: the heading contract, the
 shared block identical everywhere, branches, order, dependencies and cycles,
 statuses and blockers, local paths, one dated copy per pinned source, a launch
-line with the launcher and `/solo <tracker>`, the runtime flag against the profile and
+line with the launcher and `/solo <tracker>`, the `report-to:` line and whether
+its session is running, the runtime flag against the profile and
 its config, the deny-list mirror in repos with `ask` rules, and - once queue
 branches exist - pm ids in commit messages and added lines. Exit 0 = no errors.
 Fix every ERROR; fix or explain every WARN in the handoff.
@@ -178,7 +191,11 @@ can make.
 
 Report: task ids with one line each, order and dependencies, blocked subs and
 what they wait for, delivery branch and MR/PR shape, runtime mode and who chose
-it, pinned sources with stamps, the checker's summary line. Then the launch
+it, pinned sources with stamps, the checker's summary line, where the
+screenshots will land, and which session does the acceptance. When that is this
+one, say what it takes: this session stays open, in the same permission mode as
+the run (bypass) - Claude Code holds a message from a session in another mode
+until the user approves it. Then the launch
 block for Claude Code. The launcher is the user's command for unattended
 runs (`claude --dangerously-skip-permissions --autocompact 400k`, usually
 behind a shell abbreviation named in their CLAUDE.md): bypass permissions, a
@@ -196,6 +213,12 @@ cd <code-repo>
 
 A shift already open for the project continues with `/solo resume`. Do not
 launch anything yourself.
+
+## Step 10 - When the shift reports back
+
+Its closing message arrives in this session on its own; do not poll for it.
+Read `~/.claude/skills/solo/prompts/acceptance.md` and do the acceptance it
+describes.
 
 ## Hosts
 

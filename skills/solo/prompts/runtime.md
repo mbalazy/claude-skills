@@ -117,6 +117,23 @@ Verdicts: CONFIRMED (both controls agree with the claim), REFUTED (the
 positive control contradicts it - reopen the build step for that point),
 UNVERIFIED (could not reach, rig down, no negative control - with the reason).
 
+## Screenshots for the user
+
+The user was away and wants to SEE the run in the morning. Copy a screenshot
+to their folder at every runtime step that shows something: before and after
+a change, the state behind every verdict (REFUTED too), an error, an odd
+screen:
+
+`scripts/shot.sh <state-file> <ticket-key> <what-it-shows> <image>`
+
+- `<what-it-shows>` is a few plain words (`home-landscape-after-fix`), and the
+  key is the ticket's, the pm id only when there is no ticket.
+- It is a copy for a person. The evidence stays under `.shift/evidence/`, and a
+  screenshot alone still proves no claim (the controls above do).
+- Never a screen with a visible password, token or code.
+- The folder is outside the repo and never committed. A task without a screen
+  needs none; `shots: off` makes the script do nothing.
+
 ## When the rig lied
 
 A reading that later proves false (the negative control matches the

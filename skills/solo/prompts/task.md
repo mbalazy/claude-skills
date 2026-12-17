@@ -173,7 +173,8 @@ the whole branch before the reviewer. On vega-247 the lint error in
 
 Read `prompts/runtime.md` and do exactly that. Outcome per visual claim:
 CONFIRMED / REFUTED / UNVERIFIED with the evidence path or the reason. A
-REFUTED claim reopens step 4 for that point, within the budget.
+REFUTED claim reopens step 4 for that point, within the budget. Each step that
+shows something also goes to the user's folder (`scripts/shot.sh`).
 
 ## 7. One reviewer, no rounds
 
