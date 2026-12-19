@@ -86,6 +86,29 @@ What each verdict means: `references/rig-check.md`; the Metro, binary and store 
 
 **Simulator, emulator or phone.** A physical iPhone on the USB cable is the same loop with the same scripts: put its udid in `SIM_UDID`. Read `references/device.md` before the first phone run. An Android emulator is the same loop with `android-ui.sh` and `android-rig-check.sh` (`references/android.md`); an Android phone on the USB cable runs the same driver and rig check, Metro through `adb reverse` (`references/android.md`, "A phone on the USB cable").
 
+## Long checks go to the `device-check` agent
+
+A check with a finished, written scenario that spans several screens, or one
+scenario repeated on more than one device, costs the calling session thousands
+of tokens of element trees and screenshots it never reads again. When the
+`device-check` agent type exists on this machine (`~/.claude/agents/device-check.md`),
+hand such a check to it - one agent per device, launched in one message when
+there are several devices:
+
+- **You** run the setup gate, the sound gate and the rig gate first, start the
+  driver, and put in the prompt: the numbered criteria with expected results,
+  the device (udid or serial), the app id and how to prove which code it runs,
+  the starting state, and a folder for evidence.
+- **The agent** returns PASS / FAIL / NOT RUN per criterion with evidence paths.
+  It never builds, installs, edits or posts.
+- **You** open the screenshot behind every verdict a fix or a report rests on.
+  The agent's verdict is a reading, not proof.
+
+A short check - one screen, a few taps - stays in this session: measured on
+one eight-criterion screen the agent took 10 min 45 s against 4 min 25 s inline,
+and saved about 7 thousand tokens of context. No such agent type: run the loop
+below yourself.
+
 ## The loop
 
 Run these phases in order. Each iteration of fix-and-recheck repeats observe -> assert.

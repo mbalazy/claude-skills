@@ -1,8 +1,12 @@
 # Verify: a fresh reader checks the digest against the files
 
 The digest is a summary of summaries; the one failure it must not have is a
-claim its sources do not carry. One fresh agent (no context from this
-session, `model: "opus"`) checks it. Brief, placeholders filled, nothing else added:
+claim its sources do not carry. One fresh agent (`subagent_type:
+claim-verifier`, no context from this session; the agent file pins Opus and
+enforces read-only - without that agent type on the machine use
+`general-purpose` with `model: "opus"`) checks it. The brief below carries its
+own report format, which the agent uses in place of its default table. Brief,
+placeholders filled, nothing else added:
 
 ```
 Read-only. Do not edit any file.

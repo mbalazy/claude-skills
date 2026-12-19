@@ -16,10 +16,16 @@ The verifier here is a separate agent with the text and the repo, nothing else.
 1. **Input is a file.** If the text is still only in the conversation, write it to
    `<scratchpad>/claim-check/<name>.md` first. The published text must be byte-for-byte
    this file's content (whitespace differences are tolerated, nothing else).
-2. **Spawn ONE subagent** (`general-purpose`, synchronous) with the content of
-   `<skill>/prompts/verifier.md`, `{FILE}` and `{CWD}` filled in. Give it NOTHING from
-   the conversation: no reasoning, no summary, no "context". That isolation is the whole
-   mechanism.
+2. **Spawn ONE subagent** (`subagent_type: claim-verifier`, synchronous) with a
+   two-line prompt and nothing else: `Document: <file>` and `Repo it talks about:
+   <cwd>`. The agent (`~/.claude/agents/claim-verifier.md`) carries the procedure,
+   the verdicts, the report table and the read-only rules, and a hook stops it from
+   changing a checkout or running jest outside the CPU rule. Give it NOTHING from
+   the conversation: no reasoning, no summary, no "context". That isolation is the
+   whole mechanism.
+   Only when that agent type does not exist on this machine (a teammate's setup, a
+   runner without `~/.claude/agents/`): `general-purpose` with the content of
+   `<skill>/prompts/verifier.md`, `{FILE}` and `{CWD}` filled in.
 3. **Save its report** verbatim to `<file>.claims.md`.
 4. **Triage**, in this order:
    - REFUTED -> fix the sentence in the file, or delete it.

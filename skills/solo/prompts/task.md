@@ -179,13 +179,16 @@ shows something also goes to the user's folder (`scripts/shot.sh`).
 
 ## 7. One reviewer, no rounds
 
-Spawn ONE subagent (general-purpose, no Bash needed) with: the task's AC, the
-full `git diff <parent>...HEAD` (`<parent>` = the base, or the dependency's
+Spawn ONE subagent (`subagent_type: diff-reviewer`) with: the checkout path,
+the range `<parent>...HEAD` (`<parent>` = the base, or the dependency's
 branch for a stacked task - the dependency's own changes are its own
-review's business), the list of tests added, and the instruction
-"adversarial review: correctness defects and AC gaps only, each with
-file:line and a failure scenario; no style, no refactoring proposals; an empty
-list is a valid answer". Run it synchronously.
+review's business), the task's AC and the list of tests added. Nothing about
+how the change was written. The agent (`~/.claude/agents/diff-reviewer.md`)
+carries the contract - correctness defects and AC gaps only, each with
+file:line and a failure scenario, no style, an empty list is a valid answer -
+and a hook keeps it read-only. Without that agent type on the machine:
+`general-purpose` with the full diff and that same contract as the
+instruction. Run it synchronously.
 
 Then triage yourself: fix only findings that are real defects INSIDE the
 task's scope (commit separately: one commit per finding, message names the

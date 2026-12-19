@@ -26,6 +26,15 @@ once, and write the values into the state file. On Android that is
 `ANDROID_SERIAL` (and `U2_PORT`), and the rig check is `android-rig-check.sh`
 wherever this file says `rig-check.sh`.
 
+**A long written scenario may go to the `device-check` agent** (several screens,
+or the same scenario on more than one device; the runtime skill's SKILL.md,
+"Long checks go to the `device-check` agent", has the hand-off). It keeps the
+element trees and screenshots out of this session, which matters over a whole
+shift. Every rule in this file still binds you, not the agent: you pass the rig
+gate before launching it, you run both controls, and you open the screenshot
+behind each verdict before it enters `record.md`. One screen, a few taps: do it
+yourself, it is faster.
+
 ## Rig gate - no green rig check, no reading
 
 **A native app** (the runtime config's `app type` line says `native`: Swift /
