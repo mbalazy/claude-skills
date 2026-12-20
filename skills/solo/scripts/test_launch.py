@@ -286,6 +286,24 @@ class Launch(unittest.TestCase):
         self.assertEqual(self.run_("--project", "vega", "vega-1").returncode, 0)
         self.assertNotIn("never closed", self.run_("--project", "vega", "--dry-run", "vega-2").stdout)
 
+    def test_closing_the_old_marker_of_a_resumed_shift_leaves_it_open(self):
+        import time
+        solo = os.path.join(self.dir, "home", ".claude", "solo")
+        state = os.path.join(self.pm, "vega", ".shift", f"2026-01-01-{ID_BG}.md")
+        self.env["SOLO_DIR"] = solo
+        self.shift("open 2026-01-01T10:00")
+        with open(state, "a") as fh:
+            fh.write("- 2026-01-01 10:01 task-start vega-2 epoch=1\n")  # an open task
+        self.marker(time.time() - 600)
+        self.write(f".claude/solo/{ID_ME}.active", f"SHIFT_ID={ID_ME}\nSTATE_FILE={state}\nMAX_HOURS=4\n"
+                   f"STARTED={int(time.time())}\n", root=os.path.join(self.dir, "home"))
+        r = self.run_(ID_BG, script="shift-close.sh")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("the shift goes on under", r.stdout)
+        self.assertEqual(os.listdir(solo), [f"{ID_ME}.active"])
+        with open(state) as fh:
+            self.assertIn("## Status: open", fh.read())
+
     # --- status
     def test_status(self):
         r = self.run_("status", "dddddddd")

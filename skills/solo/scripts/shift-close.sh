@@ -40,6 +40,19 @@ close_one() {
   shift_id=$(grep '^SHIFT_ID=' "$m" | cut -d= -f2 || echo "?")
   state=$(grep '^STATE_FILE=' "$m" | cut -d= -f2- || echo "")
 
+  # A resumed shift: another marker (the session that picked it up) names the
+  # same state file. The old session's marker just goes - the shift is not
+  # over, so no open-task check, no compaction count, no closed heading.
+  if [ -n "$state" ]; then
+    for other in "$DIR"/*.active; do
+      [ -f "$other" ] && [ "$other" != "$m" ] || continue
+      if [ "$(grep '^STATE_FILE=' "$other" | cut -d= -f2-)" = "$state" ]; then
+        rm -f "$m"
+        echo "marker of $shift_id removed; the shift goes on under $(basename "$other" .active)"
+        return 0
+      fi
+    done
+  fi
   if [ -n "$state" ] && [ -f "$state" ]; then
     open=$(open_tasks "$state")
     if [ -n "$open" ]; then
