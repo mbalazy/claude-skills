@@ -1,6 +1,6 @@
 ---
 name: solo-prep
-description: Prepares or audits a pm parent + subtask queue that one unattended /solo session in Claude Code can run cold, from an accepted plan, tickets and repo evidence. Decides the runtime mode with the user first, pins live sources as dated copies, records owner approvals, writes subs in the heading contract solo reads, and proves readiness with scripts/check-queue.py. Works in Codex and Claude Code; prepares tasks only - never launches the run, never uses the pm executor. Use for "/solo-prep", "$solo-prep", "przygotuj solo run", "przygotuj kolejkę solo", "parent i suby pod solo", "sprawdź kolejkę przed solo", or auditing a queue before handoff.
+description: Prepares or audits a pm parent + subtask queue that one unattended /solo session in Claude Code can run cold, from an accepted plan, tickets and repo evidence. Decides the runtime mode with the user first, pins live sources as dated copies, records owner approvals, writes subs in the heading contract solo reads, and proves readiness with scripts/check-queue.py. Works in Codex and Claude Code; prepares tasks only and never uses the pm executor; it starts the run itself (as a background session, through solo's launch.py) only when the user asked for that. Use for "/solo-prep", "$solo-prep", "przygotuj solo run", "przygotuj kolejkę solo", "parent i suby pod solo", "sprawdź kolejkę przed solo", "przygotuj solo i odpal", "prep i od razu odpal", or auditing a queue before handoff.
 ---
 
 # Solo Prep
@@ -20,8 +20,9 @@ of the repo, and one shared paragraph patched by hand in seven subs.
 ## Step 1 - Scope and runner
 
 1. Name the mode. **Create/update**: the user asked for tasks in pm; that
-   covers task writes only - no code, no launch, no profile or config edits,
-   no messages. **Review only**: write nothing, report proposed changes.
+   covers task writes only - no code, no profile or config edits, no
+   messages, and no launch unless the user asked for one ("i odpal", "prep
+   and run" - Step 9). **Review only**: write nothing, report proposed changes.
 2. Read in full: `~/.claude/skills/solo/SKILL.md` and its `prompts/task.md`,
    `prompts/runtime.md`, `prompts/report.md`; the output of `pm docs authoring`;
    the code repo's `AGENTS.md` / `CLAUDE.md` / rules files. The runner decides
@@ -211,8 +212,27 @@ cd <code-repo>
 ```
 ===== PROMPT END =====
 
-A shift already open for the project continues with `/solo resume`. Do not
-launch anything yourself.
+A shift already open for the project continues with `/solo resume`.
+
+**Launching it yourself** - only when the user asked for the run to start
+(in the request, or after reading the handoff), only in Claude Code, and
+only when the checker exited 0 and `checklists/ready.md` holds. Asked up
+front = no second confirmation: the questions of Steps 2 and 5 were the
+user's say. Run the same line as the block, through the runner's launcher:
+
+```
+python3 ~/.claude/skills/solo/scripts/launch.py --project <slug> --model <model> \
+    <tracker-id> <--web|--sim|--no-runtime> --base <base>
+```
+
+It starts the shift as a background session in the code repo and names THIS
+session for the report; exit 1 with `REFUSED:` lines or `Workspace not
+trusted` means nothing started - give the user the line and the block, fix
+nothing in their checkout. After a start follow solo's SKILL.md section
+"`/solo launch`" (tell the user the session id and `claude attach` / `logs` /
+`stop`, one `launch.py status <id>` after about three minutes). The handoff
+report still goes out, with "started: <id>" in place of the block. Not asked
+= do not launch anything yourself.
 
 ## Step 10 - When the shift reports back
 

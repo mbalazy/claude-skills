@@ -165,11 +165,11 @@ class Launch(unittest.TestCase):
         self.run_("--project", "vega", "vega-1", "--report-to", "off")
         self.assertTrue(self.call()["argv"][-1].endswith("/solo vega-1 --report-to off"))
 
-    def test_no_calling_session_means_off(self):
+    def test_no_calling_session_leaves_it_to_the_tracker(self):
         os.remove(os.path.join(self.dir, "sessions", f"{os.getpid()}.json"))
         r = self.run_("--project", "vega", "vega-1")
-        self.assertTrue(self.call()["argv"][-1].endswith("--report-to off"))
-        self.assertIn("report-to: off (", r.stdout)
+        self.assertEqual(self.call()["argv"][-1], "/solo vega-1")
+        self.assertIn("report-to: as the tracker says", r.stdout)
 
     def test_report_to_line_takes_a_session_id(self):
         r = self.run_("line", ID_ME, script="report_to.py")

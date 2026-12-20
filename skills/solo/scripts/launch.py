@@ -8,7 +8,8 @@ usage: launch.py [--project <slug> | --repo <path>] [--model <m>] [--name <n>]
 The session that calls this stays free: the shift runs under Claude Code's own
 supervisor (`claude --bg`), survives the caller closing, and reports back to
 the caller when it ends (`--report-to <caller's session id>` is added unless
-the arguments already carry a `--report-to`).
+the arguments already carry a `--report-to`, or the caller is no Claude Code
+session - then the tracker's `report-to:` line decides, as without a flag).
 
 The argv is the launcher rule of SKILL.md "Launch" plus what a background
 session needs: --dangerously-skip-permissions --autocompact 400k,
@@ -199,7 +200,8 @@ def report_target(rest):
         return rest, "report-to: as the shift's state file says (resume)"
     own = report_to.own_session(report_to.live_sessions())
     if not own:
-        return rest + ["--report-to", "off"], "report-to: off (this process belongs to no running Claude Code session)"
+        return rest, ("report-to: as the tracker says, else off (this process belongs to no running "
+                      "Claude Code session)")
     return rest + ["--report-to", own["sessionId"]], f"report-to: {own.get('name') or 'unnamed'} ({own['sessionId']})"
 
 
@@ -252,7 +254,7 @@ def cmd_launch(argv):
     print(f"prompt: {prompt}")
     print(report_line)
     caller_cfg = os.path.realpath(os.environ.get("CLAUDE_CONFIG_DIR") or default_config_dir())
-    if os.path.realpath(config_dir) != caller_cfg and "report-to: off" not in report_line:
+    if os.path.realpath(config_dir) != caller_cfg and " off" not in report_line:
         print(f"warning: the shift runs under {config_dir}, this session under {caller_cfg} - "
               "the report may not reach a session of another config dir")
     for p in problems:

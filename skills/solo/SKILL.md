@@ -149,6 +149,9 @@ one the queue's ids belong to; no `--project`/`--repo` = this checkout) and
 do nothing else of this skill - no Step 0, no guard, no state file here.
 The script starts `claude --bg` in the project's checkout with the launcher's
 flags, adds `--report-to <this session's id>`, and prints the session id.
+The report reaches this session only while it stays open and in the same
+permission mode as the run (bypass); otherwise Claude Code holds it until
+the user approves it.
 The shift runs under Claude Code's supervisor: it survives this session
 closing, the user watches it with `claude attach <id>` / `claude logs <id>`
 and ends it with `claude stop <id>`.
