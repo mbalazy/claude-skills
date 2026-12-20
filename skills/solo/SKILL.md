@@ -145,7 +145,9 @@ loop, the state file and the report hold before adding the runtime.
 For a user who wants ONE session to talk to: this session does not become
 the shift. Run `scripts/launch.py [--project <slug>|--repo <path>]
 [--model <m>] <queue and flags>` (the project: named by the user, else the
-one the queue's ids belong to; no `--project`/`--repo` = this checkout) and
+one the queue's ids belong to; no `--project`/`--repo` = this checkout;
+`--project` means the project's MAIN checkout, a pm worktree slot is named
+with `--repo <slot path>`) and
 do nothing else of this skill - no Step 0, no guard, no state file here.
 The script starts `claude --bg` in the project's checkout with the launcher's
 flags, adds `--report-to <this session's id>`, and prints the session id.

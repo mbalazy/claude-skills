@@ -221,11 +221,14 @@ front = no second confirmation: the questions of Steps 2 and 5 were the
 user's say. Run the same line as the block, through the runner's launcher:
 
 ```
-python3 ~/.claude/skills/solo/scripts/launch.py --project <slug> --model <model> \
+python3 ~/.claude/skills/solo/scripts/launch.py --repo <code-repo> --model <model> \
     <tracker-id> <--web|--sim|--no-runtime> --base <base>
 ```
 
-It starts the shift as a background session in the code repo and names THIS
+`<code-repo>` is the directory of the block's `cd` line - the checkout the
+shift works in, a pm worktree slot when the queue was prepared for one
+(never the main checkout then). It starts the shift as a background session
+there and names THIS
 session for the report; exit 1 with `REFUSED:` lines or `Workspace not
 trusted` means nothing started - give the user the line and the block, fix
 nothing in their checkout. After a start follow solo's SKILL.md section
