@@ -37,6 +37,11 @@ cd <repo>
 /solo <tracker-or-task-ids> <--web|--sim|--no-runtime> [--base <branch>] [--max-hours H]
 ```
 
+Or from a session that should stay free (it gets the report when the shift
+ends): `/solo launch [--project <slug>] <tracker-or-task-ids> <flags>` - the
+shift starts as a background session (`claude --bg`), watched with
+`claude attach <id>` / `claude logs <id>`.
+
 `/solo resume` continues a shift that a session left open. The morning after,
 `/solo-retro` reads what the shift left behind.
 

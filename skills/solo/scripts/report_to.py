@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """report_to.py - which Claude Code session does the acceptance of a shift.
 
-usage: report_to.py line [<session-name>]
+usage: report_to.py line [<session-name> | <session-id>]
        report_to.py resolve <state-file>
        report_to.py resolve --value "<value of a report-to line>"
 
   line      prints the `report-to:` line for a tracker's Spec: this session, or
-            the live session with that name. solo-prep writes it.
+            the live session with that name or id. solo-prep writes it.
   resolve   reads `report-to:` from the state file's header and prints ONE line:
               send: <current name>   (pid, cwd, tmux)
               skip: <reason>
@@ -92,10 +92,13 @@ def cmd_line(argv):
     sessions = live_sessions()
     if argv:
         name = " ".join(argv).strip()
-        hits = named(sessions, name)
+        # A session id works too: launch.py passes the caller's, which is unique
+        # where a name may not be.
+        hits = ([x for x in sessions if x["sessionId"] == name] if re.fullmatch(UUID, name)
+                else named(sessions, name))
         if len(hits) != 1:
             names = ", ".join(sorted(s.get("name") or "?" for s in sessions)) or "none"
-            die(f"{len(hits)} running sessions are named '{name}' (running: {names})")
+            die(f"{len(hits)} running sessions are named or have the id '{name}' (running: {names})")
         s = hits[0]
     else:
         s = own_session(sessions)

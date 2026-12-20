@@ -1,6 +1,6 @@
 ---
 name: solo
-description: Works one or more tasks in ONE unattended Claude Code session - the user is away, day or night - instead of an executor batch plus an acceptance run. Input is a pm tracker, pm task ids, ticket keys, Linear / Jira / Slack / GitHub links or pasted text; anything that is not a pm task becomes one first, with criteria derived from the source when the reporter gave none. Per task, in order: cold start from pm, branch off the base, implement, gate, verify on the live runtime itself (simulator-verify / web-verify), one reviewer pass, brief + Log, next. Procedure and state live in files so auto-compaction loses nothing, a guard hook enforces the no-push/no-PR/no-done contract, and the shift ends with one report for a cold reader. Flags - --sim / --web / --no-runtime, --push, --pr, --max-tasks N, --max-hours H, --report-to, --shots, --digest (always on for now), resume. Use when the user says "/solo", "leć solo", "odpal solo", "solo z tymi taskami", "leć z listą", "dowieź to jak mnie nie będzie", "zrób to sam po kolei", or hands over work and leaves. With the user present use developing-features.
+description: Works one or more tasks in ONE unattended Claude Code session - the user is away, day or night - instead of an executor batch plus an acceptance run. Input is a pm tracker, pm task ids, ticket keys, Linear / Jira / Slack / GitHub links or pasted text; anything that is not a pm task becomes one first, with criteria derived from the source when the reporter gave none. Per task, in order: cold start from pm, branch off the base, implement, gate, verify on the live runtime itself (simulator-verify / web-verify), one reviewer pass, brief + Log, next. Procedure and state live in files so auto-compaction loses nothing, a guard hook enforces the no-push/no-PR/no-done contract, and the shift ends with one report for a cold reader. Flags - --sim / --web / --no-runtime, --push, --pr, --max-tasks N, --max-hours H, --report-to, --shots, --digest (always on for now), resume, and `launch` - start the shift as a background session from the session the user is talking to, which stays free and gets the report. Use when the user says "/solo", "leć solo", "odpal solo", "solo z tymi taskami", "leć z listą", "dowieź to jak mnie nie będzie", "zrób to sam po kolei", or hands over work and leaves; `launch` when they say "/solo launch", "odpal solo w tle", "odpal solo stąd", "puść solo z tej sesji" from a session that should not become the shift. With the user present use developing-features.
 ---
 
 # Solo
@@ -26,6 +26,7 @@ The rules that matter are not left to memory. **Mechanics** (all in
 | `tick.sh <state> [budget]` | prints minutes on the current task and on the shift, exit 1 when over budget - you have no clock, this is it. The budget comes from the marker (`shift-open.sh --budget`), default 120 |
 | `launch-check.sh [repo]` | preflight, exit 1 = relaunch: the auto-compact window this session really runs with (`window.sh`: the `--autocompact` flag on the claude process, else the config dir's `autoCompactWindow`), bypass mode on the process, and the repo's shared `.claude/settings.json` `ask` rules - **an `ask` rule prompts in every mode, bypass included**, so such a repo needs `--setting-sources user,local` (project settings skipped) with the shared DENY list mirrored in `.claude/settings.local.json` (the script checks the mirror). The model cannot see its own launch flags; this can |
 | `report_to.py` | finds the session that does the acceptance: `resolve <state>` prints `send: <its current name>` or `skip: <reason>`; `line` prints the `report-to:` line solo-prep puts in the tracker |
+| `launch.py` | starts the shift as a background session from ANOTHER session (`/solo launch`, below) with the launcher's flags and `--report-to <the caller>`; refuses what Step 0 would stop on; `launch.py status <id>` reads the session's state and the shift's progress |
 | `shot.sh` | copies a screenshot into the folder the user looks through in the morning, under one naming scheme; `--dir` prints the default folder, `--count` the number of files |
 
 A blocked call is a fact to record (brief, state file), never something to
@@ -66,8 +67,10 @@ within the task's scope and AC, keep everything local. Explicitly:
 ```
 /solo <tracker-id | task-id | ticket-key | url ...> [--sim|--web|--no-runtime]
              [--push] [--pr] [--max-tasks N] [--max-hours H] [--base <branch>]
-             [--report-to <session-name>|off] [--shots <dir>|off]
+             [--report-to <session-name>|<session-id>|off] [--shots <dir>|off]
 /solo resume            # continue the newest unfinished shift of this project in THIS checkout
+/solo launch [--project <slug>|--repo <path>] [--model <m>] <queue and flags, or resume>
+                        # start the shift in the BACKGROUND; this session stays free
 ```
 
 - **Queue**: a tracker id = its subs in `order` (todo first, then waiting
@@ -109,8 +112,8 @@ within the task's scope and AC, keep everything local. Explicitly:
   shift ends and does the acceptance of the whole run. Default: the
   `report-to:` line in the tracker's Spec, which solo-prep writes and which
   names the session that prepared the queue. No line and no flag = `off`.
-  `scripts/report_to.py line <session-name>` turns the flag's name into the
-  `<id> <name>` value the state file keeps.
+  `scripts/report_to.py line <session-name or id>` turns the flag's value
+  into the `<id> <name>` value the state file keeps.
 - `--shots`: the folder for the user's copies of the shift's screenshots.
   Default: a `shots:` line in the tracker's Spec, else the folder
   `scripts/shot.sh --dir` prints, inside the project's pm folder
@@ -136,6 +139,34 @@ rules are what hold the line instead. The smaller compaction window is per
 launch (the interactive window stays as configured) and keeps every call
 cheaper. **First shift on a project: `--no-runtime`, two tasks** - prove the
 loop, the state file and the report hold before adding the runtime.
+
+## `/solo launch`: start the shift from another session
+
+For a user who wants ONE session to talk to: this session does not become
+the shift. Run `scripts/launch.py [--project <slug>|--repo <path>]
+[--model <m>] <queue and flags>` (the project: named by the user, else the
+one the queue's ids belong to; no `--project`/`--repo` = this checkout) and
+do nothing else of this skill - no Step 0, no guard, no state file here.
+The script starts `claude --bg` in the project's checkout with the launcher's
+flags, adds `--report-to <this session's id>`, and prints the session id.
+The shift runs under Claude Code's supervisor: it survives this session
+closing, the user watches it with `claude attach <id>` / `claude logs <id>`
+and ends it with `claude stop <id>`.
+
+- **Exit 1 = nothing started.** Every `REFUSED:` line is something Step 0
+  would stop on with nobody watching (dirty tree, `ask` rules without the
+  deny mirror, a shift already open in that checkout); `Workspace not
+  trusted` = Claude Code was never run in that checkout. Tell the user the
+  line; never fix a dirty tree or a trust prompt for them.
+- **After a start**: tell the user the id, the repo and the three commands,
+  then run `scripts/launch.py status <id>` ONCE after about three minutes
+  (one background `sleep 180`, not a watcher) - `shift: open` means Step 0
+  passed. No state file and a stopped session = it stopped before opening
+  the shift; `claude logs <id>` says why. After that, wait for the message.
+- **The message that arrives** when the shift ends is the report-back of
+  Step Z: follow `prompts/acceptance.md`.
+- A shift that stalled (usage window) is continued the same way:
+  `scripts/launch.py --project <slug> resume`.
 
 ## Where a shift runs: the main checkout or a pm worktree slot
 
@@ -177,6 +208,11 @@ shifts run on one project at the same time. You are in a slot when
    state header. A window above the intended one (400k via the launcher) is a fact
    for the report, not a reason to stop. **Exit 1 IS a reason to stop**:
    print the script's relaunch line and end the turn - no shift is opened.
+   **Any stop before the guard is armed, in a session given `--report-to`**
+   (it was started by `launch.py`, nobody reads this chat): first send that
+   session one message with the reason (`report_to.py resolve --value
+   "$(report_to.py line <flag value> | cut -d' ' -f2-)"`, then
+   `prompts/report.md` section 5 steps 2-3 with the reason as the content).
    A repo whose shared settings carry `ask` rules would prompt at the first
    `pnpm test` and stall until morning; ten seconds now beat that.
 2. `pm executor show <project>`: base branch, runtime skill + scripts, rig
@@ -312,6 +348,11 @@ the VPS runner.
 
 ## Changelog
 
+- 2026-12-20, `/solo launch` (`scripts/launch.py`): the session the user
+  talks to starts the shift as a background session and gets the report,
+  instead of the user opening a second terminal. `--report-to` takes a
+  session id, and a run that stops before opening the shift says so to the
+  session that launched it.
 - 2026-12-17, two things the user had to add by hand to two overnight queues
   are now defaults: the shift reports back to the session that prepared the
   queue, which does the acceptance (`report-to:`, `prompts/acceptance.md`),
