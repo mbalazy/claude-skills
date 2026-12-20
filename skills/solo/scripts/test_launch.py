@@ -239,6 +239,7 @@ class Launch(unittest.TestCase):
         self.shift("closed 2026-01-01T12:00")
         self.refused(self.run_("--project", "vega", "resume"), "nothing to resume")
         self.shift("open 2026-01-01T10:00")
+        self.write("half-done.txt", "work of the stopped task\n")  # a dirty tree does not stop a resume
         r = self.run_("--project", "vega", "resume")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.call()["argv"][-1], "/solo resume")

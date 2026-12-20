@@ -255,8 +255,9 @@ def cmd_launch(argv):
     rc, _ = git(repo, "rev-parse", "--is-inside-work-tree")
     if rc != 0:
         die(f"{repo} is not a git checkout")
+    resume = rest[0] == "resume"
     _, dirty = git(repo, "status", "--porcelain")
-    if dirty:
+    if dirty and not resume:  # a stopped shift leaves its task's work in the tree; resume picks it up
         problems.append(f"{len(dirty.splitlines())} uncommitted change(s) in {repo} - Step 0 stops on a dirty tree")
     asks = ask_rules(repo)
     if asks:
@@ -265,7 +266,6 @@ def cmd_launch(argv):
             problems.append(f"{repo}/.claude/settings.json has {len(asks)} ask rule(s) and {p}")
     if not os.path.isfile(os.path.join(config_dir, "skills", "solo", "SKILL.md")):
         problems.append(f"no solo skill under {config_dir}/skills - the session would have nothing to follow")
-    resume = rest[0] == "resume"
     notes = []
     shift = open_shift(slug, repo) if slug else None
     if shift and not resume:
