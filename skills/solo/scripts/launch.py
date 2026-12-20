@@ -21,8 +21,9 @@ both or neither.
 
 Refuses (exit 1, nothing started) what the skill's Step 0 would stop on with
 nobody watching: not a git checkout, a dirty tree, `ask` rules without a full
-deny mirror in .claude/settings.local.json, an open shift in the same checkout
-(unless the prompt is `resume`), no solo skill under the config dir.
+deny mirror in .claude/settings.local.json, a shift RUNNING in the same
+checkout (an open state file with a live guard marker; an open one nobody
+closed is a warning), no solo skill under the config dir.
 
 `status <id>` prints the supervisor's state of the session and the shift's
 state file once Step 0 wrote it. Exit 0 = found, 1 = no such session.
@@ -36,6 +37,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
@@ -172,6 +174,21 @@ def open_shift(slug, repo):
     return None
 
 
+def shift_running(state_file):
+    """A guard marker that names this state file and is not stale (the guard's rule: older than
+    MAX_HOURS + 2h is a dead run). An `open` state file without one is a shift nobody closed."""
+    for marker in glob.glob(os.path.expanduser("~/.claude/solo/*.active")):
+        try:
+            with open(marker, encoding="utf-8") as fh:
+                flags = dict(line.strip().split("=", 1) for line in fh if "=" in line and not line.startswith("#"))
+            age = time.time() - int(flags.get("STARTED", "0"))
+            if flags.get("STATE_FILE") == state_file and age < (float(flags.get("MAX_HOURS", "4")) + 2) * 3600:
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
 def environ(config_dir):
     """The caller's environment minus everything that ties a process to the
     caller's own session (`pm session-id` reads CLAUDE_CODE_SESSION_ID first:
@@ -230,11 +247,15 @@ def cmd_launch(argv):
     if not os.path.isfile(os.path.join(config_dir, "skills", "solo", "SKILL.md")):
         problems.append(f"no solo skill under {config_dir}/skills - the session would have nothing to follow")
     resume = rest[0] == "resume"
-    if slug and not resume:
-        shift = open_shift(slug, repo)
-        if shift:
-            problems.append(f"a shift is already open in this checkout ({shift}) - launch `resume` instead, or close it")
-    if resume and slug and not open_shift(slug, repo):
+    notes = []
+    shift = open_shift(slug, repo) if slug else None
+    if shift and not resume:
+        if shift_running(shift):
+            problems.append(f"a shift is running in this checkout ({shift}) - wait for it, or `claude stop` its session")
+        else:
+            notes.append(f"an earlier shift of this checkout was never closed ({shift}) and no live run holds it - "
+                         "starting a new one; `resume` would continue that one instead")
+    if resume and slug and not shift:
         problems.append(f"nothing to resume: no open shift of {slug} in {repo}")
 
     rest, report_line = report_target(rest)
@@ -257,6 +278,8 @@ def cmd_launch(argv):
     if os.path.realpath(config_dir) != caller_cfg and " off" not in report_line:
         print(f"warning: the shift runs under {config_dir}, this session under {caller_cfg} - "
               "the report may not reach a session of another config dir")
+    for n in notes:
+        print(f"warning: {n}")
     for p in problems:
         print(f"REFUSED: {p}")
     if own.get("--dry-run"):

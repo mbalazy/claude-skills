@@ -158,7 +158,7 @@ and ends it with `claude stop <id>`.
 
 - **Exit 1 = nothing started.** Every `REFUSED:` line is something Step 0
   would stop on with nobody watching (dirty tree, `ask` rules without the
-  deny mirror, a shift already open in that checkout); `Workspace not
+  deny mirror, a shift running in that checkout); `Workspace not
   trusted` = Claude Code was never run in that checkout. Tell the user the
   line; never fix a dirty tree or a trust prompt for them.
 - **After a start**: tell the user the id, the repo and the three commands,

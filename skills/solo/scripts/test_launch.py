@@ -194,11 +194,28 @@ class Launch(unittest.TestCase):
         self.commit()
         self.refused(self.run_("--project", "vega", "vega-1"), "1 shared deny rule(s) missing")
 
-    def test_refuses_a_second_shift_in_the_checkout_but_not_in_another(self):
+    def marker(self, started):
+        state = os.path.join(self.pm, "vega", ".shift", f"2026-01-01-{ID_BG}.md")
+        self.write(f".claude/solo/{ID_BG}.active", f"# marker\nSHIFT_ID={ID_BG}\nSTATE_FILE={state}\n"
+                   f"MAX_HOURS=4\nSTARTED={int(started)}\n", root=os.path.join(self.dir, "home"))
+
+    def test_refuses_while_a_shift_runs_in_the_checkout_but_not_in_another(self):
+        import time
         self.shift("open 2026-01-01T10:00")
-        self.refused(self.run_("--project", "vega", "vega-1"), "a shift is already open in this checkout")
+        self.marker(time.time() - 3600)
+        self.refused(self.run_("--project", "vega", "vega-1"), "a shift is running in this checkout")
         self.shift("open 2026-01-01T10:00", repo="/another/slot")
         self.assertEqual(self.run_("--project", "vega", "vega-1").returncode, 0)
+
+    def test_an_open_shift_nobody_runs_is_a_warning(self):
+        import time
+        self.shift("open 2026-01-01T10:00")
+        for started in (None, time.time() - 7 * 3600):  # no marker, then a stale one
+            if started:
+                self.marker(started)
+            r = self.run_("--project", "vega", "vega-1")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("warning: an earlier shift of this checkout was never closed", r.stdout)
 
     def test_resume_needs_an_open_shift_and_adds_no_report_to(self):
         self.shift("closed 2026-01-01T12:00")
