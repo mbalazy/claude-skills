@@ -162,7 +162,9 @@ and ends it with `claude stop <id>`.
   would stop on with nobody watching (dirty tree, `ask` rules without the
   deny mirror, a shift running in that checkout); `Workspace not
   trusted` = Claude Code was never run in that checkout. Tell the user the
-  line; never fix a dirty tree or a trust prompt for them.
+  line; never fix a dirty tree or a trust prompt for them. A `warning:`
+  line (an earlier shift nobody closed, another config dir) does not stop
+  the start: pass it on with the id.
 - **After a start**: tell the user the id, the repo and the three commands,
   then run `scripts/launch.py status <id>` ONCE after about three minutes
   (one background `sleep 180`, not a watcher) - `shift: open` means Step 0

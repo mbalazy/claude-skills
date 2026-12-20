@@ -225,7 +225,8 @@ python3 ~/.claude/skills/solo/scripts/launch.py --repo <code-repo> --model <mode
     <tracker-id> <--web|--sim|--no-runtime> --base <base>
 ```
 
-`<code-repo>` is the directory of the block's `cd` line - the checkout the
+Add every other `/solo` flag the user gave (`--max-hours`, `--max-tasks`),
+to this line and to the block alike. `<code-repo>` is the directory of the block's `cd` line - the checkout the
 shift works in, a pm worktree slot when the queue was prepared for one
 (never the main checkout then). It starts the shift as a background session
 there and names THIS
