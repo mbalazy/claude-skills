@@ -28,13 +28,18 @@ closed is a warning), no solo skill under the config dir.
 `status <id>` prints the supervisor's state of the session and the shift's
 state file once Step 0 wrote it. Exit 0 = found, 1 = no such session.
 
-Tests: SOLO_CLAUDE_BIN replaces the claude binary, SOLO_LAUNCH_PROMPT the
+A checkout with an .envrc at or above it is started through `direnv exec`, so
+the shift sees the variables an interactive session there would (a slot's
+ports, a client directory's GH_TOKEN).
+
+Tests: SOLO_DIRENV_BIN replaces direnv, SOLO_CLAUDE_BIN the claude binary, SOLO_LAUNCH_PROMPT the
 prompt, PM_DATA_DIR the pm root, SOLO_SESSIONS_GLOB the session files.
 """
 import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -189,6 +194,20 @@ def shift_running(state_file):
     return False
 
 
+def envrc_above(repo):
+    """The nearest .envrc at or above the checkout. A session started from a shell gets its
+    variables from direnv (a slot's ports, a client directory's GH_TOKEN); a background session
+    started from another directory gets them only through `direnv exec`."""
+    d = repo
+    while True:
+        if os.path.isfile(os.path.join(d, ".envrc")):
+            return os.path.join(d, ".envrc")
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+
+
 def environ(config_dir):
     """The caller's environment minus everything that ties a process to the
     caller's own session (`pm session-id` reads CLAUDE_CODE_SESSION_ID first:
@@ -268,6 +287,14 @@ def cmd_launch(argv):
     if "--model" in own:
         cmd += ["--model", own["--model"]]
     cmd += ["--name", name, "--bg", prompt]
+    envrc = envrc_above(repo)
+    if envrc:
+        direnv = os.environ.get("SOLO_DIRENV_BIN") or shutil.which("direnv")
+        if direnv:
+            cmd = [direnv, "exec", repo] + cmd
+            notes.append(f"environment of {envrc} loaded through direnv exec")
+        else:
+            notes.append(f"{envrc} exists but direnv is not installed - its variables are NOT in the shift's environment")
 
     print(f"repo: {repo}")
     print(f"project: {slug or 'not a pm project path (the skill resolves it from cwd)'}")
@@ -279,7 +306,7 @@ def cmd_launch(argv):
         print(f"warning: the shift runs under {config_dir}, this session under {caller_cfg} - "
               "the report may not reach a session of another config dir")
     for n in notes:
-        print(f"warning: {n}")
+        print(f"{'note' if n.startswith('environment of') else 'warning'}: {n}")
     for p in problems:
         print(f"REFUSED: {p}")
     if own.get("--dry-run"):

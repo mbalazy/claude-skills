@@ -160,6 +160,24 @@ class Launch(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.call()["argv"][5:7], ["--setting-sources", "user,local"])
 
+    def test_envrc_above_the_checkout_goes_through_direnv(self):
+        fake = os.path.join(self.dir, "direnv")
+        with open(fake, "w") as fh:
+            fh.write('#!/bin/bash\n[ "$1" = exec ] || exit 9\necho "$2" > "$FAKE_DIR/direnv-dir"\nshift 2\n'
+                     'export FROM_ENVRC=1 PM_SLOT_PORT=5181\nexec "$@"\n')
+        os.chmod(fake, 0o755)
+        self.env["SOLO_DIRENV_BIN"] = fake
+        self.assertEqual(self.run_("--project", "vega", "vega-1").returncode, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "direnv-dir")))  # no .envrc: direnv not used
+        self.write(".envrc", "export PM_SLOT_PORT=5181\n", root=self.dir)  # ABOVE the repo, like a client dir
+        r = self.run_("--project", "vega", "vega-1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("loaded through direnv exec", r.stdout)
+        with open(os.path.join(self.dir, "direnv-dir")) as fh:
+            self.assertEqual(fh.read().strip(), self.repo)
+        self.assertEqual(self.call()["env"].get("PM_SLOT_PORT"), "5181")
+        self.assertIn("started: dddddddd", r.stdout)
+
     # --- who gets the report
     def test_given_report_to_is_kept(self):
         self.run_("--project", "vega", "vega-1", "--report-to", "off")
