@@ -1,6 +1,8 @@
 #!/bin/bash
 # Close a solo run: refuse while a task is still open, record the compaction
-# count, then remove the run's per-session marker and print how long it ran.
+# count, set the state file's heading to `## Status: closed <ts>`, then remove
+# the run's per-session marker and print how long it ran. (--stale leaves the
+# heading `open`: a dead run is still one `/solo resume` continues.)
 #
 # usage: shift-close.sh <session-id>          close that run
 #        shift-close.sh                       close the only marker (errors when several)
@@ -18,6 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIR="${SOLO_DIR:-$HOME/.claude/solo}"
 NOW=$(date +%s)
 FORCE=0
+STALE=0
 
 # open_tasks <state-file> - print the ids started but never ended, in order.
 open_tasks() {
@@ -61,6 +64,18 @@ close_one() {
     else
       "$SCRIPT_DIR/state.py" "$state" append "Compactions noticed" "$out" || true
     fi
+    # The heading is what `resume`, launch.py and pm read as "this shift is
+    # over"; nothing else wrote it, so finished shifts stayed `open` for good.
+    if [ "$STALE" = "0" ]; then
+      python3 - "$state" "$(date '+%Y-%m-%d %H:%M')" <<'PY' || true
+import re, sys
+path, ts = sys.argv[1], sys.argv[2]
+text = open(path, encoding="utf-8").read()
+new, n = re.subn(r"(?m)^## Status: open.*$", f"## Status: closed {ts}", text, count=1)
+if n:
+    open(path, "w", encoding="utf-8").write(new)
+PY
+    fi
   elif [ -n "$state" ]; then
     echo "note: STATE_FILE=$state from the marker does not exist - no open-task check, no compaction count" >&2
   fi
@@ -89,7 +104,7 @@ if [ "${1:-}" = "--stale" ]; then
     # back by an open task nobody can close any more: --stale closes as
     # --force does (the missing task-end lines get written, parked).
     if [ $(( NOW - started )) -gt $(( (maxh + 2) * 3600 )) ]; then
-      FORCE=1; close_one "$m"; n=$((n+1))
+      FORCE=1; STALE=1; close_one "$m"; n=$((n+1))
     fi
   done
   echo "stale markers removed: $n"; exit 0

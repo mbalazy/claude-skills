@@ -249,6 +249,24 @@ class Launch(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("printed no session id: Not logged in", r.stderr)
 
+    # --- closing a shift (shift-close.sh) is what makes it "not open" for the checks above
+    def test_shift_close_sets_the_heading_and_stale_does_not(self):
+        import time
+        solo = os.path.join(self.dir, "home", ".claude", "solo")
+        state = os.path.join(self.pm, "vega", ".shift", f"2026-01-01-{ID_BG}.md")
+        self.env["SOLO_DIR"] = solo
+        for args, started, want in (("--stale",), time.time() - 9 * 3600, "## Status: open"), \
+                                    ((ID_BG,), time.time() - 600, "## Status: closed 20"):
+            self.shift("open 2026-01-01T10:00")
+            self.marker(started)
+            r = self.run_(*args, script="shift-close.sh")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertFalse(os.path.exists(os.path.join(solo, f"{ID_BG}.active")))
+            with open(state) as fh:
+                self.assertIn(want, fh.read())
+        self.assertEqual(self.run_("--project", "vega", "vega-1").returncode, 0)
+        self.assertNotIn("never closed", self.run_("--project", "vega", "--dry-run", "vega-2").stdout)
+
     # --- status
     def test_status(self):
         r = self.run_("status", "dddddddd")
