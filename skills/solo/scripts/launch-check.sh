@@ -35,7 +35,18 @@ fi
 done
 [ -n "$args" ] || { echo "process: claude not found in the process chain (cannot check flags)"; args=""; }
 
-case "$args" in
+# An organization's managed settings can disable bypass: Claude Code then
+# starts the session in auto mode without an error, flag or no flag, so the
+# flag alone proves nothing. The managed copy lives in the config dir.
+CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+NOBYPASS=$(python3 -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get("permissions",{}).get("disableBypassPermissionsMode","") == "disable")
+except Exception: print(False)' "$CFG/remote-settings.json" 2>/dev/null)
+case "$NOBYPASS:$args" in
+  True:*--permission-mode[\ =]auto*)
+    echo "mode: auto (chosen at launch; managed settings disable bypass) - auto mode prompts after three blocks in a row, so the run can stall on a prompt" ;;
+  True:*)
+    echo "mode: auto, NOT bypass - managed settings in $CFG disable bypass, the flag was ignored; relaunch with --permission-mode auto to run in auto knowingly, or use a route without that policy"; rc=1 ;;
   *--dangerously-skip-permissions*) echo "mode: bypass (ok)" ;;
   *) echo "mode: NOT bypass - auto/default will prompt after a few blocks; relaunch with --dangerously-skip-permissions"; rc=1 ;;
 esac
