@@ -201,7 +201,7 @@ inside a worker the Agent tool then returns the review itself.
 
 **The review is delivered as a file too.** End the reviewer's prompt with:
 "Deliver the report twice: as your answer, and BEFORE answering write the same
-text to `<evidence dir>/review.md` with one Bash heredoc (that folder is
+text to `<the folder of record.md>/review.md` with one Bash heredoc (that folder is
 outside the repo; it is the delivery channel, not an edit)." The file is what
 you read when the answer does not reach you.
 
@@ -220,7 +220,7 @@ round buys nothing.
   answers exist and neither is a review. "The subagent ended without
   delivering a report" (auto permission mode: the report is not handed to
   you, and a reply to a `SendMessage` goes to the session that runs the
-  queue, never to you): read `<evidence dir>/review.md`. Do NOT message the
+  queue, never to you): read `<the folder of record.md>/review.md`. Do NOT message the
   reviewer and do not sleep waiting for a reply. "Async agent launched": wait
   for its completion notification, then the file. A missing or empty
   `review.md` after that is a failed review: the retry below.
