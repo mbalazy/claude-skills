@@ -22,3 +22,8 @@ state file and the procedure file - not in this prompt and not in memory.
 4. Your LAST message is the only thing the mother reads. It is the RESULT
    block of `prompts/task.md` step 11 and nothing else - no narrative, no
    diff, no logs. Everything longer lives in `record.md`.
+5. **Ending your turn ends you.** Nothing re-invokes a worker: a command you
+   started with `run_in_background` does not wake you when it finishes. So
+   never stop to wait - wait in the foreground (`until <condition>; do sleep
+   10; done` in a Bash call with a long timeout, repeated as often as needed),
+   and end your turn only with the RESULT block.
