@@ -199,6 +199,12 @@ and a hook keeps it read-only. Without that agent type on the machine:
 instruction. Do not name the agent and do not ask for a background run: from
 inside a worker the Agent tool then returns the review itself.
 
+**The review is delivered as a file too.** End the reviewer's prompt with:
+"Deliver the report twice: as your answer, and BEFORE answering write the same
+text to `<evidence dir>/review.md` with one Bash heredoc (that folder is
+outside the repo; it is the delivery channel, not an edit)." The file is what
+you read when the answer does not reach you.
+
 Then triage yourself: fix only findings that are real defects INSIDE the
 task's scope (commit separately: one commit per finding, message names the
 defect, not the review). Findings outside the task's scope are DROPPED - one
@@ -210,12 +216,14 @@ round buys nothing.
 
 **The reviewer is a condition of done, exactly as the gate is.**
 
-- **The Agent call's answer must BE the review.** Two other answers exist
-  and neither is a review. "The subagent ended without delivering a report"
-  (seen in auto permission mode): send that agent ONE `SendMessage` asking it
-  to deliver its report, and take the review from its reply. "Async agent
-  launched": do not start step 8; wait for its completion notification.
-  Neither counts as the retry below.
+- **The Agent call's answer, or `review.md`, must BE the review.** Two other
+  answers exist and neither is a review. "The subagent ended without
+  delivering a report" (auto permission mode: the report is not handed to
+  you, and a reply to a `SendMessage` goes to the session that runs the
+  queue, never to you): read `<evidence dir>/review.md`. Do NOT message the
+  reviewer and do not sleep waiting for a reply. "Async agent launched": wait
+  for its completion notification, then the file. A missing or empty
+  `review.md` after that is a failed review: the retry below.
 - **One retry, same prompt.** A report cut off (`[result truncated`) or an
   API failure (529 Overloaded, a timeout) buys ONE more attempt with the
   same prompt. Not two, not a reworded one.
