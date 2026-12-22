@@ -54,8 +54,24 @@ Queue, `depends_on` stacks, runtime default, `--push` / `--pr`, `--base`,
 `--shots`, `--max-*`: exactly as `../solo/SKILL.md` "Invocation" says. Read
 that section once at Step 0. Not here: `launch`, `--report-to` (you are the
 session that gets the result), intake of links (`../solo/prompts/intake.md`
-works unchanged when an argument is not a pm id). `--model` is the workers'
-model; a task's own `model` field wins.
+works unchanged when an argument is not a pm id).
+
+**Two defaults are settled and are never a question to the user** (said
+2026-12-22: the answer was "yes" nine times in ten, so asking only costs a
+round):
+
+- **The live check is ON.** The kind comes from the project: the runtime
+  skill `pm executor show <project>` names (simulator-verify = sim,
+  web-verify = web). Each worker decides per task whether there is anything
+  to look at (`prompts/task.md` step 3); a task with no visible criterion
+  skips the pass by itself. Off only when the project declares no runtime
+  skill, or the user said so in this conversation or with `--no-runtime`.
+- **Workers run on opus.** Pass `model: opus` on every worker unless the
+  task's own `model` field, `--model`, or the user in this conversation
+  names another.
+
+Never ask "simulator or not?", "which model?" - say what you run with in the
+queue message and start.
 
 **The queue from this conversation** (the usual case: the user talked a plan
 through and then says "robimy solo run"). No id in the arguments means the

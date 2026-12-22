@@ -24,7 +24,7 @@ state file are what you work from.
 ONE Agent call:
 
 - `subagent_type: solo-worker`, `run_in_background: true`, `name: w-<task-id>`
-- `model`: the task's `model` field, else the shift's `--model`, else omit
+- `model`: the task's `model` field, else the shift's `--model`, else `opus`
 - prompt, verbatim with the values filled in and nothing added:
 
 ```
