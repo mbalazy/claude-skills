@@ -12,8 +12,11 @@ where the shift stands; your memory of it is not.
    `--max-hours`, or `--max-tasks` reached: section H.
 2. No worker of this shift is running, and `git status --porcelain` in the
    shift's checkout is empty. Dirty: section E.
-3. The next id of `## Queue` with no final `## Progress` line; none left: section H. Dependencies
-   are the worker's check: it answers `untouched` when one is not satisfied.
+3. The next id of `## Queue` with no final `## Progress` line; none left: section H. A
+   dependency this shift already parked or left untouched (its `## Progress`
+   line says so) settles the task without a worker: write
+   `<id> · untouched: waits for <dep> (<parked | untouched>)` yourself and
+   take the next id. Any other dependency question is the worker's check.
 
 ## B. Start the worker
 
