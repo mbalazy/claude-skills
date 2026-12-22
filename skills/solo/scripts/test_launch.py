@@ -126,6 +126,21 @@ class Launch(unittest.TestCase):
         self.assertEqual(self.call()["env"]["CLAUDE_CONFIG_DIR"], other)
         self.assertIn("warning: the shift runs under", r.stdout)
 
+    def test_managed_settings_without_bypass_get_auto_mode(self):
+        other = os.path.join(self.dir, "home", ".claude-work")
+        os.makedirs(os.path.join(other, "skills", "solo"))
+        open(os.path.join(other, "skills", "solo", "SKILL.md"), "w").close()
+        with open(os.path.join(other, "remote-settings.json"), "w") as fh:
+            fh.write('{"permissions":{"disableBypassPermissionsMode":"disable"}}')
+        with open(os.path.join(self.pm, "vega", "project.yaml"), "a") as fh:
+            fh.write("claude_config_dir: ~/.claude-work\n")
+        r = self.run_("--project", "vega", "vega-1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        argv = self.call()["argv"]
+        self.assertEqual(argv[:2], ["--permission-mode", "auto"])
+        self.assertNotIn("--dangerously-skip-permissions", argv)
+        self.assertIn("disable bypass", r.stdout)
+
     def test_repo_from_cwd_finds_the_project_and_model_and_name(self):
         sub = os.path.join(self.repo, "src")
         os.makedirs(sub)

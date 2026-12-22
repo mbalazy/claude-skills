@@ -135,7 +135,14 @@ abbreviation named in their CLAUDE.md):
 has `ask` rules (`scripts/launch-check.sh` says which). Bypass, not
 `auto`: the auto classifier falls back to prompts after three blocks in a
 row, and at 02:00 nobody answers - the guard hook and the settings deny
-rules are what hold the line instead. The smaller compaction window is per
+rules are what hold the line instead. Where the config dir's managed
+settings disable bypass (an organization's Claude account pushes
+`remote-settings.json`), the flag is ignored without an error and the
+session runs in auto anyway: launch with `--permission-mode auto` instead
+(`scripts/launch.py` and the pm cockpit do it themselves), and
+`launch-check.sh` refuses the ignored flag. One small task measured there
+(2026-12-21, `--no-runtime`, full gate, reviewer and verifier) hit zero
+blocks and zero prompts; a long night is not measured. The smaller compaction window is per
 launch (the interactive window stays as configured) and keeps every call
 cheaper. **First shift on a project: `--no-runtime`, two tasks** - prove the
 loop, the state file and the report hold before adding the runtime.
@@ -152,7 +159,8 @@ do nothing else of this skill - no Step 0, no guard, no state file here.
 The script starts `claude --bg` in the project's checkout with the launcher's
 flags, adds `--report-to <this session's id>`, and prints the session id.
 The report reaches this session only while it stays open and in the same
-permission mode as the run (bypass); otherwise Claude Code holds it until
+permission mode as the run (bypass, or auto where managed settings disable
+bypass); otherwise Claude Code holds it until
 the user approves it.
 The shift runs under Claude Code's supervisor: it survives this session
 closing, the user watches it with `claude attach <id>` / `claude logs <id>`

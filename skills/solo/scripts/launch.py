@@ -12,7 +12,8 @@ the arguments already carry a `--report-to`, or the caller is no Claude Code
 session - then the tracker's `report-to:` line decides, as without a flag).
 
 The argv is the launcher rule of SKILL.md "Launch" plus what a background
-session needs: --dangerously-skip-permissions --autocompact 400k,
+session needs: --dangerously-skip-permissions (--permission-mode auto when the
+config dir's managed settings disable bypass) --autocompact 400k,
 --settings '{"worktree":{"bgIsolation":"none"}}' (without it a bg session
 blocks Edit/Write until it moves into a worktree; solo works in the checkout),
 --setting-sources user,local when the repo's shared settings carry `ask` rules.
@@ -137,6 +138,20 @@ def resolve_target(own):
             if path == cand:
                 return repo, slug, cfg
     return repo, None, os.environ.get("CLAUDE_CONFIG_DIR") or default_config_dir()
+
+
+def bypass_disabled(config_dir):
+    """An organization's managed settings, cached by Claude Code as
+    <config dir>/remote-settings.json, can disable bypass. Claude Code then
+    starts in auto mode without an error whatever the flag says, and
+    launch-check.sh refuses a shift whose argv still carries the bypass flag,
+    so the launch asks for auto itself."""
+    try:
+        with open(os.path.join(config_dir, "remote-settings.json"), encoding="utf-8") as fh:
+            perms = json.load(fh).get("permissions", {})
+        return perms.get("disableBypassPermissionsMode") == "disable"
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def ask_rules(repo):
@@ -281,7 +296,12 @@ def cmd_launch(argv):
     prompt = os.environ.get("SOLO_LAUNCH_PROMPT") or "/solo " + " ".join(rest)
     name = own.get("--name") or "solo-" + (slug or os.path.basename(repo))
     exe = os.environ.get("SOLO_CLAUDE_BIN") or "claude"
-    cmd = [exe, "--dangerously-skip-permissions", "--autocompact", "400k", "--settings", BG_SETTINGS]
+    mode = ["--dangerously-skip-permissions"]
+    if bypass_disabled(config_dir):
+        mode = ["--permission-mode", "auto"]
+        notes.append(f"managed settings in {config_dir} disable bypass - the shift runs in auto mode, which "
+                     "falls back to a prompt after three blocks in a row")
+    cmd = [exe, *mode, "--autocompact", "400k", "--settings", BG_SETTINGS]
     if asks:
         cmd += ["--setting-sources", "user,local"]
     if "--model" in own:
