@@ -134,8 +134,10 @@ No worker is running. The acceptance comes BEFORE the report, so the user
 gets one answer that already says what you checked, not a report and then a
 correction to it.
 
-1. **Known state.** `prompts/report.md` section 1: the checkout back at the
-   header's `start:` (a worktree slot: detached), every queued task with a
+1. **Known state.** `prompts/report.md` section 1, with one difference: the
+   checkout goes back exactly where the header's `start:` says - that branch,
+   or detached at that sha - because the user was working there before the
+   shift and is back in this session after it. Every queued task with a
    final `## Progress` line (never started: `<id> · untouched: <reason>`),
    the tracker's Log line. Section 1b when the project declares a `solo`
    journal.

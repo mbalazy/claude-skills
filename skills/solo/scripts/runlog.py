@@ -60,7 +60,7 @@ def record(state, shift):
     rec = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "shift": shift,
         "project": first("project"), "repo": first("repo"),
-        "runtime": first("runtime"), "mode": field("mode"), "window": field("window"),
+        "runtime": first("runtime"), "mode": (field("mode").split() or [""])[0], "window": field("window"),
         "flags": field("flags"),
         "tasks": tasks,
         "done": sum(t["outcome"] == "done" for t in tasks),
