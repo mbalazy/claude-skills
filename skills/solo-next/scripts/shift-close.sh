@@ -94,6 +94,9 @@ PY
   fi
 
   min=$(( (NOW - ${started:-$NOW}) / 60 ))
+  if [ -n "$state" ] && [ -f "$state" ]; then
+    python3 "$(dirname "$0")/runlog.py" "$state" "$shift_id" || echo "note: run not recorded (runlog.py failed)" >&2
+  fi
   rm -f "$m" "${m%.active}.seen"
   echo "solo run closed: $shift_id after ${min} min; guard is off for that session"
 }

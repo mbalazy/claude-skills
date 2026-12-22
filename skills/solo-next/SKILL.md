@@ -1,6 +1,6 @@
 ---
 name: solo-next
-description: PROTOTYPE of solo with workers as subagents - the session the user talks to stays a normal session (the mother) that runs the queue, and every task is done by one background `solo-worker` subagent with a fresh context. Same contract as solo otherwise (pm queue, branch per task, gate, live runtime check, one reviewer, state file, report). Use ONLY when the user says "/solo-next" or asks for "solo na subagentach" / "solo next"; for every other unattended run use solo.
+description: Solo with workers as subagents (the shape that replaces `solo launch`) - the session the user talks to stays a normal session (the mother) that runs the queue, and every task is done by one background `solo-worker` subagent with a fresh context. Same contract as solo otherwise (pm queue, branch per task, gate, live runtime check, one reviewer, state file, report). The queue is pm ids, links, pasted text, or the plan just agreed in this conversation - then the mother writes the pm tasks herself first. Use when the user says "/solo-next", "solo na subagentach", or, after talking a plan through, "robimy solo run", "zrób z tego solo", "puść to solo", "ustaw taski i leć". For a shift that must run as a separate background session use solo launch.
 ---
 
 # Solo-next (prototype): the mother runs the queue, one worker per task
@@ -31,9 +31,10 @@ Three facts shape the rest:
 
 | script | what it enforces |
 |---|---|
-| `shift-open.sh` / `shift-close.sh` | writes / removes `~/.claude/solo-next/<shift-id>.active` with `WORKERS=1`. While it exists the PreToolUse hook `guard.py` blocks, **in calls made by a subagent of this session only** (they carry an `agent_id`; yours do not): `git push` without `--push`, force/delete pushes, `gh pr create` without `--pr`, `gh pr/issue` writes, merge/pull/rebase ON the base branch, `branch -D`, `reset --hard`, `clean`, `stash drop`, restores over more than 3 changed lines, pm status `done`/`archived`, `pm_add_task`/`pm_delete_task`, and every external MCP tool whose name starts with a write verb. The hook must be registered for the session: `guard.py --hook-json` prints the `--settings` value a launcher passes (until the hook lives in the user's settings.json) |
+| `shift-open.sh` / `shift-close.sh` | writes / removes `~/.claude/solo-next/<shift-id>.active` with `WORKERS=1`. While it exists the PreToolUse hook `guard.py` blocks, **in calls made by a subagent of this session only** (they carry an `agent_id`; yours do not): `git push` without `--push`, force/delete pushes, `gh pr create` without `--pr`, `gh pr/issue` writes, merge/pull/rebase ON the base branch, `branch -D`, `reset --hard`, `clean`, `stash drop`, restores over more than 3 changed lines, pm status `done`/`archived`, `pm_add_task`/`pm_delete_task`, and every external MCP tool whose name starts with a write verb. The hook is registered in the user's settings.json; on a machine without that entry `guard.py --hook-json` prints the `--settings` value to start the session with |
 | `note.sh`, `state.py`, `tick.sh`, `shot.sh` | as in solo: the state file's Log, its sections, the clock, the screenshot folder. The worker calls them; you call `state.py` for `## Workers` / `## Decisions` and `tick.sh` for the shift's clock |
 | `launch-check.sh [repo]` | preflight of THIS session, exit 1 = relaunch: the auto-compact window, the permission mode (bypass, or auto when chosen at launch), and the repo's `ask` rules (they prompt in every mode: such a repo needs `--setting-sources user,local` and the deny mirror) |
+| `runlog.py` | called by `shift-close.sh`: one line per closed shift in `~/.claude/solo-next/runs.jsonl` (outcomes, lost / resumed workers, missing reviews, guard blocks, tokens of the mother and the workers), derived from the state file and the transcripts. `runlog.py --show` prints the table - the record this shape is judged by |
 | `compactions.sh <shift-id>` | compactions of the mother and of every worker transcript |
 
 **Your own limits are prose, not a hook**: during the shift you do not push,
@@ -55,6 +56,28 @@ that section once at Step 0. Not here: `launch`, `--report-to` (you are the
 session that gets the result), intake of links (`../solo/prompts/intake.md`
 works unchanged when an argument is not a pm id). `--model` is the workers'
 model; a task's own `model` field wins.
+
+**The queue from this conversation** (the usual case: the user talked a plan
+through and then says "robimy solo run"). No id in the arguments means the
+plan agreed above is the queue:
+
+1. Write it down before anything else, because workers see none of this
+   conversation: one pm parent (the tracker) plus one sub per task,
+   `pm_add_task`, in the shape `../solo/prompts/intake.md` section 3
+   describes (`pm docs authoring` holds the rules). Each sub carries what was
+   DECIDED here with the rejected alternative, the user's vetoes verbatim,
+   the acceptance criteria and how to verify them, `depends_on` where one
+   task builds on another. Only what was said or read in this session - a
+   detail nobody settled goes under Open Questions, never invented.
+2. Show the user the queue in one message: id, title, one line of scope per
+   task, the runtime mode and the flags you will run with. A point of the
+   plan that is still open is asked NOW, in that same message - it is the
+   last moment anybody answers.
+3. No open point: start Step 0 in the same turn, without waiting for an
+   "ok". The user said "run it"; the list is information, not a gate.
+
+Intake happens before `shift-open.sh`, so the guard is not armed yet - and it
+never blocks the mother anyway.
 
 **How this session must have been started**: with the user's unattended
 launcher (bypass + the smaller auto-compact window; `--setting-sources
