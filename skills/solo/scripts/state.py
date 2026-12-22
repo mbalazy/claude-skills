@@ -30,6 +30,7 @@ edits go through here, the Log goes through note.sh, and nothing else writes
 to the file.
 """
 import os
+import re
 import sys
 import tempfile
 
@@ -46,9 +47,28 @@ def usage(msg):
     sys.exit(2)
 
 
+def lock(path):
+    """The lock note.sh takes too: every command here reads, edits and replaces
+    the whole file, so a concurrent append would otherwise vanish."""
+    import atexit, time
+    d = path + ".lock"
+    for _ in range(100):
+        try:
+            os.mkdir(d)
+            break
+        except FileExistsError:
+            time.sleep(0.05)
+        except OSError:
+            return
+    else:                                   # a holder that died 5 s ago: take it over
+        pass
+    atexit.register(lambda: os.path.isdir(d) and os.rmdir(d))
+
+
 def read_lines(path):
     if not os.path.isfile(path):
         die(f"no state file: {path}")
+    lock(path)
     with open(path, encoding="utf-8") as f:
         return f.read().splitlines()
 
@@ -131,7 +151,7 @@ def cmd_append(path, argv):
     at = end
     while at > start and not lines[at - 1].strip():
         at -= 1
-    lines.insert(at, f"- {text}")
+    lines.insert(at, "- " + re.sub(r"^(-\s+)+", "", text))
     write_lines(path, lines)
     print(f"append -> {sec_name} ({body_count(lines, start, end + 1)} lines)")
 

@@ -1,16 +1,24 @@
 #!/bin/bash
-# Preflight for a solo run: is THIS claude process launched so that nothing
-# will prompt a human tonight? Prints the auto-compact window and the
-# permission situation; exit 1 = relaunch before opening the shift.
-# usage: launch-check.sh [<repo-root>]   (default: cwd)
+# Preflight for a shift: is THIS claude process launched so that no worker
+# will stop on a prompt, and is the shift's guard in place? Workers inherit
+# the session's permission mode and settings. Prints the auto-compact window,
+# the mode, the guard and the permission situation; exit 1 = fix or relaunch
+# before opening the shift (and before writing any task).
+# usage: launch-check.sh [<repo-root>] [--workers]   (default: cwd; --workers also
+#        checks that the solo-worker agent is installed, for /solo launch)
 # Checks:
 #  - the repo's shared .claude/settings.json `ask` rules: they prompt in EVERY
 #    mode, bypass included, so a run in such a repo must be launched with
 #    `--setting-sources user,local` (project settings skipped) and the shared
 #    DENY list mirrored in .claude/settings.local.json so nothing gets weaker.
-#  - `--dangerously-skip-permissions` on the process (auto mode falls back to
-#    prompts after three blocks in a row).
-REPO="${1:-$PWD}"
+#  - the permission mode: bypass, or auto (flag, or the config dir's
+#    defaultMode). Default mode stops every worker at its first prompt.
+#  - the guard hook is registered in the config dir's settings.json and the
+#    worker agent is installed there: without them a shift runs unguarded or
+#    cannot start a worker.
+WORKERS=0; REPO=""
+for a in "$@"; do case "$a" in --workers) WORKERS=1 ;; *) REPO="$a" ;; esac; done
+REPO="${REPO:-$PWD}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 rc=0
 echo "window: $("$HERE/window.sh")"
@@ -42,14 +50,36 @@ CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 NOBYPASS=$(python3 -c 'import json,sys
 try: print(json.load(open(sys.argv[1])).get("permissions",{}).get("disableBypassPermissionsMode","") == "disable")
 except Exception: print(False)' "$CFG/remote-settings.json" 2>/dev/null)
+DEFMODE=$(python3 -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get("permissions",{}).get("defaultMode",""))
+except Exception: print("")' "$CFG/settings.json" 2>/dev/null)
+MODEFLAG="--dangerously-skip-permissions"
 case "$NOBYPASS:$args" in
-  True:*--permission-mode[\ =]auto*)
-    echo "mode: auto (chosen at launch; managed settings disable bypass) - auto mode prompts after three blocks in a row, so the run can stall on a prompt" ;;
+  *--permission-mode[\ =]auto*)
+    echo "mode: auto (chosen at launch)"; MODEFLAG="--permission-mode auto" ;;
   True:*)
-    echo "mode: auto, NOT bypass - managed settings in $CFG disable bypass, the flag was ignored; relaunch with --permission-mode auto to run in auto knowingly, or use a route without that policy"; rc=1 ;;
-  *--dangerously-skip-permissions*) echo "mode: bypass (ok)" ;;
-  *) echo "mode: NOT bypass - auto/default will prompt after a few blocks; relaunch with --dangerously-skip-permissions"; rc=1 ;;
+    echo "mode: auto (managed settings in $CFG disable bypass; the bypass flag was ignored)"; MODEFLAG="--permission-mode auto" ;;
+  *--dangerously-skip-permissions*|*--permission-mode[\ =]bypassPermissions*) echo "mode: bypass (ok)" ;;
+  *)
+    case "$DEFMODE" in
+      auto) echo "mode: auto (defaultMode of $CFG/settings.json)"; MODEFLAG="--permission-mode auto" ;;
+      bypassPermissions) echo "mode: bypass (defaultMode of $CFG/settings.json)" ;;
+      *) echo "mode: NOT bypass and not auto - every worker would stop at its first prompt; relaunch with --dangerously-skip-permissions (or --permission-mode auto where bypass is disabled)"; rc=1 ;;
+    esac ;;
 esac
+
+if grep -q 'solo/scripts/guard.py' "$CFG/settings.json" 2>/dev/null; then
+  echo "guard: registered in $CFG/settings.json"
+else
+  echo "guard: NOT registered - $CFG/settings.json has no PreToolUse hook running solo/scripts/guard.py; the shift would run unguarded"; rc=1
+fi
+if [ "$WORKERS" = "0" ]; then
+  :
+elif [ -e "$CFG/agents/solo-worker.md" ]; then
+  echo "worker: $CFG/agents/solo-worker.md"
+else
+  echo "worker: agent solo-worker is NOT installed in $CFG/agents - link <skill>/agents/solo-worker.md there"; rc=1
+fi
 
 SRC=$(printf '%s' "$args" | sed -nE 's/.*--setting-sources[ =]([^ ]+).*/\1/p')
 SHARED="$REPO/.claude/settings.json"; LOCAL="$REPO/.claude/settings.local.json"
@@ -60,7 +90,7 @@ if [ "${ASK:-0}" -gt 0 ]; then
   case ",$SRC," in
     *,project,*|",,")
       echo "permissions: $SHARED has $ASK ask rule(s) - they prompt in bypass too; this process loads project settings (--setting-sources=${SRC:-default})."
-      echo "  relaunch: claude --dangerously-skip-permissions --autocompact 400k --setting-sources user,local"
+      echo "  relaunch: claude $MODEFLAG --autocompact 400k --setting-sources user,local"
       rc=1 ;;
     *)
       echo "permissions: project settings skipped (--setting-sources=$SRC); $ASK ask rule(s) in $SHARED will not prompt"
@@ -82,4 +112,5 @@ PY
 else
   echo "permissions: no ask rules in $SHARED (project settings may stay loaded)"
 fi
+[ "$rc" = "0" ] || echo "relaunching keeps this conversation when the new command also carries: --resume $(pm session-id 2>/dev/null || echo '<this session id>')"
 exit $rc

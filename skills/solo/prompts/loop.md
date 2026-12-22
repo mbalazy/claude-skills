@@ -1,8 +1,7 @@
-# The coordinator's loop: one worker per task
+# `/solo launch`, the loop: one worker per task
 
 Read this file when the shift opens and again after any compaction of your
-context (first `cat` the state file, then this file; its path is the
-`procedure:` line of the state header). The state file is the truth about
+context (first `cat` the state file, then this file). The state file is the truth about
 where the shift stands; your memory of it is not.
 
 `<skill>` = this skill's directory, `<state>` = the state file.
@@ -10,10 +9,10 @@ where the shift stands; your memory of it is not.
 ## A. Before starting a worker
 
 1. `<skill>/scripts/tick.sh <state>`: only its `run:` line matters here. Over
-   `--max-hours`, or `--max-tasks` reached: close the shift (`prompts/close.md`).
+   `--max-hours`, or `--max-tasks` reached: section H.
 2. No worker of this shift is running, and `git status --porcelain` in the
    shift's checkout is empty. Dirty: section E.
-3. The next id of `## Queue` with no final `## Progress` line. Dependencies
+3. The next id of `## Queue` with no final `## Progress` line; none left: section H. Dependencies
    are the worker's check: it answers `untouched` when one is not satisfied.
 
 ## B. Start the worker
@@ -101,22 +100,23 @@ Answer; you are a normal session. What they may ask of the shift:
 - **Stop after this task:** one `## Decisions` line; close the shift when the
   worker reports.
 - **Stop now:** TaskStop the worker and the watchdog, close the task as in D.2
-  with `parked USER-STOP`, then close the shift.
+  with `parked USER-STOP`, then section H.
 - **Push / open a PR / merge / set done:** theirs to ask and yours to do; the
   guard does not check you.
 
-## G. Resume (`/solo-next resume`)
+## G. Resume (`/solo resume` on a shift with workers)
 
 This session was resumed after a kill, a crash or the usage limit, or it is a
 new session in the same checkout. The shift is the newest `.shift/*.md` of
-the project with `## Status: open`, this checkout's `repo:` and a title ending
-`(coordinator + workers)`; a title without it belongs to `/solo resume`.
+the project with `## Status: open` and this checkout's `repo:`; its header
+says `workers: subagents` (without that line the shift has no workers and
+SKILL.md "Resume" applies instead).
 
-1. `scripts/launch-check.sh <repo>` again.
+1. `scripts/launch-check.sh <repo> --workers` again.
 2. A new session id: make sure the old session is not running (`ListAgents`;
    still running = stop and tell the user).
-3. ALWAYS `scripts/shift-open.sh` again, same id or new, with the header's
-   flags, `--budget` and `--state` the same file: it restarts the shift clock
+3. ALWAYS `scripts/shift-open.sh --workers` again, same id or new, with the
+   header's flags, `--budget` and `--state` the same file: it restarts the shift clock
    and re-arms the guard. Attach the id, `note.sh <state> resume: <id> picked
    up the shift`.
 4. A task with `task-start` and no real `task-end` (a `task-end ...
@@ -127,6 +127,29 @@ the project with `## Status: open`, this checkout's `repo:` and a title ending
    - new session: the old worker is unreachable. Start a fresh one for the
      task (B); its branch and `record.md` tell it what is done.
 5. Section A.
+
+## H. Close the shift
+
+No worker is running. The acceptance comes BEFORE the report, so the user
+gets one answer that already says what you checked, not a report and then a
+correction to it.
+
+1. **Known state.** `prompts/report.md` section 1: the checkout back at the
+   header's `start:` (a worktree slot: detached), every queued task with a
+   final `## Progress` line (never started: `<id> · untouched: <reason>`),
+   the tracker's Log line. Section 1b when the project declares a `solo`
+   journal.
+2. **Acceptance.** `prompts/acceptance.md`. Its findings go into each task's
+   `record.md`; a fix goes onto the task's branch.
+3. **The report and details files.** `prompts/report.md` sections 2-3, built
+   in one pass from the state file and each task's `record.md` (acceptance
+   section included). This and step 2 are the only moments you read
+   `record.md` files.
+4. **`scripts/shift-close.sh <shift-id>`.** It refuses while a task has
+   `task-start` and no `task-end`: write the missing line (D.2), do not reach
+   for `--force`. It records the run in `~/.claude/solo/runs.jsonl`.
+5. **One chat answer.** `prompts/report.md` section 4 (the digest), printed
+   now, once. Nothing else is printed about the shift before it.
 
 ## What you write in the state file
 

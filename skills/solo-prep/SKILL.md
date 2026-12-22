@@ -215,32 +215,30 @@ cd <code-repo>
 A shift already open for the project continues with `/solo resume`.
 
 **Launching it yourself** - only when the user asked for the run to start
-(in the request, or after reading the handoff), only in Claude Code, and
-only when the checker exited 0 and `checklists/ready.md` holds. Asked up
-front = no second confirmation: the questions of Steps 2 and 5 were the
-user's say. Run the same line as the block, through the runner's launcher:
+(in the request, or after reading the handoff), only in Claude Code, only
+when this session sits in `<code-repo>` (the directory of the block's `cd`
+line - a pm worktree slot when the queue was prepared for one), and only
+when the checker exited 0 and `checklists/ready.md` holds. Asked up front =
+no second confirmation: the questions of Steps 2 and 5 were the user's say.
+Then this session runs the queue itself, with a subagent worker per task:
 
 ```
-python3 ~/.claude/skills/solo/scripts/launch.py --repo <code-repo> --model <model> \
-    <tracker-id> <--web|--sim|--no-runtime> --base <base>
+/solo launch <tracker-id> <--web|--sim|--no-runtime> --base <base>
 ```
 
-Add every other `/solo` flag the user gave (`--max-hours`, `--max-tasks`),
-to this line and to the block alike. `<code-repo>` is the directory of the block's `cd` line - the checkout the
-shift works in, a pm worktree slot when the queue was prepared for one
-(never the main checkout then). It starts the shift as a background session
-there and names THIS
-session for the report; exit 1 with `REFUSED:` lines or `Workspace not
-trusted` means nothing started - give the user the line and the block, fix
-nothing in their checkout. After a start follow solo's SKILL.md section
-"`/solo launch`" (tell the user the session id and `claude attach` / `logs` /
-`stop`, one `launch.py status <id>` after about three minutes). The handoff
-report still goes out, with "started: <id>" in place of the block. Not asked
-= do not launch anything yourself.
+that is, read `~/.claude/skills/solo/SKILL.md` and follow its
+`prompts/launch.md` with those arguments plus every other `/solo` flag the
+user gave (`--max-hours`, `--max-tasks`). This session stays usable for the
+user, does the acceptance itself at the close and gives the one answer, so
+Step 10 does not apply and the tracker's `report-to:` line is not used. The
+handoff report still goes out first, with "started here" in place of the
+block. In Codex, in another directory, or not asked = do not start anything:
+the block is the handoff.
 
 ## Step 10 - When the shift reports back
 
-Its closing message arrives in this session on its own; do not poll for it.
+A shift the user started from the block in a session of its own sends its
+closing message to this session; do not poll for it.
 Read `~/.claude/skills/solo/prompts/acceptance.md` and do the acceptance it
 describes.
 

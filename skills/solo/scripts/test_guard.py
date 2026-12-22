@@ -125,5 +125,37 @@ class Mcp(unittest.TestCase):
         self.assertIsNotNone(guard.decide("Monitor", {"command": "git push"}, OFF))
 
 
+class Scope(unittest.TestCase):
+    """main(): which calls a marker makes the guard look at."""
+
+    def run_hook(self, marker, payload):
+        import io, json
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "s1.active"), "w") as f:
+                f.write(marker)
+            old_dir, old_in, old_err = guard.MARKER_DIR, sys.stdin, sys.stderr
+            guard.MARKER_DIR, sys.stdin, sys.stderr = d, io.StringIO(json.dumps(payload)), io.StringIO()
+            try:
+                return guard.main()
+            finally:
+                guard.MARKER_DIR, sys.stdin, sys.stderr = old_dir, old_in, old_err
+
+    def test_scopes(self):
+        import time
+        now = int(time.time())
+        push = {"session_id": "s1", "tool_name": "Bash", "tool_input": {"command": "git push"}, "cwd": "/tmp"}
+        worker = dict(push, agent_id="a1")
+        session = f"PUSH=0\nMAX_HOURS=4\nSTARTED={now}\n"
+        workers = session + "SCOPE=workers\n"
+        stale = f"PUSH=0\nMAX_HOURS=4\nSTARTED={now - 7 * 3600}\n"
+        self.assertEqual(self.run_hook(session, push), 2)            # the session is the shift
+        self.assertEqual(self.run_hook(session, worker), 2)          # and so are its subagents
+        self.assertEqual(self.run_hook(workers, push), 0)            # a coordinator is not checked
+        self.assertEqual(self.run_hook(workers, worker), 2)          # its workers are
+        self.assertEqual(self.run_hook(stale, push), 0)              # a stale marker frees its own session
+        self.assertEqual(self.run_hook(stale + "SCOPE=workers\n", worker), 2)   # never a worker
+        self.assertEqual(self.run_hook(session, dict(push, session_id="other")), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

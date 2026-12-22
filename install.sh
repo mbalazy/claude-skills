@@ -74,6 +74,16 @@ for dir in "$SKILLS"/*/; do
   link "$SKILLS/$name" "$CFG/skills/$name"
 done
 
+# A skill that spawns a subagent of its own type ships the definition in its
+# agents/ directory; Claude Code only finds it under <config dir>/agents.
+# Other files there (another host's agent manifest) are not Claude Code's.
+echo
+echo "agents ($CFG/agents):"
+for f in "$SKILLS"/*/agents/*.md; do
+  [ -f "$f" ] || continue
+  link "$f" "$CFG/agents/$(basename "$f")"
+done
+
 # This repository is public: its own commits go through scripts/check-leaks.sh (client
 # names from a denylist kept OUTSIDE the repo, bundle ids, udids, home paths, secrets).
 # A hooksPath set on purpose in THIS repo's config is left alone; a global one (e.g. hooks

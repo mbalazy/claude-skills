@@ -186,48 +186,59 @@ def read_transcript(path, tasks):
     shift_close = 0
     tools = {}
     first = last = None
-    with open(path) as f:
-        for line in f:
-            if "solo guard" in line and "BLOCKED" in line:
-                guard_blocks += 1
-            if "OVER BUDGET" in line:
-                over_budget += 1
-            try:
-                d = json.loads(line)
-            except Exception:
-                continue
-            ts = parse_ts(d.get("timestamp", "") or "")
-            t = d.get("type")
-            if t == "system" and d.get("subtype") == "compact_boundary" and ts:
-                compactions.append(ts)
-            if t not in ("user", "assistant") or not ts:
-                continue
-            first = first or ts
-            last = ts
-            if t != "assistant":
-                continue
-            m = d.get("message") or {}
-            u = m.get("usage") or {}
-            if u:
-                calls.append((ts, u.get("cache_read_input_tokens", 0), u.get("cache_creation_input_tokens", 0),
-                              u.get("input_tokens", 0), u.get("output_tokens", 0)))
-            for b in m.get("content", []) if isinstance(m.get("content"), list) else []:
-                if b.get("type") != "tool_use":
+    # A shift with workers (/solo launch) does its tasks in subagents, whose
+    # transcripts sit in <session>/subagents/. Without them the shift reads as
+    # a handful of calls and no cost. Their calls are stamped, so they fall
+    # into the task windows like the session's own.
+    workers = sorted(glob.glob(os.path.join(path[:-len(".jsonl")], "subagents", "*.jsonl")))
+    worker_calls = 0
+    for src in [path] + workers:
+        own = src == path
+        with open(src, errors="replace") as f:
+            for line in f:
+                if "solo guard" in line and "BLOCKED" in line:
+                    guard_blocks += 1
+                if "OVER BUDGET" in line:
+                    over_budget += 1
+                try:
+                    d = json.loads(line)
+                except Exception:
                     continue
-                name = b.get("name", "")
-                tools[name] = tools.get(name, 0) + 1
-                inp = b.get("input") or {}
-                if name == "Agent":
-                    reviewer_spawns += 1
-                if name.endswith("pm_update_task") and inp.get("brief"):
-                    brief_updates += 1
-                if name.endswith("pm_journal_add"):
-                    journal_writes += 1
-                if name == "Bash" and "shift-close.sh" in str(inp.get("command", "")):
-                    shift_close += 1
+                ts = parse_ts(d.get("timestamp", "") or "")
+                t = d.get("type")
+                if t == "system" and d.get("subtype") == "compact_boundary" and ts:
+                    compactions.append(ts)
+                if t not in ("user", "assistant") or not ts:
+                    continue
+                if own:
+                    first = first or ts
+                    last = ts
+                if t != "assistant":
+                    continue
+                m = d.get("message") or {}
+                u = m.get("usage") or {}
+                if u:
+                    worker_calls += 0 if own else 1
+                    calls.append((ts, u.get("cache_read_input_tokens", 0), u.get("cache_creation_input_tokens", 0),
+                                  u.get("input_tokens", 0), u.get("output_tokens", 0)))
+                for b in m.get("content", []) if isinstance(m.get("content"), list) else []:
+                    if b.get("type") != "tool_use":
+                        continue
+                    name = b.get("name", "")
+                    tools[name] = tools.get(name, 0) + 1
+                    inp = b.get("input") or {}
+                    if name == "Agent":
+                        reviewer_spawns += 1
+                    if name.endswith("pm_update_task") and inp.get("brief"):
+                        brief_updates += 1
+                    if name.endswith("pm_journal_add"):
+                        journal_writes += 1
+                    if name == "Bash" and "shift-close.sh" in str(inp.get("command", "")):
+                        shift_close += 1
     return {"calls": calls, "compactions": compactions, "guard_blocks": guard_blocks, "reviewer_spawns": reviewer_spawns,
             "brief_updates": brief_updates, "journal_writes": journal_writes, "over_budget": over_budget,
-            "shift_close": shift_close, "tools": tools, "first": first, "last": last}
+            "shift_close": shift_close, "tools": tools, "first": first, "last": last,
+            "worker_transcripts": len(workers), "worker_calls": worker_calls}
 
 
 def cost_of(cr, cw, inp, out):
@@ -355,6 +366,8 @@ def main():
         print("\n## Procedure trace")
         print(f"- tasks started {p['tasks_started']}, with a task-end line {p['tasks_with_end_line']}")
         print(f"- reviewer spawns (Agent) {p['reviewer_spawns']} · brief updates {p['brief_updates']} · journal writes {p['journal_writes']}")
+        if tr.get("worker_transcripts"):
+            print(f"- subagent transcripts read {tr['worker_transcripts']} (workers and their reviewers), {tr['worker_calls']} of the calls above are theirs")
         print(f"- guard blocks {p['guard_blocks']} · over-budget ticks {p['over_budget_ticks']} · shift-close called: {p['shift_close_called']} · state status: {p['state_status']}")
         print(f"- top tools: {', '.join(f'{n} {c}' for n, c in p['top_tools'])}")
     print("\n## Journal (solo)")

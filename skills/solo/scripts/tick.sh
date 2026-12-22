@@ -9,7 +9,7 @@ set -euo pipefail
 STATE="$1"; BUDGET="${2:-}"
 # The marker: the newest one whose STATE_FILE is this state file (a resumed
 # shift runs under a NEW session id, so the file name's id may be the old one).
-MARKER=$(grep -l "^STATE_FILE=$STATE\$" "$HOME"/.claude/solo/*.active 2>/dev/null | xargs -I{} stat -f '%m {}' {} 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-)
+MARKER=$(grep -l "^STATE_FILE=$STATE\$" "$HOME"/.claude/solo/*.active 2>/dev/null | xargs -I{} stat -f '%m {}' {} 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2- || true)
 if [ -z "$MARKER" ]; then
   SHIFT=$(basename "$STATE" .md | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}-//')
   MARKER="$HOME/.claude/solo/$SHIFT.active"

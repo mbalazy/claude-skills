@@ -411,7 +411,7 @@ def main():
     # ---- launch line ----------------------------------------------------------
     launch, flags = None, []
     for line in parent["spec"].split("\n"):
-        m = re.search(r"/solo\s+(\S+)(.*)$", line)
+        m = re.search(r"/solo\s+(?:launch\s+)?(\S+)(.*)$", line)
         if m and m.group(1).strip("`") == args.tracker:
             launch, flags = line.strip(), m.group(2).replace("`", " ").split()
             break

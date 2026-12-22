@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""runlog.py <state-file> <shift-id>   append one line about a closed shift to ~/.claude/solo-next/runs.jsonl
+"""runlog.py <state-file> <shift-id>   append one line about a closed shift to ~/.claude/solo/runs.jsonl
 runlog.py --show [N]                  print the last N lines as a table
 
 The line is derived from the state file and the session's transcripts, never
@@ -8,7 +8,7 @@ behaves accumulates without anyone writing it. shift-close.sh calls it; a
 failure here never fails the close."""
 import glob, json, os, re, sys, time
 
-LOG = os.path.expanduser("~/.claude/solo-next/runs.jsonl")
+LOG = os.path.expanduser("~/.claude/solo/runs.jsonl")
 
 
 def usage(path):
@@ -67,6 +67,7 @@ def record(state, shift):
         "parked": sum(t["outcome"] == "parked" for t in tasks),
         "untouched": sum(t["outcome"] == "untouched" for t in tasks),
         "workers_started": len(workers),
+        "shape": "launch" if "workers: subagents" in head else "session",
         "resumes": len(resumes) or sum("resumed" in w for w in workers),
         "worker_lost": sum("task-end" in l and "WORKER-LOST" in l for l in log),
         "review_missing": sum("task-end" in l and "REVIEW-MISSING" in l for l in log),

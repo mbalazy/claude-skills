@@ -23,7 +23,7 @@ pm-cli **0.66.0** (see [`skills/solo/README.md`](skills/solo/README.md)).
 
 | Skill | What it does |
 |---|---|
-| `solo` | Works a queue of tasks in ONE unattended Claude Code session - the user is away. Per task: cold start from pm, branch off the base, implement, gate, verify on the live runtime, one reviewer pass, brief + Log, next. Procedure and state live in files so auto-compaction loses nothing; a guard hook enforces the no-push / no-PR / no-done contract; the shift ends with one report for a cold reader. |
+| `solo` | Works a queue of tasks unattended: `/solo launch` keeps the session you talk to as the coordinator and gives each task to a background subagent worker; `/solo <queue>` makes the session itself the shift. Per task: cold start from pm, branch off the base, implement, gate, verify on the live runtime, one reviewer pass, brief + Log, next. Procedure and state live in files so auto-compaction loses nothing; a guard hook enforces the no-push / no-PR / no-done contract; the shift ends with one report for a cold reader. |
 | `solo-prep` | Prepares (or audits) a pm parent + subtask queue that a solo session can run cold: runtime mode decided with the user, live sources pinned as dated copies, subs in the heading contract solo reads, readiness proved by `scripts/check-queue.py`. |
 | `solo-retro` | After a shift: cost, time, where the compactions fell and whether the procedure was followed - computed from the artifacts the shift left, with concrete proposals for the skill and the project setup. |
 | `epic-prep` | Splits one coherent feature into an executor-ready parent + subs for `pm run-epic`: auto vs manual subs, ordering, `depends_on`. Carries the measurements the rules came from. |

@@ -1,7 +1,8 @@
 # Runtime pass
 
-You own the runtime alone for the whole shift - one simulator (or one dev
-server and browser), one session, no lock protocol. What follows are the
+You own the runtime alone for your task - one simulator (or one dev server
+and browser), no other worker runs meanwhile, no lock protocol. The workers
+before you used the same rig: the state file's `rig:` line is what they left. What follows are the
 rules under which a reading counts as evidence. They come from
 `batch-finish` / `batch-finish-auto` (the acceptance skills) and are what
 separates a verified task from a confident false PASS.
@@ -13,13 +14,13 @@ separates a verified task from a confident false PASS.
 playbook. The skill's SKILL.md holds the measurement and instrumentation
 techniques and its per-repo config (`.simulator-verify/config.md`,
 `.web-verify/config.md`) holds the screen map, deep links, ports, test data.
-**Re-read the runtime skill's SKILL.md before the first runtime pass after a
-compaction** - the re-injected copy is truncated and its scripts are unusable
-without the numbered sections.
+**Read the runtime skill's SKILL.md and the playbook in full before your
+first runtime pass, and again after a compaction** - a re-injected copy is
+truncated and its scripts are unusable without the numbered sections.
 
 Slot ids and ports: in the MAIN checkout use the main checkout's runtime
 (the config's default device / Metro port / dev server port), not a
-worktree slot's. In a pm worktree slot (SKILL.md, "Where a shift runs")
+worktree slot's. In a pm worktree slot (`pm executor show` lists your checkout as a slot)
 use that slot's env from `pm executor show`, never the main checkout's. Export what the skill says a hand
 session must export (`SIM_UDID`, `WDA_PORT`, `WEB_PORT`) from the config,
 once, and write the values into the state file. On Android that is
@@ -33,7 +34,9 @@ element trees and screenshots out of this session, which matters over a whole
 shift. Every rule in this file still binds you, not the agent: you pass the rig
 gate before launching it, you run both controls, and you open the screenshot
 behind each verdict before it enters `record.md`. One screen, a few taps: do it
-yourself, it is faster.
+yourself, it is faster. End the agent's prompt with "write your report to
+`<the folder of record.md>/device-check.md` before answering" and read that
+file: in auto permission mode its answer does not come back to you.
 
 ## Rig gate - no green rig check, no reading
 
@@ -62,7 +65,10 @@ and rig-check takes them from there). **Two `RIG DEAD` verdicts in a row on
 the API = cold restart of the dev server**, then the one-cold-start rule below
 applies as usual.
 
-**Rig down: one cold start per shift, then stop paying.** On `RIG DEAD`, read
+**Rig down: one cold start per shift, then stop paying.** Read the state
+file's `rig:` line first: `DEAD` after a cold start = runtime off for you
+too, `cold start attempted` = the shift has none left. Write every change of
+it with `scripts/state.py <state> set-header rig "<...>"`. On `RIG DEAD`, read
 the rig skill whole and run its procedure ONCE (status first, restart only
 what reports down, install the newer build `rig-check` points at before any
 rebuild). If the rig is still dead after that: runtime OFF for the rest of

@@ -92,7 +92,7 @@ def cmd_line(argv):
     sessions = live_sessions()
     if argv:
         name = " ".join(argv).strip()
-        # A session id works too: launch.py passes the caller's, which is unique
+        # A session id works too, and is unique
         # where a name may not be.
         hits = ([x for x in sessions if x["sessionId"] == name] if re.fullmatch(UUID, name)
                 else named(sessions, name))

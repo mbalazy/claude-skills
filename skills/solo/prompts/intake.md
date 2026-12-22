@@ -1,10 +1,12 @@
 # Intake: from a link, a ticket key or pasted text to a pm task
 
-Read this when an argument of the shift is not a pm task id. Intake runs in
-Step 0, BEFORE `shift-open.sh` arms the guard (the guard blocks
-`pm_add_task`, and it should: findings are never filed - the queue is).
-Everything here is automatic: no question goes back to the user, a thin
-source produces a task with derived criteria, never a park.
+Read this when the queue is not a list of pm task ids: a link, a ticket key,
+pasted text, or the plan agreed in the conversation. Intake is the
+coordinator's work, in Step 0, before any worker exists (a worker never
+creates tasks; the guard blocks it). A thin source produces a task with
+derived criteria, never a park. The one question allowed is the one SKILL.md
+describes for a plan from the conversation: an open point, asked in the
+message that shows the queue.
 
 ## 1. Recognise each argument
 
@@ -37,7 +39,8 @@ exists but is `done`/`archived` is reported, not reopened.
 
 ## 3. Write the task (batch-prep Step 4 shape, derived where the source is thin)
 
-`pm_add_task` on the project detected from cwd, status `todo`, with:
+`pm_add_task` on the shift's project (SKILL.md Step 0.1 - in a worktree slot
+that is NOT what cwd detection gives), status `todo`, with:
 
 - **title**: `<KEY>: <plain-words title>` (the pm id is minted by pm).
 - **branch**: the project's convention (`fix/<key>-<slug>`, or what the
@@ -84,7 +87,8 @@ behaves in the code - as observable end states, one per line, each testable
 by the gate or by a runtime reading with both controls. Then:
 
 1. Mark them: the section opens with `(derived by solo from <source>
-   on <date>; the reporter stated none)` - so the report and the acceptance
+   on <date>; the reporter stated none)` - or, for a plan from the
+   conversation, `(agreed with the user in session <id> on <date>)` - so the report and the acceptance
    say what was assumed, and the user can strike a line in the morning.
 2. Where two readings of the source are possible, pick the simpler and
    reversible one, write the other as `EXCLUDED: <other>, because <why>`,

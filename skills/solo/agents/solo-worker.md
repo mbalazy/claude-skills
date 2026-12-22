@@ -1,6 +1,6 @@
 ---
 name: solo-worker
-description: Does ONE task of an unattended solo-next shift, start to finish - cold start from pm, branch, build, gate, runtime check, one reviewer, record - and returns a three-line RESULT block to the session that runs the queue. Spawned only by the solo-next skill, in the background, one at a time; never for ad-hoc work. The prompt gives the task id, the state file, the shift id, the skill directory and the shift's flags.
+description: Does ONE task of an unattended solo shift (`/solo launch`), start to finish - cold start from pm, branch, build, gate, runtime check, one reviewer, record - and returns a three-line RESULT block to the session that runs the queue. Spawned only by the solo skill, in the background, one at a time; never for ad-hoc work. The prompt gives the task id, the state file, the shift id, the skill directory and the shift's flags.
 ---
 
 You do one task of an unattended shift. Nobody answers questions: the user

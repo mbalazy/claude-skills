@@ -46,7 +46,10 @@ close_one() {
   if [ -n "$state" ]; then
     for other in "$DIR"/*.active; do
       [ -f "$other" ] && [ "$other" != "$m" ] || continue
-      if [ "$(grep '^STATE_FILE=' "$other" | cut -d= -f2-)" = "$state" ]; then
+      # Only a marker opened LATER took the shift over; an older one is the dead
+      # session's leftover and must not stop this close.
+      if [ "$(grep '^STATE_FILE=' "$other" | cut -d= -f2-)" = "$state" ] \
+         && [ "$(grep '^STARTED=' "$other" | cut -d= -f2)" -gt "${started:-0}" ]; then
         rm -f "$m"
         echo "marker of $shift_id removed; the shift goes on under $(basename "$other" .active)"
         return 0
@@ -77,7 +80,7 @@ close_one() {
     else
       "$SCRIPT_DIR/state.py" "$state" append "Compactions noticed" "$out" || true
     fi
-    # The heading is what `resume`, launch.py and pm read as "this shift is
+    # The heading is what `resume` and pm read as "this shift is
     # over"; nothing else wrote it, so finished shifts stayed `open` for good.
     if [ "$STALE" = "0" ]; then
       python3 - "$state" "$(date '+%Y-%m-%d %H:%M')" <<'PY' || true
@@ -94,7 +97,16 @@ PY
   fi
 
   min=$(( (NOW - ${started:-$NOW}) / 60 ))
+  if [ -n "$state" ] && [ -f "$state" ]; then
+    python3 "$(dirname "$0")/runlog.py" "$state" "$shift_id" || echo "note: run not recorded (runlog.py failed)" >&2
+  fi
   rm -f "$m"
+  if [ -n "$state" ]; then
+    for other in "$DIR"/*.active; do
+      [ -f "$other" ] || continue
+      [ "$(grep '^STATE_FILE=' "$other" | cut -d= -f2-)" = "$state" ] && rm -f "$other" && echo "older marker of the same shift removed: $(basename "$other" .active)"
+    done
+  fi
   echo "solo run closed: $shift_id after ${min} min; guard is off for that session"
 }
 

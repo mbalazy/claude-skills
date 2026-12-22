@@ -11,7 +11,14 @@ id=$1
 for root in ${CLAUDE_CONFIG_DIR:+"$CLAUDE_CONFIG_DIR/projects"} "$HOME"/.claude*/projects; do
   for f in "$root"/*/"$id".jsonl; do
     if [ -f "$f" ]; then
-      grep -o '"subtype":"compact_boundary"' "$f" | wc -l | tr -d ' '
+      m=$(grep -o '"subtype":"compact_boundary"' "$f" | wc -l | tr -d ' ')
+      # Workers are subagents: their transcripts sit next to the session's.
+      w=0; n=0
+      for a in "${f%.jsonl}"/subagents/*.jsonl; do
+        [ -f "$a" ] || continue
+        n=$((n+1)); c=$(grep -o '"subtype":"compact_boundary"' "$a" | wc -l | tr -d ' '); w=$((w+c))
+      done
+      echo "$m in the coordinator, $w in $n worker/agent transcript(s)"
       exit 0
     fi
   done

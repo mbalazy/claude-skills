@@ -9,7 +9,9 @@
 - Runtime: stop nothing that was running when the shift began; stop what you
   started only if the config says it is throwaway. Either way the report
   names the state left behind.
-- State file: `## Status: closed <ts>`, every task's `## Progress` line final.
+- State file: every queued task has a final `## Progress` line (for a task
+  never started: `<id> · untouched: <reason>`). `## Status` is left alone:
+  `shift-close.sh` writes it.
 - Tracker Log (or each task's, for an id list): `solo <shift-id>
   closed <ts>: <n> done, <m> parked, <k> untouched; report <path>;
   screenshots <n> in <folder>`. With at least one screenshot the tracker also
@@ -23,7 +25,8 @@
   worse record of the two.
 - The guard marker stays until the very end: `scripts/shift-close.sh <shift-id>` is the
   LAST command of the shift, after the report is written and printed (only the
-  message of section 5 follows it). It
+  message of section 5 follows it; a launch shift follows the order of
+  `prompts/loop.md` section H instead). It
   appends the transcript's compaction count to `## Compactions noticed` on
   its way out, so that section is never empty - the retro reads it against
   the ones the shift itself noticed.
@@ -144,8 +147,8 @@ screenshots (`scripts/shot.sh --count <state-file>`).
 In the details file, not the report; the report carries one line naming its
 path. **This section is the ONLY place these fields appear** - section 1
 names none of them. Per task: branch and head sha, commits (hash + one line),
-gate numbers AND the verbatim gate block the state file holds (step 5 of
-`prompts/task.md` pasted it there), runtime verdicts with the channel and
+gate numbers AND the verbatim gate block `record.md` holds (step 5 of
+`prompts/task.md` put it there), runtime verdicts with the channel and
 evidence path, the reviewer's findings and their fate, minutes spent, and for
 a stacked task its parent branch.
 Then the shift totals: tasks done / parked / untouched, wall clock,
@@ -183,8 +186,10 @@ for this session (inline - never through the Skill tool, which runs it in the
 background). It writes `digest.md` and
 `phone-plan.md` next to the evidence and returns the chat answer in the
 shared format (`../../session-digest/reference/format.md`). Print that answer,
-then run `scripts/shift-close.sh` (section 1) and section 5. The report file above stays as it is:
-it is the cockpit's parsing contract, not the user's reading.
+then run `scripts/shift-close.sh` (section 1) and section 5. A launch shift
+does NOT print it here: `prompts/loop.md` section H says when its one chat
+answer goes out, and it has no section 5. The report file above stays as it
+is: it is the cockpit's parsing contract, not the user's reading.
 
 ## 5. Report back to the session that does the acceptance
 
