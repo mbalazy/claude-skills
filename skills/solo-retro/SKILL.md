@@ -1,5 +1,6 @@
 ---
 name: solo-retro
+argument-hint: "[shift-id | latest] [--project <slug>]"
 description: Reviews one solo run afterwards - computes cost, time, compaction placement and the procedure trace from the artifacts the shift left (state file, report, transcript, solo journal), answers whether the shift kept to its procedure, and proposes concrete changes to the solo skill, the autocompact window or the project's setup. Sibling of executor-retro for the unattended-session mode. Use when the user says "/solo-retro", "retro solo", "jak poszło solo", "co poprawić w solo", "ile kosztował solo run", or comes back after a solo run and wants to know what happened before reading the report.
 ---
 

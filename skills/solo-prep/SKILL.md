@@ -1,5 +1,6 @@
 ---
 name: solo-prep
+argument-hint: "<plan | tickets | tracker> [create | review]  (add \"and start\" to run it right after)"
 description: Prepares or audits a pm parent + subtask queue that one unattended /solo session in Claude Code can run cold, from an accepted plan, tickets and repo evidence. Decides the runtime mode with the user first, pins live sources as dated copies, records owner approvals, writes subs in the heading contract solo reads, and proves readiness with scripts/check-queue.py. Works in Codex and Claude Code; prepares tasks only and never uses the pm executor; it starts the run itself (as a background session, through solo's launch.py) only when the user asked for that. Use for "/solo-prep", "$solo-prep", "przygotuj solo run", "przygotuj kolejkę solo", "parent i suby pod solo", "sprawdź kolejkę przed solo", "przygotuj solo i odpal", "prep i od razu odpal", or auditing a queue before handoff.
 ---
 

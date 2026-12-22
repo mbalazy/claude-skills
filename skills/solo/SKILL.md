@@ -1,5 +1,6 @@
 ---
 name: solo
+argument-hint: "launch [tracker | task ids | link | text] [--push] [--pr] [--no-runtime] [--max-hours H]  |  resume  |  <queue> (this session does the tasks)"
 description: Works a queue of tasks unattended (pm tasks, ticket keys, links, pasted text, or the plan just agreed in the conversation). Two shapes. `/solo launch` - the session the user talks to coordinates and one background `solo-worker` subagent does each task; use it when the user says "/solo launch", "/solo" with no queue, "robimy solo run", "zrób z tego solo", "puść to solo", "ustaw taski i leć", "leć solo", "odpal solo", "leć z listą", "dowieź to jak mnie nie będzie". `/solo <queue>` - this session is the shift and does the tasks itself; only when the user types "/solo <queue>" or "/solo resume". Per task - branch, implement, gate, live runtime check (simulator-verify / web-verify), one reviewer, brief. A guard hook enforces no-push/no-PR/no-done; the shift ends with one report. Flags - --no-runtime, --push, --pr, --max-tasks, --max-hours, --base, --model, --shots, --report-to. With the user working along use developing-features.
 ---
 
