@@ -223,10 +223,6 @@ def read_transcript(path, tasks, window=(None, None)):
         tag = None if own else task_of_transcript(src)
         with open(src, errors="replace") as f:
             for line in f:
-                if "solo guard" in line and "BLOCKED" in line:
-                    guard_blocks += 1
-                if "OVER BUDGET" in line:
-                    over_budget += 1
                 try:
                     d = json.loads(line)
                 except Exception:
@@ -235,6 +231,10 @@ def read_transcript(path, tasks, window=(None, None)):
                 # The session may hold talk before the shift and other shifts.
                 if ts and ((window[0] and ts < window[0] - 120) or (window[1] and ts > window[1] + 90)):
                     continue
+                if "solo guard" in line and "BLOCKED" in line:
+                    guard_blocks += 1
+                if "OVER BUDGET" in line:
+                    over_budget += 1
                 t = d.get("type")
                 if t == "system" and d.get("subtype") == "compact_boundary" and ts:
                     compactions.append(ts)
