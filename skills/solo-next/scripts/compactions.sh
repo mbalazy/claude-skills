@@ -18,7 +18,7 @@ for root in ${CLAUDE_CONFIG_DIR:+"$CLAUDE_CONFIG_DIR/projects"} "$HOME"/.claude*
         [ -f "$a" ] || continue
         n=$((n+1)); c=$(grep -o '"subtype":"compact_boundary"' "$a" | wc -l | tr -d ' '); w=$((w+c))
       done
-      echo "$m in the mother, $w in $n worker/agent transcript(s)"
+      echo "$m in the coordinator, $w in $n worker/agent transcript(s)"
       exit 0
     fi
   done

@@ -1,5 +1,6 @@
 #!/bin/bash
-# Open a solo run: write the per-session marker the guard hook reads.
+# Open a shift: write the per-session marker the guard hook reads. Re-running it
+# for the same session (a resume) restarts the shift clock and keeps the flags given.
 # usage: shift-open.sh --project <slug> --shift <session-id> --state <state-file> [--push] [--pr] [--max-hours H] [--base <branch>] [--budget MIN]
 # --budget: the per-task budget tick.sh enforces (default 120; a queue of one gets the shift's ceiling minus the close, see SKILL.md)
 # The shift id MUST be this session's id (`pm session-id`): the guard matches
@@ -21,6 +22,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$PROJECT" ] && [ -n "$SHIFT" ] && [ -n "$STATE" ] || { echo "need --project, --shift, --state" >&2; exit 1; }
+# tick.sh and the stale sweep do integer shell arithmetic on both.
+case "$MAX_HOURS$BUDGET" in *[!0-9]*) echo "--max-hours and --budget take whole numbers (got $MAX_HOURS, $BUDGET)" >&2; exit 1 ;; esac
 mkdir -p "$DIR"
 MARKER="$DIR/$SHIFT.active"
 if [ -f "$MARKER" ]; then
@@ -37,7 +40,6 @@ PR=$PR
 MAX_HOURS=$MAX_HOURS
 BASE=$BASE
 BUDGET=$BUDGET
-WORKERS=1
 STARTED=$(date +%s)
 EOF
 echo "solo run open: $SHIFT project=$PROJECT push=$PUSH pr=$PR max_hours=$MAX_HOURS budget=${BUDGET}min marker=$MARKER"

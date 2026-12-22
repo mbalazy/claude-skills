@@ -1,16 +1,14 @@
 # One task, start to finish (the worker's procedure)
 
-You are a `solo-worker`: a subagent the mother session started for ONE task.
-Read this file at the start of the task and again after any compaction of your
-context. Everything you need to know about the task comes from pm and the repo
-now. Your prompt gave you: the task id, the state file, the shift id (the
-mother's session id), this skill's directory, the base branch, the flags
-(`--push` / `--pr` or neither), the runtime kind and the screenshot folder.
-The state file's header repeats them; when the two disagree the state file
-wins.
+Read this file at the start of the task and again after any compaction of
+your context. Everything about the task comes from pm and the repo. Your
+prompt gave you the task id, the state file, the shift id, this skill's
+directory (`scripts/...` below means `<skill>/scripts/...`), the checkout, the
+base branch, the flags, the runtime kind and the screenshot folder. The state
+file's header repeats them; when the two disagree the state file wins.
 
-You never start the next task, never close the shift and never write the
-shift's report: after step 11 you stop.
+You do this one task. You never start another, never close the shift and
+never write its report: after step 11 you stop.
 
 ## 1. Cold start
 
@@ -23,16 +21,21 @@ shift's report: after step 11 you stop.
    derived, the user strikes what they disagree with in the morning.
 2. Decide the runtime need NOW, from the AC: a claim about what appears on
    screen or how a control reacts = runtime pass required; everything else =
-   gate only. Write it in the state file line for this task.
-3. `pm_move_task` -> `doing` (if not already), then `pm_update_task` with
+   gate only. Write it in the state file line for this task. With `Runtime:
+   off` in your prompt there is no pass: step 6 is skipped, every such claim
+   is reported UNVERIFIED (runtime off) and the brief's `Sprawdzone:` says so.
+3. **The dependency rule of step 2 comes first.** A dependency that is not
+   satisfied = write the `untouched` Progress line it describes and go
+   straight to step 11: no `doing`, no `sessions`, no `task-start`, no branch.
+   Otherwise: `pm_move_task` -> `doing` (if not already), then `pm_update_task` with
    `sessions: ["<shift-id>"]` on THIS task too (the tracker got it at Step
    0; a sub the user opens from the board must lead to this session as
    well). Stamp the clock:
    `scripts/note.sh <state-file> task-start <id>` - the budget (120 min, or
    the marker's `BUDGET` for a queue of one) counts from here, and
    `scripts/tick.sh <state-file>` at the top of steps 4, 5, 6 and 7 tells
-   you where you stand (exit 1 = over budget: go to 9, no exceptions and no
-   re-reading of the budget - it was decided at Step 0).
+   you where you stand (exit 1 = over budget: go to step 8 as parked, then
+   9-11; no exceptions, the budget was decided when the shift opened).
 4. Scope check. Something outside the repo that the task does not provide
    (credentials, a device, another team's API) parks it now (step 9, `Stan:
    nie naprawione`, the missing thing named). A PRODUCT decision the AC does
@@ -106,7 +109,7 @@ by what you worked on last:
   starts at all. Record `parent: <dep-branch> (continued from <sha>)`.
 - **A dependency parked, red, untouched or unresolvable** (a cycle, an id
   that is neither in the queue nor in the base nor on any branch, local or
-  origin): do not move the task to `doing`, do not branch. State file `## Progress`: `<id> ·
+  origin): do not move the task to `doing`, do not branch, do not stamp `task-start`. State file `## Progress`: `<id> ·
   untouched: waits for <dep-id> (<parked|red|untouched|unknown>)`, and the
   report says "nie ruszone, bo czeka na X" (untouched, waiting for X). Never work around it by forking
   from the base - the code would be built against a foundation that is not
@@ -154,13 +157,16 @@ it here and do not propose a ticket for it.
 
 The project's full verification command (`executor.verify` from `pm executor
 show`, else the repo's `make check` / `npm run validate` equivalent), on the
-whole branch, once more after the last commit. Record the actual numbers
-(tests, files, time) in the state file, and paste the gate command with the
-last lines of its output VERBATIM under them - the report quotes that block,
-never a sentence about it. Red gate = not done; fix or park.
+whole branch, once more after the last commit. The numbers go to the Log:
+`scripts/note.sh <state> gate <id> exit <n> <tests, files, time>`. The gate
+command with the last lines of its output goes VERBATIM into `record.md` -
+the report quotes that block, never a sentence about it. Red gate = not
+done; fix or park.
 
-**Gate proof - once per project per shift, before the first gate.** A green
-gate proves nothing until it has been seen red. Break one file the change
+**Gate proof - once per package per shift, before the first gate.** `grep
+gate-proof <state>` first: a line that covers the package you touch means an
+earlier worker of this shift proved it, skip the proof. A green gate proves
+nothing until it has been seen red. Break one file the change
 covers on purpose: `expect(1).toBe(2)` in an existing test of a package this
 task touches, or a type error in a file you edited. Run the FULL gate command.
 Expect red. If it comes back GREEN the gate does not reach that package - a
@@ -168,8 +174,8 @@ turbo filter matching zero packages, a warm turbo cache, an empty `dist`, a
 lint ratchet, or a build still running in the background and read as finished.
 Fix the command or the filter, or write `GATE BLIND: <package>` in the Log,
 BEFORE you call anything verified. Then undo the mutation (`git checkout --
-<file>`) and confirm `git status` is clean. One line in the state file:
-`gate-proof <exit code under the mutation> <command>`. Which packages the
+<file>`) and confirm `git status` is clean. One Log line:
+`scripts/note.sh <state> gate-proof <exit code under the mutation> <package> <command>`. Which packages the
 gate must touch is the Spec's `## Verification recipe`; that list is what the
 proof is run against.
 
@@ -199,11 +205,18 @@ and a hook keeps it read-only. Without that agent type on the machine:
 instruction. Do not name the agent and do not ask for a background run: from
 inside a worker the Agent tool then returns the review itself.
 
-**The review is delivered as a file too.** End the reviewer's prompt with:
-"Deliver the report twice: as your answer, and BEFORE answering write the same
-text to `<the folder of record.md>/review.md` with one Bash heredoc (that folder is
-outside the repo; it is the delivery channel, not an edit)." The file is what
-you read when the answer does not reach you.
+**`review.md` is the review.** Before spawning (and before a retry): `mkdir
+-p <the folder of record.md>` and move an existing `review.md` there to
+`review-<HHMM>.md` - the folder outlives shifts and an old report must never
+pass for this diff's. End the reviewer's prompt with: "Before answering, write
+your full report to `<that folder>/review.md` with one Bash heredoc; its first
+line is the head sha you reviewed. That folder is outside the repo: it is the
+delivery channel, not an edit." Then read the file, whatever the Agent call
+returned: in auto permission mode the call returns no report at all, and a
+reply to a message would reach the session that runs the queue, never you.
+If the call returned before the file exists, wait for it in the foreground
+(`until [ -s <folder>/review.md ]; do sleep 10; done`, Bash timeout 600000, at
+most twice). Do not message the reviewer.
 
 Then triage yourself: fix only findings that are real defects INSIDE the
 task's scope (commit separately: one commit per finding, message names the
@@ -216,19 +229,14 @@ round buys nothing.
 
 **The reviewer is a condition of done, exactly as the gate is.**
 
-- **The Agent call's answer, or `review.md`, must BE the review.** Two other
-  answers exist and neither is a review. "The subagent ended without
-  delivering a report" (auto permission mode: the report is not handed to
-  you, and a reply to a `SendMessage` goes to the session that runs the
-  queue, never to you): read `<the folder of record.md>/review.md`. Do NOT message the
-  reviewer and do not sleep waiting for a reply. "Async agent launched": wait
-  for its completion notification, then the file. A missing or empty
-  `review.md` after that is a failed review: the retry below.
+- **A missing or empty `review.md`, or one whose first line names another
+  sha, is a failed review**, whatever text the Agent call returned.
 - **One retry, same prompt.** A report cut off (`[result truncated`) or an
   API failure (529 Overloaded, a timeout) buys ONE more attempt with the
   same prompt. Not two, not a reworded one.
-- **After the second failure the task is NOT done.** `scripts/note.sh
-  <state> task-end <id> parked REVIEW-MISSING <reason>`, the brief's
+- **After the second failure the task is NOT done.** Its outcome is `parked
+  REVIEW-MISSING <reason>`; steps 8-10 record it (ONE `task-end` line, in
+  step 10). The brief's
   `Przed PR-em:` carries "the review did not take place (<reason>)", and section 1
   of the report says it in plain words. A task nobody reviewed ships no more
   than a task whose gate was red.
@@ -247,7 +255,7 @@ round buys nothing.
   headed `solo <shift-id>`, never overwrites.
 - **Log** (`body_append`): ONE line, `<date> solo <shift-id>: done | parked,
   gate green | red, <branch>@<sha>, <path of record.md>`. The gate word is
-  read by a later shift that stacks on this task (step 1), so it is always
+  read by a later shift that stacks on this task (step 2), so it is always
   there. The Spec stays as prepared: an assumption becomes a decision only
   when the user accepts it.
 - **Links**: `branch` already set; `pr` when `--pr` opened one; when this task
@@ -255,12 +263,13 @@ round buys nothing.
   `record.md` lists their file names.
 - **State file**: `scripts/state.py <file> append <Section> <text>` for the
   sections, `scripts/note.sh <file> <text>` for the Log - nothing else writes
-  to that file (step 1), and `task-start` / `task-end` are separate arguments,
+  to that file, and `task-start` / `task-end` are separate arguments,
   never one quoted string.
 
 ## 9. Status and delivery
 
-- Done and green: `--push` -> `git push -u origin <branch>`; `--pr` -> a
+- Done and green: `--push` -> `git push -u origin <branch>`; `--pr` (it always
+  comes with `--push`: push first) -> a
   draft PR with the repo's template, title in the repo's convention, body
   from the brief's four lines rewritten in the repo's language, no shift
   wording. A stacked task's PR targets its parent branch (`gh pr create
@@ -285,25 +294,22 @@ state file: the task's `## Progress` line (`<id> · <status> · <branch>@<sha>
 · from <base|dep-branch> · <minutes> · runtime <verdict>`), decisions,
 cleanup, and
 `scripts/note.sh <state-file> task-end <id> <done|parked> <one line>`.
+In a pm worktree slot finish with `git switch --detach`: a slot left on the
+task's branch makes git refuse that branch to every other checkout.
 
 ## 11. The RESULT block
 
-Your last message, exactly this shape and nothing around it - the mother
-reads it and nothing else of yours:
+Your last message, exactly this and nothing around it:
 
 ```
 RESULT <task-id>: done | parked: <reason> | untouched: <reason>
-branch: <branch>@<sha> from <base|dep-branch> | none
-gate: green | red | not run - <numbers>
-runtime: CONFIRMED n / REFUTED n / UNVERIFIED n | off | not needed
-review: clean | <n> findings, <m> fixed | REVIEW-MISSING: <reason>
-assumptions: <n>
-blocked calls: <n> (<what the guard or the permission mode refused, one phrase each>) | none
-checkout: clean | <what is left and why>
-record: <absolute path of record.md>
+branch: <branch>@<sha> | none
+record: <absolute path of record.md> | none
 ```
 
-A call the permission mode denied (auto mode: "denied by the Claude Code auto
-mode classifier") is treated like a guard block: record it, do not get it done
-another way, and park the task only when the task cannot be finished without
-it.
+Everything else (gate numbers, runtime verdicts, review findings,
+assumptions, blocked calls) is in `record.md`, which the report is built
+from. A call the guard blocked or the permission mode denied ("denied by the
+Claude Code auto mode classifier") is one line in `record.md`; do not reach
+the same effect another way, and park only when the task cannot be finished
+without it.

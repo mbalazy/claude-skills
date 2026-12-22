@@ -23,6 +23,12 @@ case "${1:-}" in
     exit 1 ;;
 esac
 TS=$(date '+%Y-%m-%d %H:%M')
+# state.py rewrites the whole file; without this lock an append that lands
+# between its read and its replace is lost (two writers: the session that runs
+# the queue and its worker).
+LOCK="$STATE.lock"; n=0
+until mkdir "$LOCK" 2>/dev/null; do n=$((n+1)); [ "$n" -gt 100 ] && { rmdir "$LOCK" 2>/dev/null; n=0; }; sleep 0.05; done
+trap 'rmdir "$LOCK" 2>/dev/null' EXIT
 if [ "${1:-}" = "task-start" ]; then
   [ -n "${2:-}" ] || { echo "note.sh: task-start needs a task id" >&2; exit 1; }
   echo "- $TS task-start $2 epoch=$(date +%s)" >> "$STATE"

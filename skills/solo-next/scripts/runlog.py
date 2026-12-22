@@ -3,7 +3,7 @@
 runlog.py --show [N]                  print the last N lines as a table
 
 The line is derived from the state file and the session's transcripts, never
-from what a model remembers, so the record of how the mother + workers shape
+from what a model remembers, so the record of how the coordinator + workers shape
 behaves accumulates without anyone writing it. shift-close.sh calls it; a
 failure here never fails the close."""
 import glob, json, os, re, sys, time
@@ -42,17 +42,21 @@ def section(text, name):
 def record(state, shift):
     text = open(state, encoding="utf-8").read()
     head = text.split("## Queue")[0]
-    field = lambda k: (re.search(rf"(?m)^{k}:\s*(.+)$", head) or [None, ""])[1].strip()
+    field = lambda k: (re.search(rf"(?m)^{k}:[ \t]*(.*)$", head) or [None, ""])[1].strip()
     first = lambda k: (re.search(rf"{k}:\s*([^·\n]+)", head) or [None, ""])[1].strip()
-    tasks = []
+    # One entry per task: its LAST Progress line that carries an outcome word,
+    # wherever in the line the word stands ("parked: why", "parked (why)").
+    final = {}
     for l in section(text, "Progress"):
-        parts = [p.strip() for p in l.lstrip("- ").split("·")]
-        if len(parts) < 2 or re.match(r"\d\d:\d\d$", parts[1]):
-            continue  # a step line, not a final one
-        mins = next((int(m.group(1)) for p in parts for m in [re.search(r"(\d+) min", p)] if m), None)
-        tasks.append({"id": parts[0], "outcome": parts[1].split(" ")[0], "min": mins})
+        parts = [p.strip() for p in re.sub(r"^(-\s+)+", "", l).split("·")]
+        outcome = next((m.group(1) for p in parts[1:] for m in [re.match(r"(done|parked|untouched)\b", p)] if m), None)
+        if outcome:
+            mins = next((int(m.group(1)) for p in parts for m in [re.search(r"(\d+) min", p)] if m), None)
+            final[parts[0]] = {"id": parts[0], "outcome": outcome, "min": mins}
+    tasks = list(final.values())
     log = section(text, "Log")
-    workers = section(text, "Workers")
+    workers = [l for l in log if re.search(r"\d\d:\d\d worker ", l)] or section(text, "Workers")
+    resumes = [l for l in log if " resume: " in l]
     rec = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "shift": shift,
         "project": first("project"), "repo": first("repo"),
@@ -63,18 +67,19 @@ def record(state, shift):
         "parked": sum(t["outcome"] == "parked" for t in tasks),
         "untouched": sum(t["outcome"] == "untouched" for t in tasks),
         "workers_started": len(workers),
-        "workers_resumed": sum("resumed" in w for w in workers),
-        "worker_lost": len(re.findall(r"WORKER-LOST", text)),
-        "review_missing": len(re.findall(r"REVIEW-MISSING", text)),
+        "resumes": len(resumes) or sum("resumed" in w for w in workers),
+        "worker_lost": sum("task-end" in l and "WORKER-LOST" in l for l in log),
+        "review_missing": sum("task-end" in l and "REVIEW-MISSING" in l for l in log),
+        "user_stop": sum("task-end" in l and "USER-STOP" in l for l in log),
         "guard_blocks": sum("BLOCKED" in l for l in log),
-        "mother_decisions": len(section(text, "Decisions")),
+        "recoveries": sum("recover" in l.lower() for l in section(text, "Decisions")),
         "compactions": " ".join(section(text, "Compactions noticed"))[:160],
         "first_log": log[0][2:18] if log else "", "last_log": log[-1][2:18] if log else "",
         "state": state,
     }
     tr = glob.glob(os.path.expanduser(f"~/.claude*/projects/*/{shift}.jsonl"))
     if tr:
-        rec["mother"] = usage(tr[0])
+        rec["coordinator"] = usage(tr[0])      # the whole session, the talk before the shift included
         subs = glob.glob(os.path.join(tr[0][:-6], "subagents", "*.jsonl"))
         us = [(os.path.basename(f), usage(f)) for f in subs]
         rec["agents"] = len(us)
@@ -92,10 +97,10 @@ def show(n):
         return 0
     for l in lines:
         r = json.loads(l)
-        m = r.get("mother") or {}
+        m = r.get("coordinator") or r.get("mother") or {}
         print(f"{r['ts'][:16]} {r['project'][:18]:18} {r['mode'][:6]:6} done {r['done']} parked {r['parked']} untouched {r['untouched']}"
-              f" | lost {r['worker_lost']} resumed {r['workers_resumed']} no-review {r['review_missing']} blocks {r['guard_blocks']} mother-decisions {r['mother_decisions']}"
-              f" | mother {m.get('weighted_k', '?')}k peak {m.get('peak_ctx_k', '?')}k workers {r.get('workers_weighted_k', '?')}k others {r.get('other_agents_weighted_k', '?')}k"
+              f" | lost {r['worker_lost']} resumes {r.get('resumes', r.get('workers_resumed', '?'))} no-review {r['review_missing']} blocks {r['guard_blocks']} recoveries {r.get('recoveries', '?')}"
+              f" | coordinator {m.get('weighted_k', '?')}k peak {m.get('peak_ctx_k', '?')}k workers {r.get('workers_weighted_k', '?')}k others {r.get('other_agents_weighted_k', '?')}k"
               f" | {r['shift'][:8]}")
     return 0
 

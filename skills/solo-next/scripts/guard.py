@@ -1,83 +1,85 @@
 #!/usr/bin/env python3
-"""PreToolUse hook: the solo guard.
+"""PreToolUse hook: the guard of a solo-next shift.
 
-Scoped to the WORKERS of one session: with WORKERS=1 in the marker (what
-shift-open.sh writes here) only calls that carry an `agent_id` - made from
-inside a subagent, at any depth - are checked; the mother session's own calls
-pass. A run's marker is ~/.claude/solo-next/<session-id>.active
-(written by shift-open.sh with the run's session id, removed by
-shift-close.sh). The hook reads the `session_id` Claude Code passes on stdin
-and applies a marker ONLY when it belongs to that session - so a solo run
-never blocks the user's other sessions, and several runs can coexist. No
-marker for this session = every
-call passes untouched. A marker older than MAX_HOURS + 2h is stale: the call
-passes with a warning on stderr.
+It checks the calls of a shift's WORKERS and nobody else. A shift's marker is
+~/.claude/solo-next/<session-id>.active (shift-open.sh writes it, shift-close.sh
+removes it). Claude Code passes the session's id on stdin for every call, and
+adds `agent_id` only to calls made from inside a subagent, at any depth. So:
 
-With a live marker it blocks (exit 2, reason on stderr) what the solo
-contract forbids regardless of what the model has been told:
-  Bash
-  - git push            unless the run was opened with --push
-  - any force push      always (-f, --force*, +ref), even with --push
-  - git push --delete / :ref   always
-  - gh pr create        unless --pr;  gh pr merge / close / comment   always
-  - gh issue create/comment/close   always (external writes)
-  - git merge / pull / rebase while ON the base branch (main, master,
-    development, develop, or the marker's BASE); on a task branch they pass -
-    bringing the base into the task branch before verification is required
-  - git branch -D/-d, git reset --hard, git clean, git stash drop/clear   always
-  - git checkout [<rev>] -- <paths> / git restore <paths> when those paths hold
-    more than RESTORE_MAX_LINES uncommitted changed lines: restoring a file to
-    revert a control's flip also threw away a spike's uncommitted edits in it
-    (2026-11-20, journal solo 20261121-0809). A one-line control (the gate
-    proof's `expect(1).toBe(2)`) still passes.
-  - pm mv/move <id> done|archived, pm archive, pm add, pm delete  (CLI twins)
+  no marker for this session   -> the call passes
+  marker, no agent_id          -> the call is the session's own: passes
+  marker, agent_id             -> the rules below apply (exit 2 = blocked)
+
+Bash and Monitor commands
+  - git push                      unless the shift was opened with --push
+  - force / delete / mirror push  always; a push whose destination is a base
+                                  branch always
+  - gh pr create, glab mr create  unless --pr
+  - other writes of gh / glab     always (pr merge|close|comment|review|edit|
+                                  ready, issue writes, release writes, gh api
+                                  with a writing method)
+  - git merge / pull / rebase ON a base branch (main, master, development,
+    develop, dev, trunk, or the marker's BASE). On a task branch they pass:
+    bringing the base in before verification is required.
+  - git branch -d/-D/-f, git reset --hard, git clean, git stash drop/clear,
+    git checkout -f, git switch -f/--discard-changes   always
+  - git checkout [<rev>] [--] <paths> / git restore <paths> when those paths
+    hold more than RESTORE_MAX_LINES uncommitted changed lines: restoring a
+    file to revert a one-line control once threw away an afternoon of
+    uncommitted edits in the same file. A one-line control still passes.
+  - pm done, pm mv <id> done|archived, pm add
   pm MCP
-  - pm_move_task / pm_update_task to done or archived   always
-  - pm_add_task, pm_delete_task   always (findings are PROPOSED, never filed)
-  other MCP servers (Jira, Slack, Linear, GitHub, Gmail, Figma, ...)
-  - a tool whose name starts with a WRITE verb is blocked; a tool whose name
-    starts with a READ verb passes; an unknown name PASSES (the contract's
-    prose still forbids the write, but a read must never break the run).
-    Servers that are local runtime / code tools are exempt by prefix.
+  - pm_move_task / pm_update_task to done or archived, pm_add_task,
+    pm_delete_task
+  other MCP servers
+  - blocked when the first verb in the tool's name is a write verb, wherever
+    it stands (slack_send_message, API-update-page); a read verb first, or no
+    known verb at all, passes: a read must never break a shift, and the
+    worker's contract still forbids the write. Servers that drive a local
+    runtime or read code are exempt (LOCAL_SERVERS).
 
-`guard.py --explain <tool_name> [command]` prints the decision and the rule
-without needing a marker - use it when a new MCP server arrives.
+A command is split into its simple commands with quotes respected, so words
+inside a commit message or a note are never read as a command, while `$(...)`,
+subshells, `bash -c "..."` and assignment prefixes are looked into.
 
-Deny rules in settings.json still apply on top of this (they run in every
-permission mode); this guard exists for the rules that need a flag.
+`guard.py --explain <tool_name> [command]` prints the decision for one call
+without a marker - use it when a new MCP server arrives.
 """
 import json
 import os
 import re
 import shlex
+import subprocess
 import sys
-import time
 
 MARKER_DIR = os.path.expanduser("~/.claude/solo-next")
-STALE_GRACE_H = 2
 
-# MCP servers whose tools act on THIS machine or on a local runtime: never
-# an "external system written". Matched as a prefix of the server segment.
 LOCAL_SERVERS = ("playwright", "claude-in-chrome", "codegraph", "context7", "crawl4ai", "pm", "pm-vps")
 
-READ_PREFIXES = (
-    "get", "list", "search", "read", "fetch", "find", "query", "resolve", "show", "describe",
-    "check", "download", "whoami", "lookup", "view", "count", "conversations_history",
-    "conversations_replies", "conversations_search", "channels_list", "users_", "jira_get",
-    "jira_search", "jira_download", "jira_batch_get", "confluence_get", "confluence_search",
-    "confluence_download", "confluence_check", "confluence_list",
-)
-WRITE_PREFIXES = (
+READ_VERBS = {
+    "get", "list", "search", "read", "fetch", "find", "query", "show", "describe", "check",
+    "download", "whoami", "lookup", "view", "count", "history", "replies", "export", "analyze",
+}
+WRITE_VERBS = {
     "add", "create", "update", "delete", "remove", "transition", "assign", "post", "send",
-    "upload", "edit", "move", "set", "reply", "resolve_", "link", "unlink", "batch_create",
-    "batch_update", "publish", "archive", "close", "merge", "write", "put", "patch", "save",
-    "submit", "apply", "invite", "notify", "comment", "react", "pin", "unpin", "schedule",
-    "conversations_add", "jira_add", "jira_create", "jira_update", "jira_delete", "jira_remove",
-    "jira_transition", "jira_assign", "jira_link", "jira_move", "jira_batch_create", "jira_edit",
-    "jira_upload", "confluence_add", "confluence_create", "confluence_update", "confluence_delete",
-    "confluence_move", "confluence_set", "confluence_upload", "confluence_reply", "confluence_copy",
-)
+    "upload", "edit", "move", "set", "reply", "link", "unlink", "publish", "archive", "close",
+    "merge", "write", "put", "patch", "save", "submit", "apply", "invite", "notify", "comment",
+    "react", "pin", "unpin", "schedule", "copy", "upsert", "append", "configure", "manage",
+    "recover", "reorder", "replace", "mark", "rename", "share", "approve", "resolve",
+}
+# Names whose verb misleads: a POST that only searches, a "session" that only opens a viewer,
+# an id lookup called "resolve".
+MCP_READ_EXCEPTIONS = (r"(^|[-_])post[-_]search$", r"^create_session$", r"^resolve[-_]library")
 
+BASE_BRANCHES = {"main", "master", "development", "develop", "dev", "trunk"}
+RESTORE_MAX_LINES = 3
+
+SHELLS = {"bash", "sh", "zsh", "fish", "dash"}
+KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "!", "time"}
+WRAPPERS = {"timeout", "nice", "nohup", "env", "command", "builtin", "sudo", "xargs", "exec"}
+
+
+# ---------------------------------------------------------------- marker
 
 def parse_marker(path):
     flags = {}
@@ -87,73 +89,112 @@ def parse_marker(path):
             if "=" in line and not line.startswith("#"):
                 k, v = line.split("=", 1)
                 flags[k.strip()] = v.strip()
-    flags["_path"] = path
     return flags
 
 
 def marker_for(session_id):
-    """The marker that applies to THIS session, or None."""
+    """The marker of THIS session, or None."""
     if not session_id:
         return None
     own = os.path.join(MARKER_DIR, f"{session_id}.active")
-    if os.path.exists(own):
-        return parse_marker(own)
-    return None
+    return parse_marker(own) if os.path.exists(own) else None
 
 
 def session_of(data):
     sid = data.get("session_id")
     if sid:
         return sid
-    tp = data.get("transcript_path") or ""
-    base = os.path.basename(tp)
+    base = os.path.basename(data.get("transcript_path") or "")
     return base[:-6] if base.endswith(".jsonl") else None
 
 
-def marker_stale(flags):
-    try:
-        started = int(flags.get("STARTED", "0"))
-        max_h = float(flags.get("MAX_HOURS", "4"))
-    except ValueError:
-        return False
-    return started and (time.time() - started) > (max_h + STALE_GRACE_H) * 3600
+# ---------------------------------------------------------------- shell
+
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
+
+
+def drop_heredocs(command):
+    """Remove heredoc bodies, except one fed to a shell (that body is a script)."""
+    def repl(m):
+        line_start = command.rfind("\n", 0, m.start()) + 1
+        head = command[line_start:m.start()].strip().split()
+        feeds_shell = bool(head) and os.path.basename(head[0]) in SHELLS
+        return ("\n" + m.group(3) + "\n") if feeds_shell else "\n"
+    return HEREDOC.sub(repl, command)
 
 
 def segments(command):
-    """Split a shell command on ; && || | and newlines, keep each piece."""
-    return [s.strip() for s in re.split(r"\|\||&&|;|\||\n", command) if s.strip()]
+    """The simple commands of a shell line. Splits on ; & | && || newlines, on
+    subshell and group brackets and on command substitution, never inside
+    single quotes, and inside double quotes only on `$(` and backticks."""
+    command = drop_heredocs(command.replace("\\\n", " "))
+    out, cur, quote, i, n = [], [], None, 0, len(command)
 
+    def cut():
+        s = "".join(cur).strip()
+        if s:
+            out.append(s)
+        cur.clear()
 
-WRAPPERS = {"timeout", "time", "nice", "nohup", "env", "command", "builtin", "sudo"}
+    while i < n:
+        c = command[i]
+        if quote == "'":
+            cur.append(c)
+            if c == "'":
+                quote = None
+        elif c == "\\" and i + 1 < n:
+            cur.append(command[i:i + 2])
+            i += 1
+        elif c == "`" or command.startswith("$(", i):
+            cur.append(quote or "")          # close the open quote so each piece tokenizes
+            cut()
+            quote = None
+            i += 1 if c == "$" else 0
+        elif quote == '"':
+            cur.append(c)
+            if c == '"':
+                quote = None
+        elif c in "'\"":
+            quote = c
+            cur.append(c)
+        elif c in ";&|\n(){}":
+            cut()
+        else:
+            cur.append(c)
+        i += 1
+    cut()
+    return out
 
 
 def tokens_of(segment):
+    """The words of one simple command, with keywords, assignments and wrappers removed."""
     try:
         toks = shlex.split(segment)
     except ValueError:
         toks = segment.split()
-    while toks and (toks[0] in WRAPPERS or "=" in toks[0] and not toks[0].startswith("-")):
-        head = toks.pop(0)
-        if head in ("timeout", "nice"):
-            while toks and (toks[0].startswith("-") or re.match(r"^[0-9]+[smhd]?$", toks[0])):
+    while toks:
+        head = os.path.basename(toks[0])
+        if head in KEYWORDS or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0]):
+            toks.pop(0)
+        elif head == "direnv" and len(toks) > 2 and toks[1] == "exec":
+            toks = toks[3:]
+        elif head in WRAPPERS:
+            toks.pop(0)
+            while toks and (toks[0].startswith("-") or "=" in toks[0] or re.match(r"^[0-9.]+[smhd]?$", toks[0])):
+                takes_value = toks[0] in ("-u", "-C", "-s", "-k", "-n", "-I", "-P", "-L", "--signal", "--kill-after")
                 toks.pop(0)
-        elif head == "env":
-            while toks and (toks[0].startswith("-") or "=" in toks[0]):
-                if toks[0] in ("-u", "-C"):
+                if takes_value and toks:
                     toks.pop(0)
-                toks.pop(0)
+        else:
+            break
     return toks
 
 
-BASE_BRANCHES = {"main", "master", "development", "develop", "dev", "trunk"}
-
-
 def git_subcommand(toks):
-    """Return (subcommand, args, dir) for a git invocation; dir is the `-C` path or None."""
+    """(subcommand, args, -C dir) of a git invocation, or (None, [], None)."""
     if not toks or os.path.basename(toks[0]) != "git":
         return None, [], None
-    i = 1
-    gdir = None
+    i, gdir = 1, None
     while i < len(toks) and toks[i].startswith("-"):
         if toks[i] == "-C" and i + 1 < len(toks):
             gdir = toks[i + 1]
@@ -167,33 +208,32 @@ def git_subcommand(toks):
     return toks[i], toks[i + 1:], gdir
 
 
-def current_branch(cwd, gdir):
-    """The checked-out branch in the directory the git call targets, or None."""
-    import subprocess
-    d = gdir if gdir and os.path.isabs(gdir) else os.path.join(cwd or os.getcwd(), gdir or "")
+def git_out(d, *args):
     try:
-        out = subprocess.run(["git", "-C", d, "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, timeout=3)
-        return out.stdout.strip() if out.returncode == 0 else None
+        out = subprocess.run(["git", "-C", d, *args], capture_output=True, text=True, timeout=5)
     except Exception:
         return None
+    return out.stdout if out.returncode == 0 else None
 
 
-def on_base_branch(flags, cwd, gdir):
-    branch = current_branch(cwd, gdir)
-    bases = set(BASE_BRANCHES)
-    if flags.get("BASE"):
-        bases.add(flags["BASE"])
-    return branch in bases, branch
+def target_dir(cwd, gdir):
+    return gdir if gdir and os.path.isabs(gdir) else os.path.join(cwd or os.getcwd(), gdir or "")
 
 
-RESTORE_MAX_LINES = 3
+def short_flag(args, letters):
+    """True when a short option (single dash, possibly bundled) carries one of <letters>."""
+    return any(re.match(rf"^-[A-Za-z]*[{letters}]", a) for a in args)
 
 
-def restore_paths(sub, args):
-    """Paths a worktree restore overwrites: `git checkout [<rev>] -- <paths>` or
-    `git restore [--source X] <paths>` (not `--staged` alone). [] = not a restore."""
+def restore_paths(sub, args, d):
+    """Paths a worktree restore overwrites, [] when the call is not one."""
     if sub == "checkout":
-        return args[args.index("--") + 1:] if "--" in args else []
+        if "--" in args:
+            return args[args.index("--") + 1:]
+        plain = [a for a in args if not a.startswith("-")]
+        # `git checkout <branch>` names no path; `git checkout . | file | <rev> file` does.
+        return [a for a in plain
+                if os.path.exists(os.path.join(d, a)) and git_out(d, "rev-parse", "--verify", "-q", f"refs/heads/{a}") is None]
     if sub != "restore":
         return []
     if "--staged" in args and not ({"--worktree", "-W"} & set(args)):
@@ -213,84 +253,146 @@ def restore_paths(sub, args):
     return paths
 
 
-def uncommitted_lines(cwd, gdir, paths):
-    """Changed lines (added + deleted, staged or not) under <paths> against HEAD, or None."""
-    import subprocess
-    d = gdir if gdir and os.path.isabs(gdir) else os.path.join(cwd or os.getcwd(), gdir or "")
-    try:
-        out = subprocess.run(["git", "-C", d, "diff", "HEAD", "--numstat", "--", *paths],
-                             capture_output=True, text=True, timeout=5)
-    except Exception:
-        return None
-    if out.returncode != 0:
+def uncommitted_lines(d, paths):
+    """Changed lines (staged or not) under <paths> against HEAD, or None."""
+    out = git_out(d, "diff", "HEAD", "--numstat", "--", *paths)
+    if out is None:
         return None
     n = 0
-    for line in out.stdout.splitlines():
+    for line in out.splitlines():
         a, r = (line.split("\t") + ["", ""])[:2]
         n += (int(a) if a.isdigit() else 10 ** 6) + (int(r) if r.isdigit() else 0)   # binary = a lot
     return n
 
 
-def check_bash(command, flags, cwd=None):
-    push_ok = flags.get("PUSH") == "1"
+def push_destinations(args):
+    """Branch names a push writes to, as far as its refspecs say."""
+    refs = [a for a in args if not a.startswith("-")][1:]      # after the remote
+    return {r.split(":")[-1].replace("refs/heads/", "") for r in refs}
+
+
+def check_git(sub, args, seg, flags, state):
+    d = target_dir(state["cwd"], state["gdir"])
+    bases = BASE_BRANCHES | ({flags["BASE"]} if flags.get("BASE") else set())
+    if sub == "push":
+        if (short_flag(args, "fd") or any(a.startswith(("--force", "--delete", "--mirror", "--prune", "+")) for a in args)
+                or any(re.match(r"^:\S+$", a) for a in args)):
+            return f"force/delete push is never allowed on a solo shift: `{seg}`"
+        if flags.get("PUSH") != "1":
+            return f"git push is off for this shift (open it with --push to allow): `{seg}`"
+        hit = push_destinations(args) & bases
+        if hit:
+            return f"pushing to the base branch ({', '.join(sorted(hit))}) is the user's job: `{seg}`"
+    elif sub in ("switch", "checkout") and (short_flag(args, "f") or {"--force", "--discard-changes"} & set(args)):
+        return f"git {sub} with force discards uncommitted work: `{seg}`"
+    elif sub in ("merge", "pull", "rebase") and not ({"--abort", "--continue", "--skip"} & set(args)):
+        branch = state["branch"] or (git_out(d, "rev-parse", "--abbrev-ref", "HEAD") or "").strip()
+        if branch in bases:
+            return f"git {sub} on the base branch ({branch}) is the user's job - branches stay separate: `{seg}`"
+    elif sub == "branch" and (short_flag(args, "dDf") or {"--delete", "--force"} & set(args)):
+        return f"deleting or force-moving a branch is never allowed on a solo shift: `{seg}`"
+    elif sub == "reset" and "--hard" in args:
+        return f"git reset --hard discards work; park the task instead: `{seg}`"
+    elif sub == "clean":
+        return f"git clean discards untracked work; delete files by name instead: `{seg}`"
+    elif sub == "stash" and any(a in ("drop", "clear") for a in args):
+        return f"git stash drop/clear discards work: `{seg}`"
+    paths = restore_paths(sub, args, d)
+    if paths:
+        n = uncommitted_lines(d, paths)
+        if n is not None and n > RESTORE_MAX_LINES:
+            return (f"git {sub} would discard {n} uncommitted changed lines in those paths - every edit in "
+                    f"them, not only the one you mean to revert. Commit the work first, or undo your change "
+                    f"with an inverse edit: `{seg}`")
+    elif sub in ("switch", "checkout"):
+        plain = [a for a in args if not a.startswith("-")]
+        if plain:
+            state["branch"] = plain[0]      # also right for -c/-b: the new branch is named first
+    return None
+
+
+def drop_repo_flag(toks):
+    out, skip = [], False
+    for t in toks:
+        if skip:
+            skip = False
+        elif t in ("-R", "--repo"):
+            skip = True
+        elif not t.startswith("--repo="):
+            out.append(t)
+    return out
+
+
+def check_forge(head, toks, seg, flags):
+    """gh and glab: writes to the forge."""
+    t = drop_repo_flag(toks)
+    kind, verb = (t[1], t[2]) if len(t) >= 3 else (t[1] if len(t) > 1 else "", "")
     pr_ok = flags.get("PR") == "1"
+    if head == "gh" and kind == "api":
+        rest = t[2:]
+        method = next((rest[i + 1].upper() for i, a in enumerate(rest[:-1]) if a in ("-X", "--method")), None)
+        method = method or next((a.split("=", 1)[1].upper() for a in rest if a.startswith("--method=")), None)
+        fields = any(a in ("-f", "-F", "--field", "--raw-field", "--input") for a in rest)
+        if (method and method != "GET") or (fields and not method and "graphql" not in rest):
+            return f"gh api with a writing method writes an external system: `{seg}`"
+        return None
+    if kind in ("pr", "mr"):
+        if verb == "create":
+            return None if pr_ok else f"{head} {kind} create is off for this shift (open it with --pr to allow): `{seg}`"
+        if verb in ("merge", "close", "comment", "note", "review", "edit", "update", "ready", "approve", "reopen", "delete"):
+            return f"{head} {kind} {verb} is the user's call, never the shift's: `{seg}`"
+    if kind in ("issue", "release") and verb in ("create", "comment", "note", "close", "edit", "update", "delete", "upload", "reopen"):
+        return f"{head} {kind} {verb} writes an external system: `{seg}`"
+    return None
+
+
+def check_bash(command, flags, cwd=None, depth=0):
+    state = {"cwd": cwd, "gdir": None, "branch": None}
     for seg in segments(command):
         toks = tokens_of(seg)
         if not toks:
             continue
         head = os.path.basename(toks[0])
-        sub, args, gdir = git_subcommand(toks)
-        if sub == "push":
-            for a in args:
-                if a in ("-f",) or a.startswith("--force") or a.startswith("+") or a in ("-d", "--delete") or re.match(r"^:\S+$", a):
-                    return f"force/delete push is never allowed on a solo run: `{seg}`"
-            if not push_ok:
-                return f"git push is off for this run (open it with --push to allow): `{seg}`"
-        elif sub in ("merge", "pull", "rebase") and "--abort" not in args and "--continue" not in args:
-            # Bringing the base INTO the task branch is required (verify on the code that
-            # will land); merging/pulling/rebasing ON the base branch is what the user does.
-            on_base, branch = on_base_branch(flags, cwd, gdir)
-            if on_base:
-                return f"git {sub} on the base branch ({branch}) is the user's job - branches stay separate: `{seg}`"
-        elif sub == "branch" and any(a in ("-D", "--delete", "-d") for a in args):
-            return f"branch deletion is never allowed on a solo run: `{seg}`"
-        elif sub == "reset" and "--hard" in args:
-            return f"git reset --hard discards work; park the task instead: `{seg}`"
-        elif sub == "clean":
-            return f"git clean discards untracked work; list and delete files by name instead: `{seg}`"
-        elif sub == "stash" and any(a in ("drop", "clear") for a in args):
-            return f"git stash drop/clear discards work: `{seg}`"
-        elif restore_paths(sub, args):
-            n = uncommitted_lines(cwd, gdir, restore_paths(sub, args))
-            if n is not None and n > RESTORE_MAX_LINES:
-                return (f"git {sub} would discard {n} uncommitted changed lines in those paths - every edit "
-                        f"in them, not only the one you mean to revert. Commit the work first, or undo your "
-                        f"change with an inverse edit: `{seg}`")
-        if head == "gh" and len(toks) >= 3:
-            kind, verb = toks[1], toks[2]
-            if kind == "pr" and verb == "create" and not pr_ok:
-                return f"gh pr create is off for this run (open it with --pr to allow): `{seg}`"
-            if kind == "pr" and verb in ("merge", "close", "comment", "review", "edit", "ready"):
-                return f"gh pr {verb} is the user's call, never the run's: `{seg}`"
-            if kind == "issue" and verb in ("create", "comment", "close", "edit", "delete"):
-                return f"gh issue {verb} writes an external system: `{seg}`"
-        if head == "pm" and len(toks) >= 2:
+        if head in SHELLS | {"eval"} and depth < 3:
+            script = toks[toks.index("-c") + 1] if "-c" in toks[:-1] else (" ".join(toks[1:]) if head == "eval" else "")
+            reason = check_bash(script, flags, state["cwd"], depth + 1) if script else None
+            if reason:
+                return reason
+            continue
+        if head == "cd" and len(toks) > 1:
+            state["cwd"] = toks[1] if os.path.isabs(toks[1]) else os.path.join(state["cwd"] or os.getcwd(), toks[1])
+            state["branch"] = None
+            continue
+        sub, args, state["gdir"] = git_subcommand(toks)
+        if sub:
+            reason = check_git(sub, args, seg, flags, state)
+        elif head in ("gh", "glab"):
+            reason = check_forge(head, toks, seg, flags)
+        elif head == "pm" and len(toks) >= 2:
             verb = toks[1]
-            if verb in ("mv", "move") and any(a.lower() in ("done", "archived") for a in toks[2:]):
-                return f"pm {verb} to done/archived is the user's decision (a merged PR closes a task): `{seg}`"
-            if verb in ("archive", "add", "delete", "rm"):
-                return f"pm {verb} is never called on a solo run (findings are PROPOSED, statuses are the user's): `{seg}`"
+            reason = None
+            if verb == "done" or (verb == "mv" and any(a.lower() in ("done", "archived") for a in toks[2:])):
+                reason = f"closing a pm task is the user's decision (a merged PR closes a task): `{seg}`"
+            elif verb == "add":
+                reason = f"pm add is never called by a worker - a finding goes to record.md, not to a new task: `{seg}`"
+        else:
+            reason = None
+        if reason:
+            return reason
     return None
 
 
+# ---------------------------------------------------------------- MCP
+
 def check_pm(tool, inp):
     if tool.endswith("__pm_add_task"):
-        return "pm_add_task is never called on a solo run - findings go to the PROPOSED TICKETS list"
+        return "pm_add_task is never called by a worker - a finding goes to record.md, not to a new task"
     if tool.endswith("__pm_delete_task"):
-        return "pm_delete_task is never called on a solo run"
-    status = str(inp.get("status") or "").lower()
-    if status in ("done", "archived"):
-        return f"status {status} is the user's decision (a merged PR closes a task); leave it on doing/pushed"
+        return "pm_delete_task is never called by a worker"
+    for key in ("status", "new_status"):
+        status = str(inp.get(key) or "").lower()
+        if status in ("done", "archived"):
+            return f"status {status} is the user's decision (a merged PR closes a task); leave it on doing/pushed"
     return None
 
 
@@ -299,26 +401,32 @@ def split_mcp(tool):
     return (m.group(1), m.group(2)) if m else (None, tool)
 
 
+def words_of(name):
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", name)
+    return [w.lower() for w in re.split(r"[^A-Za-z0-9]+", spaced) if w]
+
+
 def classify_mcp(tool):
     server, name = split_mcp(tool)
     if server is None:
         return "allow", "not an MCP tool"
     if any(server == s or server.startswith(s + "-") for s in LOCAL_SERVERS):
         return "allow", f"server {server} is local (runtime / code tool)"
-    low = name.lower()
-    for p in READ_PREFIXES:
-        if low.startswith(p):
-            return "allow", f"name starts with read verb '{p}'"
-    for p in WRITE_PREFIXES:
-        if low.startswith(p):
-            return "block", f"name starts with write verb '{p}' (external system written)"
-    return "allow", "unknown verb - passes by default; the contract's prose still applies"
+    for pat in MCP_READ_EXCEPTIONS:
+        if re.search(pat, name, re.I):
+            return "allow", f"name matches the read exception {pat}"
+    for w in words_of(name):
+        if w in READ_VERBS:
+            return "allow", f"first verb in the name is a read verb ('{w}')"
+        if w in WRITE_VERBS:
+            return "block", f"first verb in the name is a write verb ('{w}'): an external system would be written"
+    return "allow", "no known verb in the name - passes; the worker's contract still forbids a write"
 
 
 def decide(tool, inp, flags, cwd=None):
-    if tool == "Bash":
+    if tool in ("Bash", "Monitor"):
         return check_bash(str(inp.get("command", "")), flags, cwd)
-    server, name = split_mcp(tool)
+    server, _ = split_mcp(tool)
     if server in ("pm", "pm-vps") or (server and server.startswith("pm-")):
         return check_pm(tool, inp)
     if server:
@@ -331,82 +439,33 @@ def decide(tool, inp, flags, cwd=None):
 def explain(argv):
     tool = argv[0]
     inp = {"command": " ".join(argv[1:])} if len(argv) > 1 else {}
-    flags = {"PUSH": "0", "PR": "0", "SHIFT_ID": "explain"}
-    reason = decide(tool, inp, flags, os.getcwd())
+    reason = decide(tool, inp, {"PUSH": "0", "PR": "0"}, os.getcwd())
     server, _ = split_mcp(tool)
     if reason:
         print(f"BLOCK  {tool}  -> {reason}")
-    elif server and server != "pm":
-        d, rule = classify_mcp(tool)
-        print(f"ALLOW  {tool}  -> {rule}")
+    elif server and not server.startswith("pm"):
+        print(f"ALLOW  {tool}  -> {classify_mcp(tool)[1]}")
     else:
         print(f"ALLOW  {tool}")
-    return 0
-
-
-def hook_json():
-    """The --settings value that registers this file as the session's guard."""
-    me = os.path.realpath(__file__)
-    print(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash|mcp__.*", "hooks": [
-        {"type": "command", "command": f"python3 {me}"}]}]}}))
-    return 0
-
-
-def self_test(session_id):
-    """Run from the mother's Bash: this very call went through the hook when it is
-    registered, and the hook leaves a stamp for a session with a marker."""
-    flags = marker_for(session_id)
-    if flags is None:
-        print(f"guard: no marker for {session_id}")
-        return 1
-    stamp = os.path.join(MARKER_DIR, f"{session_id}.seen")
-    if not os.path.exists(stamp):
-        print("guard: NOT registered for this session - the hook never ran (no stamp); "
-              "start the session with --settings \"$(guard.py --hook-json)\"")
-        return 1
-    print("guard: armed for workers" if flags.get("WORKERS") == "1" else "guard: armed for the whole session")
     return 0
 
 
 def main():
     if len(sys.argv) > 2 and sys.argv[1] == "--explain":
         return explain(sys.argv[2:])
-    if len(sys.argv) > 1 and sys.argv[1] == "--hook-json":
-        return hook_json()
-    if len(sys.argv) > 2 and sys.argv[1] == "--self-test":
-        return self_test(sys.argv[2])
     try:
         data = json.load(sys.stdin)
     except Exception:
         return 0
     flags = marker_for(session_of(data))
-    if flags is None:
+    if flags is None or not data.get("agent_id"):
         return 0
-    try:  # proof for --self-test that the hook is registered in this session
-        open(os.path.join(MARKER_DIR, f"{session_of(data)}.seen"), "a").close()
-    except OSError:
-        pass
-    # The marker belongs to the mother session, and a worker's calls arrive under
-    # that same session_id. Claude Code adds `agent_id` only to calls made from
-    # inside a subagent (at any depth), so its absence means the call is the
-    # mother's own - the session the user talks to stays unrestricted.
-    if flags.get("WORKERS") == "1" and not data.get("agent_id"):
-        return 0
-    tool = data.get("tool_name", "")
-    inp = data.get("tool_input") or {}
-    reason = decide(tool, inp, flags, data.get("cwd"))
+    reason = decide(data.get("tool_name", ""), data.get("tool_input") or {}, flags, data.get("cwd"))
     if not reason:
         return 0
-    if marker_stale(flags):
-        sys.stderr.write(
-            f"solo guard: marker {flags['_path']} is STALE (run {flags.get('SHIFT_ID', '?')} started "
-            f"{(time.time() - int(flags.get('STARTED', '0'))) / 3600:.1f} h ago, max {flags.get('MAX_HOURS', '?')} h) - "
-            "passing the call; run scripts/shift-close.sh to remove it.\n"
-        )
-        return 0
     sys.stderr.write(
-        f"solo guard (run {flags.get('SHIFT_ID', '?')}): BLOCKED - {reason}. "
-        "Record what you wanted to do in the task's brief / the state file and continue.\n"
+        f"solo guard (shift {flags.get('SHIFT_ID', '?')}): BLOCKED - {reason}. "
+        "Do not reach the same effect another way: note the blocked call in record.md and continue.\n"
     )
     return 2
 

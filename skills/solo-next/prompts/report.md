@@ -9,7 +9,9 @@
 - Runtime: stop nothing that was running when the shift began; stop what you
   started only if the config says it is throwaway. Either way the report
   names the state left behind.
-- State file: `## Status: closed <ts>`, every task's `## Progress` line final.
+- State file: every queued task has a final `## Progress` line (for a task
+  never started: `<id> · untouched: <reason>`). `## Status` is left alone:
+  `shift-close.sh` writes it.
 - Tracker Log (or each task's, for an id list): `solo <shift-id>
   closed <ts>: <n> done, <m> parked, <k> untouched; report <path>;
   screenshots <n> in <folder>`. With at least one screenshot the tracker also
@@ -22,8 +24,7 @@
   the missing lines itself as `parked shift-close --force`, which is the
   worse record of the two.
 - The guard marker stays until the very end: `scripts/shift-close.sh <shift-id>` is the
-  LAST command of the shift, after the report is written and printed (only the
-  message of section 5 follows it). It
+  last command before the chat answer (`prompts/close.md` holds the order). It
   appends the transcript's compaction count to `## Compactions noticed` on
   its way out, so that section is never empty - the retro reads it against
   the ones the shift itself noticed.
@@ -144,8 +145,8 @@ screenshots (`scripts/shot.sh --count <state-file>`).
 In the details file, not the report; the report carries one line naming its
 path. **This section is the ONLY place these fields appear** - section 1
 names none of them. Per task: branch and head sha, commits (hash + one line),
-gate numbers AND the verbatim gate block the state file holds (step 5 of
-`prompts/task.md` pasted it there), runtime verdicts with the channel and
+gate numbers AND the verbatim gate block `record.md` holds (step 5 of
+`prompts/task.md` put it there), runtime verdicts with the channel and
 evidence path, the reviewer's findings and their fate, minutes spent, and for
 a stacked task its parent branch.
 Then the shift totals: tasks done / parked / untouched, wall clock,
@@ -182,33 +183,7 @@ exist, read `../../session-digest/SKILL.md` and follow it in this session,
 for this session (inline - never through the Skill tool, which runs it in the
 background). It writes `digest.md` and
 `phone-plan.md` next to the evidence and returns the chat answer in the
-shared format (`../../session-digest/reference/format.md`). Print that answer,
-then run `scripts/shift-close.sh` (section 1) and section 5. The report file above stays as it is:
-it is the cockpit's parsing contract, not the user's reading.
-
-## 5. Report back to the session that does the acceptance
-
-The last action of the shift, once `shift-close.sh` printed that the run is
-closed:
-
-1. `scripts/report_to.py resolve <state-file>`. `skip: ...` = no message;
-   `scripts/note.sh <state-file> report-back skipped: <reason>`, and when a
-   session was named but is not running, one line in the chat says so. Never
-   pick another session instead.
-2. `send: <name>`: load the tools with ToolSearch `select:SendMessage` and
-   check with `ListAgents` that the name is listed. Two rows with that name:
-   take the one whose tmux / cwd the script printed and add its ` [ref]`. Not
-   listed: treat it as a skip.
-3. ONE `SendMessage`, in the user's language, first line a complete sentence
-   (its human sees only that line as a preview). Contents:
-   - tracker id, project, and that the shift is closed;
-   - per task one line: ticket key, done / parked + reason / untouched, branch
-     and head sha, gate result, what stayed UNVERIFIED;
-   - absolute paths: the report file, the details file, the evidence folders,
-     the screenshot folder with its count;
-   - the state left behind: checkout, simulator / emulator / dev server, ports;
-   - what is left for the user;
-   - `Acceptance procedure: <absolute path of this skill>/prompts/acceptance.md`.
-   No secret values, and no request to do something that was blocked here.
-4. `scripts/note.sh <state-file> report-back sent to <name>`, then end. Do not
-   wait for an answer. A failed send is noted the same way and said in the chat.
+shared format (`../../session-digest/reference/format.md`). Do NOT print it
+yet: `prompts/close.md` says when the one chat answer goes out. The report
+file above stays as it is: it is the cockpit's parsing contract, not the
+user's reading.

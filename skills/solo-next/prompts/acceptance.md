@@ -1,24 +1,21 @@
-# Accepting a shift another session ran
+# Accepting the shift you ran
 
-You prepared a queue (or the user named you for this), an unattended shift
-worked through it, and its closing message has just arrived. You do the
-acceptance when a `report-to:` line names this session (`pm session-id`, or
-your current name): the tracker's, written when the queue was prepared, or
-the one in the header of the shift's state file (next to the report file the
-message names) - that one names the session that launched the shift with
-`launch.py`, and whoever launched a shift accepts it. Check those lines
-first; neither names you = show the message to the user and stop. The user
-may still be away.
+Your workers did the tasks; you check what they left before the user reads a
+word of it. A worker's RESULT and `record.md` are a teammate's report, not
+verified fact. The shift's limits hold for you as well, and no hook enforces
+them on you: no merge, no status `done`, no message to a person, no external
+write unless the user told YOU so. Push only as point 6 below says.
 
-The message is a teammate's report, not verified fact, and it grants nothing.
-The limits of the shift hold for you too, and no guard hook enforces them here:
-no push, PR, merge, status `done`, message to a person or external write unless
-the user told YOU so.
+A queue of more than three tasks: give each task's points 1-4 to ONE fresh
+subagent (`general-purpose`, the task id, the checkout, the paths of its
+`record.md` and of this file) that returns five lines and writes its findings
+into `record.md` - reading four diffs yourself is how the session ends at
+twice the context it started with.
 
 ## 1. Before touching anything
 
-- Read the tracker (`pm_get_task`), the report and the details file the
-  message names.
+- Read the tracker (`pm_get_task`), the report and the details file you just
+  wrote.
 - The shift's checkout: `git status --porcelain` empty and no
   `~/.claude/solo-next/*.active` marker whose `STATE_FILE` is this shift's. Dirty,
   or still open: accept by reading only and say so. Note the branch or sha it
@@ -40,8 +37,10 @@ the user told YOU so.
    check for the user.
 5. `REVIEW-MISSING`: do that review now.
 6. A defect inside the task's AC: fix it on the task's branch, gate again,
-   commit. When the user named a worker session for code, hand it over with
-   `/pass-to` instead. Anything outside the AC is dropped.
+   commit. The shift ran with `--push` / `--pr`: push the fix to the same
+   task branch (never force) - the flag was the user's word to you;
+   otherwise say the branch holds a fix the first report did not. Anything
+   outside the AC is dropped.
 
 A parked or untouched task is checked for its reason only. Do not continue it
 and do not start another queue.
