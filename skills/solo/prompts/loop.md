@@ -134,6 +134,13 @@ No worker is running. The acceptance comes BEFORE the report, so the user
 gets one answer that already says what you checked, not a report and then a
 correction to it.
 
+0. **A watchdog for the close.** First, in the background:
+   `sleep 1500; echo "WATCHDOG close"`. A turn that dies on an API error
+   wakes nobody, and the close is the one stretch with no worker watchdog
+   running (seen 2026-12-22: the stream broke after the acceptance, the
+   shift sat open with no report). When it fires and the state file is
+   still `open`: continue at the first step below whose output is missing,
+   and start another one. Stop it after step 4.
 1. **Known state.** `prompts/report.md` section 1, with one difference: the
    checkout goes back exactly where the header's `start:` says - that branch,
    or detached at that sha - because the user was working there before the
