@@ -38,8 +38,16 @@ so. Push only as section 2 point 6 says.
 
 1. The branch exists at the reported sha; `git diff <parent>...<branch>` is
    what the AC asks for and nothing beyond it.
-2. Run the project's full gate on the branch yourself. Compare with the
-   reported numbers.
+2. The gate. A shift with workers (`workers: subagents`): the worker ran the
+   full gate minutes ago on this machine. Read the gate block in the task's
+   `record.md` and the `gate <id> exit <n>` line in the state file: when the
+   exit is 0 and the branch tip is still the sha the task ended on
+   (`git rev-parse <branch>` against the Log line), take it and do NOT run
+   the gate again - a second full suite per task buys a number you already
+   hold. Run the full gate yourself when the block or the line is missing,
+   the tip moved, or you commit a fix in step 6. Any other shift (you were
+   not there when it ran): run the full gate on the branch yourself and
+   compare with the reported numbers.
 3. Every ASSUMPTION in the task's `record.md` (the Log line names its path; a
    shift from before 2026-12-17 wrote them in the Log itself): prove or refute it with evidence (code,
    a command, the running app), never by reasoning alone.
