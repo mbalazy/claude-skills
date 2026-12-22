@@ -88,7 +88,10 @@ A watchdog that fires after the worker reported is ignored.
   <task-id>: left by a lost worker"` and one `## Cleanup` line naming the
   stash. Never `git checkout --`, `reset --hard` or `clean`.
 - Otherwise the edits are the user's (or another session's): do not touch
-  them, start no worker, tell the user what is dirty and wait.
+  them, start no worker, tell the user what is dirty and wait. Nothing
+  wakes you when they tidy up without a word, so wait with a background
+  `until [ -z "$(git -C <checkout> status --porcelain)" ]; do sleep 30; done; echo "CLEAN"`
+  and go back to section A when it fires.
 
 ## F. The user talks to you mid-shift
 
