@@ -63,6 +63,8 @@ def find_transcript(shift_id):
     roots += sorted(glob.glob(os.path.join(HOME, ".claude*", "projects")))
     # the state file is named <date>-<session-id>, the transcript <session-id>.jsonl
     session_id = re.sub(r"^\d{4}-\d{2}-\d{2}-", "", shift_id)
+    # a second shift of one session on one day is `<session-id>-2`
+    session_id = re.sub(r"^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})-\d+$", r"\1", session_id)
     for root in roots:
         hits = glob.glob(os.path.join(root, "*", f"{session_id}*.jsonl"))
         if hits:
@@ -140,6 +142,7 @@ def wall_from_state(state):
                 if hm:
                     open_ts = parse_stamp(f"{day} {hm.group(1)}")
 
+    state["window"] = (open_ts, close_ts)
     if open_ts and close_ts and close_ts > open_ts:
         return round((close_ts - open_ts) / 60), "state file"
     return None, None
@@ -165,7 +168,7 @@ def read_state(path):
             continue
         me = re.match(r"task-end (\S+)\s*(\S*)\s*(.*)", rest)
         if me:
-            epoch = datetime.strptime(stamp, "%Y-%m-%d %H:%M").timestamp()
+            epoch = datetime.strptime(stamp, "%Y-%m-%d %H:%M").timestamp() + 30  # the stamp has no seconds: take mid-minute
             for t in reversed(tasks):
                 if t["id"] == me.group(1) and t["end"] is None:
                     t["end"], t["outcome"], t["detail"] = epoch, me.group(2), me.group(3)
@@ -198,7 +201,7 @@ def task_of_transcript(path):
     return name[2:] if name.startswith("w-") else None
 
 
-def read_transcript(path, tasks):
+def read_transcript(path, tasks, window=(None, None)):
     calls = []  # (ts, cr, cw, inp, out)
     compactions = []
     guard_blocks = 0
@@ -229,6 +232,9 @@ def read_transcript(path, tasks):
                 except Exception:
                     continue
                 ts = parse_ts(d.get("timestamp", "") or "")
+                # The session may hold talk before the shift and other shifts.
+                if ts and ((window[0] and ts < window[0] - 120) or (window[1] and ts > window[1] + 90)):
+                    continue
                 t = d.get("type")
                 if t == "system" and d.get("subtype") == "compact_boundary" and ts:
                     compactions.append(ts)
@@ -319,7 +325,8 @@ def main():
     state = read_state(state_path)
     tasks = state["tasks"]
     transcript = a.transcript or find_transcript(shift_id)
-    tr = read_transcript(transcript, tasks) if transcript else None
+    wall_from_state(state)
+    tr = read_transcript(transcript, tasks, state.get("window", (None, None))) if transcript else None
     report = state_path[:-3] + "-report.md"
 
     out = {"shift": shift_id, "project": project, "state_file": state_path, "report": report if os.path.exists(report) else None,

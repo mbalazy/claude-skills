@@ -222,7 +222,7 @@ shifts run on one project at the same time. You are in a slot when
    never waited on); anything else via `prompts/intake.md`, which creates
    the tasks NOW - this is the one moment `pm_add_task` is legal. Write the
    state file from `templates/state.md` to
-   `~/.claude/pm/<slug>/.shift/<YYYY-MM-DD>-<shift-id>.md` (`workers: none`); its `report-to:`
+   `~/.claude/pm/<slug>/.shift/<YYYY-MM-DD>-<shift-id>.md` (that name is taken by an earlier shift of this session today: `...-<shift-id>-2.md`, then `-3`; the report and details files follow the state file's name, the marker and every script still take the bare `<shift-id>`) (`workers: none`); its `report-to:`
    and `shots:` lines are the flag, else the line in the tracker's Spec (an id
    list: the first id's parent), else the default above. Only then arm
    the guard: `scripts/shift-open.sh --project <slug> --shift <shift-id>

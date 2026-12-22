@@ -6,12 +6,32 @@ The line is derived from the state file and the session's transcripts, never
 from what a model remembers, so the record of how the coordinator + workers shape
 behaves accumulates without anyone writing it. shift-close.sh calls it; a
 failure here never fails the close."""
+import calendar
 import glob, json, os, re, sys, time
 
 LOG = os.path.expanduser("~/.claude/solo/runs.jsonl")
 
 
-def usage(path):
+def opened_at(text):
+    """Epoch of the shift's open stamp in the state file's Status line, or 0.
+
+    A session can hold talk before the shift and an earlier shift of the same
+    day; only what came after this stamp is this shift's."""
+    m = re.search(r"(?m)^## Status:.*?(?:open(?:ed)?)\s+(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d)", text)
+    if not m:
+        return 0
+    return time.mktime(time.strptime(f"{m.group(1)} {m.group(2)}", "%Y-%m-%d %H:%M")) - 120
+
+
+def stamp(d):
+    try:
+        t = d.get("timestamp", "")
+        return calendar.timegm(time.strptime(t[:19], "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, TypeError):
+        return None
+
+
+def usage(path, since=0):
     seen, peak = {}, 0
     try:
         for line in open(path, errors="replace"):
@@ -22,6 +42,8 @@ def usage(path):
             m = d.get("message") or {}
             u = m.get("usage")
             if d.get("type") == "assistant" and u and m.get("id"):
+                if since and (stamp(d) or since) < since:
+                    continue
                 seen[m["id"]] = u
     except OSError:
         return None
@@ -80,9 +102,11 @@ def record(state, shift):
     }
     tr = glob.glob(os.path.expanduser(f"~/.claude*/projects/*/{shift}.jsonl"))
     if tr:
-        rec["coordinator"] = usage(tr[0])      # the whole session, the talk before the shift included
+        since = opened_at(text)
+        rec["coordinator"] = usage(tr[0], since)
         subs = glob.glob(os.path.join(tr[0][:-6], "subagents", "*.jsonl"))
-        us = [(os.path.basename(f), usage(f)) for f in subs]
+        us = [(os.path.basename(f), usage(f, since)) for f in subs]
+        us = [(n, u) for n, u in us if u and u["calls"]]
         rec["agents"] = len(us)
         rec["workers_weighted_k"] = sum(u["weighted_k"] for n, u in us if u and "-aw-" in n)
         rec["other_agents_weighted_k"] = sum(u["weighted_k"] for n, u in us if u and "-aw-" not in n)
