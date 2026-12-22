@@ -87,7 +87,10 @@ close_one() {
 import re, sys
 path, ts = sys.argv[1], sys.argv[2]
 text = open(path, encoding="utf-8").read()
-new, n = re.subn(r"(?m)^## Status: open.*$", f"## Status: closed {ts}", text, count=1)
+# The open stamp is kept: without it nothing says how long the shift ran.
+new, n = re.subn(r"(?m)^## Status: open[ \t]*(.*)$",
+                 lambda m: f"## Status: closed {ts}" + (f" (opened {m.group(1).strip()})" if m.group(1).strip() else ""),
+                 text, count=1)
 if n:
     open(path, "w", encoding="utf-8").write(new)
 PY

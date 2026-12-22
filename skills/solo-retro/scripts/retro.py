@@ -157,6 +157,10 @@ def read_state(path):
         log_lines.append((stamp, rest))
         ms = re.match(r"task-start (\S+) epoch=(\d+)", rest)
         if ms:
+            # A second task-start with no task-end between is the same task
+            # picked up after a resume, not a second task.
+            if any(t["id"] == ms.group(1) and t["end"] is None for t in tasks):
+                continue
             tasks.append({"id": ms.group(1), "start": int(ms.group(2)), "end": None, "outcome": None, "detail": ""})
             continue
         me = re.match(r"task-end (\S+)\s*(\S*)\s*(.*)", rest)
@@ -175,6 +179,25 @@ def read_state(path):
     return {"tasks": tasks, "log": log_lines, "status": status.group(1) if status else "?", "header": header, "text": text}
 
 
+def task_of_transcript(path):
+    """The task a subagent transcript worked for, from its .meta.json: a worker
+    is named `w-<task-id>`, and an agent it started (its reviewer) names the
+    worker as its parent. None when the file says neither.
+
+    Time windows cannot do this: task-end is stamped to the minute, so a
+    worker's last calls fell outside its own task."""
+    def meta(p):
+        try:
+            return json.load(open(p[:-len(".jsonl")] + ".meta.json"))
+        except (OSError, ValueError):
+            return {}
+    m = meta(path)
+    if not str(m.get("name") or "").startswith("w-") and m.get("parentAgentId"):
+        m = meta(os.path.join(os.path.dirname(path), f"agent-{m['parentAgentId']}.jsonl"))
+    name = str(m.get("name") or "")
+    return name[2:] if name.startswith("w-") else None
+
+
 def read_transcript(path, tasks):
     calls = []  # (ts, cr, cw, inp, out)
     compactions = []
@@ -188,12 +211,13 @@ def read_transcript(path, tasks):
     first = last = None
     # A shift with workers (/solo launch) does its tasks in subagents, whose
     # transcripts sit in <session>/subagents/. Without them the shift reads as
-    # a handful of calls and no cost. Their calls are stamped, so they fall
-    # into the task windows like the session's own.
+    # a handful of calls and no cost. Each is assigned to its task by name
+    # (task_of_transcript), the session's own calls by time window.
     workers = sorted(glob.glob(os.path.join(path[:-len(".jsonl")], "subagents", "*.jsonl")))
-    worker_calls = 0
+    by_message = {}
     for src in [path] + workers:
         own = src == path
+        tag = None if own else task_of_transcript(src)
         with open(src, errors="replace") as f:
             for line in f:
                 if "solo guard" in line and "BLOCKED" in line:
@@ -218,9 +242,11 @@ def read_transcript(path, tasks):
                 m = d.get("message") or {}
                 u = m.get("usage") or {}
                 if u:
-                    worker_calls += 0 if own else 1
-                    calls.append((ts, u.get("cache_read_input_tokens", 0), u.get("cache_creation_input_tokens", 0),
-                                  u.get("input_tokens", 0), u.get("output_tokens", 0)))
+                    # One API call is written as one line per content block,
+                    # each repeating the call's usage: count it once.
+                    by_message[(src, m.get("id") or len(by_message))] = (
+                        ts, u.get("cache_read_input_tokens", 0), u.get("cache_creation_input_tokens", 0),
+                        u.get("input_tokens", 0), u.get("output_tokens", 0), tag)
                 for b in m.get("content", []) if isinstance(m.get("content"), list) else []:
                     if b.get("type") != "tool_use":
                         continue
@@ -235,6 +261,8 @@ def read_transcript(path, tasks):
                         journal_writes += 1
                     if name == "Bash" and "shift-close.sh" in str(inp.get("command", "")):
                         shift_close += 1
+    calls = list(by_message.values())
+    worker_calls = sum(1 for src, _ in by_message if src != path)
     return {"calls": calls, "compactions": compactions, "guard_blocks": guard_blocks, "reviewer_spawns": reviewer_spawns,
             "brief_updates": brief_updates, "journal_writes": journal_writes, "over_budget": over_budget,
             "shift_close": shift_close, "tools": tools, "first": first, "last": last,
@@ -301,9 +329,10 @@ def main():
     # per task
     per = {}
     if tr:
-        for ts, cr, cw, inp, o in tr["calls"]:
+        ids = {t["id"] for t in tasks}
+        for ts, cr, cw, inp, o, tag in tr["calls"]:
             t = window_of(ts, tasks)
-            key = t["id"] if t else "(outside tasks)"
+            key = tag if tag in ids else (t["id"] if t else "(outside tasks)")
             p = per.setdefault(key, [0, 0, 0, 0, 0])
             p[0] += 1; p[1] += cr; p[2] += cw; p[3] += inp; p[4] += o
     for t in tasks:
