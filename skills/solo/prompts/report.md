@@ -202,7 +202,7 @@ closed:
    pick another session instead.
 2. `send: <name>`: load the tools with ToolSearch `select:SendMessage` and
    check with `ListAgents` that the name is listed. Two rows with that name:
-   take the one whose tmux / cwd the script printed and add its ` [ref]`. Not
+   take the one whose tmux pane or Tern tab / cwd the script printed and add its ` [ref]`. Not
    listed: treat it as a skip.
 3. ONE `SendMessage`, in the user's language, first line a complete sentence
    (its human sees only that line as a preview). Contents:

@@ -8,7 +8,7 @@ usage: report_to.py line [<session-name> | <session-id>]
   line      prints the `report-to:` line for a tracker's Spec: this session, or
             the live session with that name or id. solo-prep writes it.
   resolve   reads `report-to:` from the state file's header and prints ONE line:
-              send: <current name>   (pid, cwd, tmux)
+              send: <current name>   (pid, cwd, tmux pane or Tern session:tab)
               skip: <reason>
             Exit 0 for both, 1 when the line is malformed or the file is missing.
 
@@ -45,6 +45,47 @@ def alive(pid):
     except PermissionError:
         return True
     return True
+
+
+TERN = os.environ.get("TERN_EXE") or "/Applications/Tern.app/Contents/MacOS/tern"
+_TERN_BLOCKS = None
+
+
+def tern_pane(pid):
+    """The Tern block a process runs in. Claude Code records a tmux pane in its session file and
+    nothing for Tern, so the block comes from the process's own environment (TERN_PANE)."""
+    try:
+        env = subprocess.run(["ps", "eww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout
+    except Exception:
+        return None
+    m = re.search(r"\sTERN_PANE=(\d+)", env)
+    return m.group(1) if m else None
+
+
+def tern_where(pane):
+    """`session:tab` of a Tern block, or None."""
+    global _TERN_BLOCKS
+    if not pane:
+        return None
+    if _TERN_BLOCKS is None:
+        _TERN_BLOCKS = {}
+        try:
+            ls = json.loads(subprocess.run([TERN, "ls", "--json"], capture_output=True, text=True, timeout=10).stdout)
+            for s in ls.get("sessions", []):
+                for t in s.get("tabs", []):
+                    for b in t.get("blocks", []):
+                        _TERN_BLOCKS[str(b.get("id"))] = f"{s.get('name')}:{t.get('number')}"
+        except Exception:
+            pass
+    return _TERN_BLOCKS.get(str(pane))
+
+
+def where(s, pid):
+    """Where the user finds the session: `tmux <pane>`, `tern <session:tab>` or `-`."""
+    if s.get("tmux"):
+        return f"tmux {s['tmux']}"
+    spot = tern_where(tern_pane(pid))
+    return f"tern {spot}" if spot else "-"
 
 
 def live_sessions():
@@ -149,7 +190,7 @@ def cmd_resolve(argv):
     if own and own["pid"] == s["pid"]:
         print("skip: this session is the one that does the acceptance")
         return
-    print(f"send: {s.get('name') or name}   (pid {s['pid']}, cwd {s.get('cwd', '?')}, tmux {s.get('tmux', '-')})")
+    print(f"send: {s.get('name') or name}   (pid {s['pid']}, cwd {s.get('cwd', '?')}, {where(s, s['pid'])})")
 
 
 def main(argv):
