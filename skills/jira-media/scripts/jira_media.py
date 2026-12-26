@@ -134,6 +134,15 @@ def load_config(required=True):
     return cfg
 
 
+def _command_value(cmd, name, path):
+    """The output of a KEY="$(cmd)" line: such a file keeps the secret elsewhere and is sourced by a shell."""
+    r = subprocess.run(["/bin/sh", "-c", cmd], capture_output=True, text=True, timeout=5)
+    out = r.stdout.rstrip("\n")
+    if r.returncode or not out:
+        raise ValueError(f"{path}: the command behind {name} gave no value (exit {r.returncode})")
+    return out
+
+
 def _read_env_file(path):
     env = {}
     with open(os.path.expanduser(path)) as f:
@@ -144,8 +153,12 @@ def _read_env_file(path):
             k, _, v = line.partition("=")
             k = k.strip().removeprefix("export ").strip()
             v = v.strip()
+            literal = v.startswith("'")
             if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
                 v = v[1:-1]
+            # only the credentials: the file may hold other commands that are not ours to run
+            if k.startswith("JIRA_") and not literal and v.startswith("$(") and v.endswith(")"):
+                v = _command_value(v[2:-1], k, path)
             env[k] = v
     return env
 
@@ -573,7 +586,8 @@ def _log(cfg, msg):
 
 
 def hook():
-    """Never fails the tool call: any problem is logged and the hook stays silent."""
+    """Never fails the tool call: a problem is logged and named to the model, because a silent one
+    looks the same as an issue without attachments."""
     try:
         data = json.load(sys.stdin)
     except ValueError:
@@ -599,7 +613,9 @@ def hook():
         msg = hook_message(key, server, issue, creds["url"])
     except Exception as e:  # noqa: BLE001 - a hook must not break the session
         _log(cfg, f"{server} {key}: {type(e).__name__}: {e}")
-        return 0
+        msg = (f"jira-media: could not check {key} for videos, images and links ({type(e).__name__}: {e}). "
+               f"Look at the attachments in the jira_get_issue result yourself, and tell the user that the "
+               f"jira-media hook fails for {server}.")
     if msg:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": msg}}))
     return 0

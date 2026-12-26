@@ -58,8 +58,9 @@ designs (Google Docs, Figma, Confluence, Miro, Notion). Links to the same Jira, 
 requests and source files in a repo are not material and are left out.
 
 So the user only says "take ticket KEY" - whichever skill reads the issue gets told.
-Nothing of the above, a server not in the config, no config, a network error: the hook
-is silent (errors go to `<work_dir>/hook.log`) and never fails the tool call.
+Nothing of the above, a server not in the config, no config: the hook is silent. A failed
+read (network, credentials) is named in one line, so it never looks like an issue without
+attachments, and goes to `<work_dir>/hook.log`. It never fails the tool call.
 
 ## Procedure
 
@@ -185,6 +186,7 @@ servers:
 - `env_file`: `KEY=VALUE` lines with `JIRA_URL` and either `JIRA_USERNAME` +
   `JIRA_API_TOKEN` (Cloud, basic auth) or `JIRA_PERSONAL_TOKEN` (Server / Data Center,
   bearer) - the variable names mcp-atlassian uses, so its env file works as is.
+  A `JIRA_*` value may be a command, `KEY="$(...)"`: it is run with `sh`.
 - `from_claude_json`: the same variables from that server's `env` block in
   `~/.claude.json` - the project entry matching the cwd first, then the global one.
 - Check: `python3 <skill>/scripts/jira_media.py config` - one line per server, `ok` or the error.

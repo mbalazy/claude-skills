@@ -102,6 +102,19 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(jm.credentials(cfg, "dc")["auth"], "Bearer abc")
         self.assertIsNone(jm.credentials(cfg, "not-listed"))
 
+    def test_env_file_value_from_a_command(self):
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "a.env")
+        marker = os.path.join(d, "ran")
+        pathlib.Path(p).write_text('JIRA_URL=https://a.example.invalid\nJIRA_API_TOKEN="$(printf \'%s\' abc)"\n'
+                                   f"JIRA_USERNAME='$(literal)'\nOTHER=$(touch {marker})\n")
+        env = jm._read_env_file(p)
+        self.assertEqual((env["JIRA_API_TOKEN"], env["JIRA_USERNAME"]), ("abc", "$(literal)"))
+        self.assertFalse(os.path.exists(marker))
+        pathlib.Path(p).write_text('JIRA_API_TOKEN="$(true)"\n')
+        with self.assertRaises(ValueError):
+            jm._read_env_file(p)
+
     def test_video_filter(self):
         self.assertTrue(all(jm.is_video(a) for a in VIDEOS))
         self.assertFalse(jm.is_video(IMAGE[0]))
@@ -162,7 +175,8 @@ class HookTests(unittest.TestCase):
     def test_error_is_logged_not_raised(self):
         e = Env()
         code, out, err = e.hook(payload(server="jira-broken"))
-        self.assertEqual((code, out, err), (0, "", ""))
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("could not check ACME-1", out)
         self.assertIn("jira-broken ACME-1", pathlib.Path(e.work, "hook.log").read_text())
 
     def test_garbage_stdin(self):
