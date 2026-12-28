@@ -19,9 +19,14 @@
 #   simbench.sh report [logfile]          per-label durations + gaps between calls
 #   simbench.sh reset                     truncate the log
 #
+# Log file: ~/.claude/simulator-verify/simbench.log, or $BENCH_LOG. The default is one fixed
+# path and not $TMPDIR: `run` and `report` are separate processes, a sandboxed shell has a
+# different $TMPDIR than a terminal, and `report` would then read another file.
+#
 # Log format (one line per event): <epoch_ms> <event> <label> [<dur_ms>]
 set -uo pipefail
-LOG="${BENCH_LOG:-${TMPDIR:-/tmp}/simbench.log}"
+LOG="${BENCH_LOG:-$HOME/.claude/simulator-verify/simbench.log}"
+mkdir -p "$(dirname "$LOG")" || exit 1
 now_ms() { python3 -c 'import time;print(int(time.time()*1000))'; }
 
 case "${1:-}" in
