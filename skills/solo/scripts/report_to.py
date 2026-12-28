@@ -8,7 +8,7 @@ usage: report_to.py line [<session-name> | <session-id>]
   line      prints the `report-to:` line for a tracker's Spec: this session, or
             the live session with that name or id. solo-prep writes it.
   resolve   reads `report-to:` from the state file's header and prints ONE line:
-              send: <current name>   (pid, cwd, tmux pane or Tern session:tab)
+              send: <current name>   (pid, cwd, Tern session:tab)
               skip: <reason>
             Exit 0 for both, 1 when the line is malformed or the file is missing.
 
@@ -52,8 +52,8 @@ _TERN_BLOCKS = None
 
 
 def tern_pane(pid):
-    """The Tern block a process runs in. Claude Code records a tmux pane in its session file and
-    nothing for Tern, so the block comes from the process's own environment (TERN_PANE)."""
+    """The Tern block a process runs in. Claude Code's session file does not record it, so it
+    comes from the process's own environment (TERN_PANE)."""
     try:
         env = subprocess.run(["ps", "eww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout
     except Exception:
@@ -81,9 +81,7 @@ def tern_where(pane):
 
 
 def where(s, pid):
-    """Where the user finds the session: `tmux <pane>`, `tern <session:tab>` or `-`."""
-    if s.get("tmux"):
-        return f"tmux {s['tmux']}"
+    """Where the user finds the session: `tern <session:tab>` or `-`."""
     spot = tern_where(tern_pane(pid))
     return f"tern {spot}" if spot else "-"
 
