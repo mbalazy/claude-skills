@@ -45,21 +45,28 @@ class SuggestedDirTest(unittest.TestCase):
     def root(self, project):
         return os.path.join(self.home, ".claude/pm", project, ".shift/evidence")
 
-    def test_project_wins_over_a_misc_mention(self):
-        # one name on each side of "misc": the choice must not come from sorting
-        for project in ("alpha", "vega"):
-            with self.subTest(project):
-                self.assertEqual(self.suggested(self.evidence("misc"), self.evidence(project)), self.root(project))
+    def test_project_session(self):
+        self.assertEqual(self.suggested(self.evidence("vega")), self.root("vega"))
 
     def test_no_project(self):
-        self.assertEqual(self.suggested("nothing"), self.root("misc"))
-        self.assertEqual(self.suggested(self.evidence("misc")), self.root("misc"))
+        self.assertEqual(self.suggested("nothing"), os.path.join(self.home, ".claude/session-digest"))
 
-    def test_pm_data_dir_behind_a_symlink(self):
-        misc, vega = self.evidence("misc"), self.evidence("vega")
-        link = os.path.join(self.home, "pm-link")
-        os.symlink(os.path.join(self.home, ".claude/pm"), link)
-        self.assertEqual(self.suggested(misc, vega, PM_DATA_DIR=link), self.root("vega"))
+    def test_no_project_with_another_config_dir(self):
+        cfg = os.path.join(self.home, "cfg")
+        os.symlink(os.path.join(self.home, ".claude"), cfg)
+        self.assertEqual(self.suggested("nothing", CLAUDE_CONFIG_DIR=cfg),
+                         os.path.join(self.home, ".claude/session-digest"))
+
+    def test_an_earlier_fallback_digest_is_not_a_project(self):
+        old = os.path.join(self.home, ".claude/session-digest/digest-2026-01-01-x/digest.md")
+        os.makedirs(os.path.dirname(old))
+        with open(old, "w") as fh:
+            fh.write("x\n")
+        self.assertEqual(self.suggested("~/.claude/session-digest/digest-2026-01-01-x/digest.md", self.evidence("vega")),
+                         self.root("vega"))
+
+    def test_two_projects_first_by_name(self):
+        self.assertEqual(self.suggested(self.evidence("vega"), self.evidence("alpha")), self.root("alpha"))
 
 
 if __name__ == "__main__":

@@ -197,13 +197,10 @@ def main():
     written_real = {os.path.realpath(os.path.expanduser(w)) for w in written}
 
     roots = {re.match(r"(.*/\.shift/evidence)/", f).group(1) for f in files if "/.shift/evidence/" in f}
-    # pm keeps one data dir whatever CLAUDE_CONFIG_DIR says; `misc` holds work with no project.
-    pm_data = os.environ.get("PM_DATA_DIR") or os.path.expanduser("~/.claude/pm")
-    misc = os.path.join(pm_data, "misc", ".shift", "evidence")
-    # Digests of sessions with no project live in `misc`, so a project's session that only
-    # mentions one of them must not be filed there.
-    roots.discard(os.path.realpath(misc))
-    out_root = sorted(roots)[0] if roots else misc
+    if roots:
+        out_root = sorted(roots)[0]
+    else:
+        out_root = os.path.expanduser("~/.claude/session-digest")
     name = sorted(titles)[0] if titles else sid[:8]
     day = local(last)[:10]
     suggested = os.path.join(out_root, "digest-%s-%s" % (day, re.sub(r"[^A-Za-z0-9._-]", "-", name)))
