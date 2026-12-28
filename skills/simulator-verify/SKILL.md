@@ -196,7 +196,7 @@ A simulator with the app idling on its home screen keeps about 1.75 cores busy, 
 
 ## Fallback (WDA unavailable)
 
-If WebDriverAgent will not come up, read the driver's diagnostics first - they are a fix, not a fallback (an install command, or `$SV/wda-sim.sh ensure <udid> --port <p>`; on a phone `$SV/wda-device.sh <udid> --status`). Only then fall back to observe-only: `$S screenshot /tmp/sv.png` (or `xcrun simctl io booted screenshot`) and Read the PNG. Lifecycle commands (`launch`, `relaunch`, `terminate`, `openurl`, `screenshot`) never need WDA. Details: `references/wda.md`.
+If WebDriverAgent will not come up, read the driver's diagnostics first - they are a fix, not a fallback (an install command, or `$SV/wda-sim.sh ensure <udid> --port <p>`; on a phone `$SV/wda-device.sh <udid> --status`). Only then fall back to observe-only: `$S screenshot <scratchpad>/sv.png` (the session scratchpad directory) (or `xcrun simctl io booted screenshot`) and Read the PNG. Lifecycle commands (`launch`, `relaunch`, `terminate`, `openurl`, `screenshot`) never need WDA. Details: `references/wda.md`.
 
 ## References - read when...
 

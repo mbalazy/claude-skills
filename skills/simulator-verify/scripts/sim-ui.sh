@@ -1092,7 +1092,7 @@ print(json.dumps(v, ensure_ascii=False))'
     ;;
 
   screenshot)
-    out="${1:-/tmp/sim-ui-shot.png}"
+    out="${1:-${TMPDIR:-/tmp}/sim-ui-shot.png}"
     width=""
     if [ "${2:-}" = "--width" ]; then width="${3:-}"; fi
     dev="$(udid)"

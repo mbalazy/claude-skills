@@ -21,7 +21,7 @@
 #
 # Log format (one line per event): <epoch_ms> <event> <label> [<dur_ms>]
 set -uo pipefail
-LOG="${BENCH_LOG:-/tmp/simbench.log}"
+LOG="${BENCH_LOG:-${TMPDIR:-/tmp}/simbench.log}"
 now_ms() { python3 -c 'import time;print(int(time.time()*1000))'; }
 
 case "${1:-}" in

@@ -10,8 +10,8 @@ log into something unparseable.
 So let the app hand the data over directly: it POSTs (or GETs) to this collector on the Mac,
 and every request lands in a file, whole, one JSON object per line.
 
-    scripts/probe-collector.py                    # :8099 -> /tmp/probe.log
-    scripts/probe-collector.py --port 9100 --out /tmp/layout.log
+    scripts/probe-collector.py                    # :8099 -> $TMPDIR/probe.log
+    scripts/probe-collector.py --port 9100 --out <scratchpad>/layout.log
     scripts/probe-collector.py --stdout           # also echo each line as it arrives
 
 In the app (throwaway instrumentation - remove it before committing):
@@ -28,9 +28,11 @@ usable addresses on startup. A GET works too, so the shortest possible probe is
 
 import argparse
 import json
+import os
 import socket
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -100,7 +102,7 @@ def make_handler(out_path, echo):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--port", type=int, default=8099)
-    ap.add_argument("--out", default="/tmp/probe.log")
+    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "probe.log"))
     ap.add_argument("--stdout", action="store_true", help="echo each received line")
     args = ap.parse_args()
 

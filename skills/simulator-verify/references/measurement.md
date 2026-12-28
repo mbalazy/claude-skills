@@ -78,14 +78,14 @@ Reading the numbers beats reading the pixels: in ACME-1164 the logs showed `SEAR
 
 Sidestep the log entirely: have the app POST its data to a collector on the Mac, where the payload arrives whole and machine-readable.
 ```sh
-scripts/probe-collector.py            # :8099 -> /tmp/probe.log, one JSON line per request
+scripts/probe-collector.py --out <scratchpad>/probe.log   # :8099, one JSON line per request; <scratchpad> = the session scratchpad directory
 ```
 It prints the URL to use from the simulator (`localhost`) and from a physical device (the Mac's LAN address, which it looks up for you). Then, in the component under test:
 ```tsx
 fetch('http://localhost:8099', { method: 'POST', body: JSON.stringify({ tag: 'SEARCH_INPUT', ...layout }) });
 // a GET works too, so the shortest probe is: fetch('http://localhost:8099/?tag=mounted')
 ```
-Read `/tmp/probe.log` yourself. It carries any size of payload, survives a device with no readable JS log, and needs no copy-paste from the user. Remove the `fetch` before committing, exactly like the other instrumentation.
+Read `<scratchpad>/probe.log` yourself. It carries any size of payload, survives a device with no readable JS log, and needs no copy-paste from the user. Remove the `fetch` before committing, exactly like the other instrumentation.
 
 Native logs from a physical device: `device.md`.
 
