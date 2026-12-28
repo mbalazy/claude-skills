@@ -40,7 +40,7 @@ feat/ACME-230-screen-data (depends_on).
 - Internal ids: pm ids (vega-230, vega-230-3), sub numbers and the word "solo"
   never enter code, comments, test names, commit messages or MR text. Write
   ACME-230 and plain words.
-- Pinned contract: /Users/alice/repos/vega/docs/acme-213/evidence/acme-226/acme-226-draft-2026-09-14.md
+- Pinned contract: /Users/alice/.claude/pm/vega/.shift/evidence/acme-226-2026-09-14/acme-226-draft-2026-09-14.md
  . Read this copy; a newer page
   mid-queue is logged, not re-pinned.
 - Runtime: --web. Config .web-verify/config.md, port 3201, API_MOCK=1. New

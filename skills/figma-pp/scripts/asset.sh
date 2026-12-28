@@ -8,7 +8,7 @@
 #   asset.sh <input.png> <output.webp> [parent-bg-hex] [fuzz%] [quality]
 #
 # Example:
-#   asset.sh /tmp/hero.png apps/expo/assets/hero.webp '#123456' 14 85
+#   asset.sh <scratchpad>/hero.png apps/expo/assets/hero.webp '#123456' 14 85
 #
 # Note: download the PNG first (mcp__<figma-server>__download_assets at scale 3 → curl the URL).
 # This script handles the cleanup half so it's identical every time.
