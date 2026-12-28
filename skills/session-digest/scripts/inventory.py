@@ -200,7 +200,9 @@ def main():
     if roots:
         out_root = sorted(roots)[0]
     else:
-        out_root = os.path.join(CFG, "digests")
+        # pm keeps one data dir whatever CLAUDE_CONFIG_DIR says; `misc` holds work with no project.
+        pm_data = os.environ.get("PM_DATA_DIR") or os.path.expanduser("~/.claude/pm")
+        out_root = os.path.join(pm_data, "misc", ".shift", "evidence")
     name = sorted(titles)[0] if titles else sid[:8]
     day = local(last)[:10]
     suggested = os.path.join(out_root, "digest-%s-%s" % (day, re.sub(r"[^A-Za-z0-9._-]", "-", name)))
