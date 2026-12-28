@@ -569,7 +569,7 @@ Wnioski dla fazy 3:
 
 **Pułapki (zebrane):** `am start` i `uiautomator dump` zwracają rc=0 przy błędzie. `/status` UiA2 kłamie. `pm revoke` zabija aplikację, a `pm clear` kasuje pref hosta. `/reload` Metro trafia tylko w aplikację na pierwszym planie. Deep link podczas ładowania JS ginie. Dwa emulatory z jednego obrazu są nierozróżnialne w `/json/list`. `netsimd` jest wspólny, więc `lsof` nie wskaże emulatora. Skala 2,625 jest niecałkowita. Expo dev-client po zwykłym starcie pokazuje launcher; port do URL-a `relaunch` brać z `debug_http_host` w prefach (launcher zapisuje go sam, B8) albo z konfiguracji repo. Nowa sesja UiA2 kasuje ustawienia. Przeglądarka zewnętrzna przejmuje pierwszy plan.
 
-**Gdzie co leży (poza repo, na maszynie użytkownika; katalog roboczy `~/notes/android-phase2/`):**
+**Gdzie co leży (poza repo, na maszynie użytkownika; katalog roboczy `~/repos/simulator-verify-notes/android-phase2/`):**
 - `journal.md`: chronologiczny dziennik wszystkich pomiarów (ma prawdziwe nazwy, nie kopiować do repo).
 - `evidence/`: surowe wyjścia; identyfikatory jak w tym raporcie.
 - `harness/`: skrypty pomiarowe fazy 2 (`u2.sh`, `u2.py`, `u2time.py`, `sethost.sh`, `rigmark.sh`, `boot.sh`, `apimatrix.sh`, `xmlids.py`, `mcnode.py`). To harness, nie driver - wzorzec wywołań, nie kod do skopiowania.
