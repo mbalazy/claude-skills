@@ -614,7 +614,7 @@ case "$cmd" in
     ;;
 
   screenshot)
-    _out="${TMPDIR:-/tmp}/android-ui-shot.png"
+    _out="/tmp/android-ui-shot.png"
     case "${1:-}" in ""|--width) ;; *) _out="$1"; shift ;; esac
     _width=""
     if [ "${1:-}" = "--width" ]; then need_num "--width" "${2:-}" int; _width="$2"; fi

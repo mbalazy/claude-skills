@@ -3,10 +3,10 @@
 # NOT to alter behaviour. Runs the whole command surface, including every guard and
 # error path, and writes one file per case (stdout + stderr + exit code).
 #
-#   SIM_UDID=<udid> WDA_PORT=<port> regress.sh <scratchpad>/before     # on the current script
+#   SIM_UDID=<udid> WDA_PORT=<port> regress.sh /tmp/before     # on the current script
 #   ...edit sim-ui.sh...
-#   SIM_UDID=<udid> WDA_PORT=<port> regress.sh <scratchpad>/after
-#   diff -r <scratchpad>/before <scratchpad>/after
+#   SIM_UDID=<udid> WDA_PORT=<port> regress.sh /tmp/after
+#   diff -r /tmp/before /tmp/after
 #
 # Cases whose output depends on what is on screen (elements, elements_all, alert_none,
 # the element counts in the waitfor misses) only compare cleanly when the app is left on
