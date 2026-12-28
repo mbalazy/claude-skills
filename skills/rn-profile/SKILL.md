@@ -16,8 +16,10 @@ RP=<skill-dir>/scripts/rn-profile.mjs
 node $RP react start --port 8090 [--max 60]       # begin recording
 # ... drive the app: the interaction you want to measure ...
 node $RP react status --port 8090                 # recording for N s (limit M s)
-node $RP react stop --port 8090 --out /tmp/p.json # end, write the profile, print the summary
+node $RP react stop --port 8090 --out <scratchpad>/p.json # end, write the profile, print the summary
 ```
+
+`<scratchpad>` is the session scratchpad directory.
 
 - **start** turns on React's profiler on every renderer and Hermes's CPU sampler (`--interval-us`, default 1000). The recording **ends by itself after `--max` seconds** (default 60, at most 600): a timer in the app stops the React side, and `stop` still returns what was recorded up to then, with the CPU samples cut at the limit. The limit bounds React only: Hermes's CPU sampler cannot be stopped from inside the app, so it keeps sampling until `stop` - stop soon after the limit, or the CPU profile `stop` collects (it waits up to 60 s, or `--timeout` when longer) only grows. A second `start` while recording changes nothing. If React is already being profiled by another tool (React DevTools' Profiler tab, Argent), start exits 1 naming it; `--takeover` ends that recording and starts this one. Starting over a recording nobody stopped drops it, and says so.
 - **status**: `recording for N s`, `ended by its time limit and waits for react stop`, `being profiled by <other tool>`, or `not recording` (`--json` for the raw state).
@@ -32,9 +34,9 @@ node $RP react stop --port 8090 --out /tmp/p.json # end, write the profile, prin
 **Analysing a saved profile** - no app, no Metro; they read the file `stop` wrote:
 
 ```
-node $RP react renders /tmp/p.json [--sort time|renders] [--grep REGEX] [--top 20]
-node $RP react commits /tmp/p.json [--top 10] [--min-ms 16]
-node $RP react why /tmp/p.json <Component> [--top 20]
+node $RP react renders <scratchpad>/p.json [--sort time|renders] [--grep REGEX] [--top 20]
+node $RP react commits <scratchpad>/p.json [--top 10] [--min-ms 16]
+node $RP react why <scratchpad>/p.json <Component> [--top 20]
 ```
 
 - **renders**: per component, its renders, how many of them were first mounts, total and max self time, and the dominant reason it re-rendered (`props`, `state`, `hooks`, `context`, `parent`) with the props / hooks that changed most. Sorted by total self time, or by render count with `--sort renders`; `--grep` keeps the names matching a case-insensitive regex.
