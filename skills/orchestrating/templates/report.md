@@ -85,18 +85,45 @@ Od Ciebie: decyzja - <A: uproszczenie> czy <B: wyjście>.
 - Rekomendacja: <A|B>, bo <jedno zdanie>.
 ```
 
-## 6. Final report (repeats everything; the user reads only this one)
+## 6. Final report (the user reads only this one; at most 400 words)
 
 ```text
-Od Ciebie: <decyzje i kroki, każdy nazwany; w tym zgoda na push/PR, jeśli praca ma wyjść> | Od Ciebie: nic
+Od Ciebie: (1) <krok, nazwany>; (2) decyzja <nazwa>; (3) zgoda na push/PR, jeśli praca ma wyjść | Od Ciebie: nic
 
-- <kawałek>: <co to> -> <stan teraz, gałąź i commit> -> <następny krok i kto go robi>
-- ...
+Zrobione
+- <kawałek, nazwany tym, co robi>: <stan teraz>. <gdzie to widziałem: urządzenie / testy / tylko kod>.
 
-Sprawdzone przeze mnie: <kawałek: komenda -> ślad>, ...
-Nie dało się sprawdzić: <co i dlaczego> | nic
-Nic nie wyszło na zewnątrz: bez pusha, PR-a, merge'a do bazy, wiadomości.
+Do decyzji
+- <co jest otwarte i dlaczego, jedno-dwa zdania>
+  A (rekomendacja): <opcja, co się stanie>
+  B: <opcja, co się stanie>
+
+Uwaga
+- <czego NIE sprawdziłem na ostatecznej wersji>
+- <co jest dowiezione częściowo>
+- <stary błąd, który zobaczysz przy własnym sprawdzaniu; nie ruszam>
+- Nie sprawdzone: <reszta, same nazwy>
+
+Nic nie wyszło na zewnątrz: bez pusha, PR-a, merge'a do bazy, wiadomości. | Wyszło: <co, gdzie>
+Szczegóły i dowody: <pełna ścieżka pliku>
+
+TL;DR: <dwa zdania: stan i następny krok użytkownika>
 ```
+
+The same shape as the chat answer of `../../session-digest/reference/format.md`;
+its rules apply. The ones that bite here:
+
+- Count the words. Over 400: pieces that went as planned collapse into one
+  line of names; `Do decyzji` and `Uwaga` are never cut.
+- A line stays only when it needs the user's action or changes what they
+  know or were promised. Never rate "importance".
+- Your own checks (command -> trace), commit hashes, agents' and reviewers'
+  counts, and the environment's logistics (ports, addresses, servers, what
+  must be switched on) go to the details file, written before the report.
+  The checks still happen; only their record moves.
+- Steps of a manual check go to their own file; `Od Ciebie` names its path.
+- A decision is written once: named in `Od Ciebie`, explained in `Do decyzji`.
+- A group with nothing in it is left out. TL;DR is last.
 
 Before sending: every promise in the ledger is either done or listed here as
 not done. Then delete every line that offers or asks about work outside the

@@ -38,7 +38,7 @@ morning sync and the final report without a word, and every detail behind
 
 | Output | What | Size |
 |---|---|---|
-| chat answer | one table per task + summary + plan ("Chat answer" below) | about one screen |
+| chat answer | `Od Ciebie`, the groups `Zrobione` / `Do decyzji` / `Uwaga`, TL;DR last ("Chat answer" below) | at most 400 words |
 | `digest.md` | the sections 1-6 below, each claim with its source (`path` + heading), the earlier versions, the file map | no limit |
 | `phone-plan.md` | every check that needs a human with a device, merged into one session | no limit; only when there are such checks; full mode only |
 
@@ -52,42 +52,73 @@ to them (`S<n>` in the digest = message n of `work/shown-messages.md`).
 
 ## Chat answer
 
-What the user reads in chat. Better presented, never longer: it carries the
-same answers as `digest.md`, compressed into one table, and adds nothing.
-The user asked for this shape on 2026-11-30 after the block layout below
-needed two rounds of "co to znaczy?".
+What the user reads in chat: **at most 400 words, the whole message**. It
+carries the same answers as `digest.md`, cut down to what the user acts on,
+and adds nothing.
+
+Two failures this shape exists for (2026-12-29). A final report of about
+1000 words: nine state bullets, three paragraphs of commands and their
+output, a whole manual-test script, the ask said three times. And the table
+this section used to hold: 657 words, eleven rows with long cells that a
+terminal cannot lay out, six decisions each written twice (in `Od Ciebie` and
+in a row), rows for things nobody acts on (a remembered abbreviation, which
+skills were used). Both followed every rule of form: each rule said what to
+put in and none said how much. A 150-word version was then too thin, so the
+limit is 400.
 
 ```
-Od Ciebie:
-1. <one action naming its object>
+Od Ciebie: (1) <one action naming its object>; (2) decyzja <name>; ... | Od Ciebie: nic
 <light only: the "Wersja light" line from section 1 below>
 
-| Zadanie | Stan | Co dalej, kto |
-|---|---|---|
-| <task or question, named by what it does> | <state now in plain words + confidence in brackets: (testy przechodzą) / (kod) / (niesprawdzone)> | <next step and who makes it; "nic" when nothing> |
+Zrobione
+- <task or question, named by what it does>: <state now in plain words>. <where it was seen: which device / tests / code only>.
 
-<only when something the user was shown earlier reversed: one line "Zmiana: <what> - wcześniej X, teraz Y.">
+Do decyzji
+- <the decision: what is open and why, one or two sentences>
+  A (rekomendacja): <option, what happens>
+  B: <option, what happens>
 
-**Podsumowanie:** <2-3 sentences: what got done, what did not and why, the single next action.>
+Uwaga
+- <what was NOT checked on the final version of the code>
+- <what was delivered only in part>
+- <an old defect the user will run into during their own checks, left alone>
+- Nie sprawdzone: <the rest, as a list of names>
 
-**Plan działania:**
-- <day or "dalej">, <who>: <what>
-
+<only when something the user was shown earlier reversed: "Zmiana: <what> - wcześniej X, teraz Y.">
+Nic nie wyszło na zewnątrz: <bez pusha, PR-a, ...> | Wyszło: <what, where>. <side effects on shared data or devices, if any>
 Pełny raport: <full path to digest.md>
+
+TL;DR: <two sentences: the state, and the user's next step>
 ```
 
-- One row per task or question the session was GIVEN (section 1 below
-  decides which), plus a row for: manual device checks (with the path to
-  `phone-plan.md`), each branch left behind when no task row names it, and
-  side effects to clean up. No other sections.
-- A decision the user must make is an `Od Ciebie` item AND its row's
-  "Co dalej"; options and the recommendation fit in that cell in one line.
-- A cell holds at most two short sentences. Anything longer belongs to
-  `digest.md`.
-- `Podsumowanie` replaces the TL;DR: it stands on its own, no references to
-  the table.
-- No `Przebieg:`, no list of decisions taken for the user, no file map in
-  chat: they live in `digest.md`.
+- **Count the words before printing.** Over 400: cut from `Zrobione` first -
+  items that went as planned collapse into one line of names - never from
+  `Do decyzji` or `Uwaga`.
+- **A line stays only when it needs the user's action or changes what they
+  know or were promised.** Do not judge "is this important" - the author
+  rates what cost work as important, and that is how a window-manager rule
+  got a bullet while "the full test list ran on the version before the last
+  commit" sat inside a paragraph of commands. Apply the test.
+- `Uwaga` answers two fixed questions every time: what was not checked on
+  the final version, and what was delivered only in part. Then old defects
+  the user will meet while checking.
+- **A decision is written once.** `Od Ciebie` names it ("decyzja 2"),
+  `Do decyzji` carries the options and the recommendation. Five or more
+  decisions: the user's own rule about a click page applies; the group then
+  holds one line per decision.
+- One bullet per task or question the session was GIVEN (section 1 below
+  decides which), at most two lines. A branch is named in its task's bullet
+  only when the user needs it to act.
+- Manual device checks are one `Od Ciebie` item with the path to
+  `phone-plan.md`. Their steps never appear in chat.
+- **Never in chat:** commit hashes, commands and their output, counts from
+  reviewers and verifiers, which skills or agents were used, things the
+  session memorised, and the logistics of the environment (ports, addresses,
+  servers, caches, what must be switched on). They live in `digest.md`.
+- A group with nothing in it is left out. No table, no `Plan działania`, no
+  `Przebieg:`, no list of decisions taken for the user, no file map.
+- `TL;DR` is LAST, always, and stands on its own: no references to the
+  groups above.
 
 ## `digest.md` body - sections, in this order
 
@@ -199,7 +230,8 @@ report had; the user asked for it back on 2026-11-22.
 
 ## Confidence labels (closed set)
 
-Every answer and every table row carries exactly one, in the user's language:
+Every answer in `digest.md` and every table row there carries exactly one, in the
+user's language (the chat answer says where a thing was seen in plain words):
 
 | Label | Means |
 |---|---|
@@ -222,7 +254,7 @@ simulator` and carries the device gap in `Otwarte:`.
   pass, an acceptance, a fix-up), the newest version wins and the chat answer
   shows only it; the history lives in section 2 (if it was shown to the user)
   and in `digest.md`.
-- **No session vocabulary in the chat table and sections 1-4:** run, pass, sub, tracker,
+- **No session vocabulary in the chat answer and sections 1-4:** run, pass, sub, tracker,
   acceptance, gate, agent, worker, shift, compaction, CONFIRMED / REFUTED /
   UNVERIFIED, question numbers (Q3, M8), ports, worktrees. Name the thing,
   not the bookkeeping.

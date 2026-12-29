@@ -224,8 +224,10 @@ Read `templates/report.md` and use its shapes. The rules behind them:
   current state with a tool first (is the agent still running, what is on
   disk), then answer with the five-line recap from the template, from
   scratch. Never a delta, never the whole history.
-- The final report repeats everything; the user reads only the last message.
-  Before writing it, walk the ledger's promise list.
+- The final report holds every action, decision, result and trap in at most
+  400 words (shape 6); the user reads only the last message. The detail
+  behind a line goes to a file the report names. Before writing it, walk the
+  ledger's promise list.
 - No add-ons: nothing the user did not ask for, no follow-up proposals, no
   "while we're here". A finding outside the task (yours, an agent's, a
   reviewer's) is dropped: not fixed, not listed, not offered. An offer phrased

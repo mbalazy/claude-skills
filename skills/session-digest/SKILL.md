@@ -86,11 +86,12 @@ summary, despite the description asking for it verbatim.
    <the chat answer, format.md "Chat answer">
    ```
 
-   The last line names `digest.md` with its full path.
+   The `Pełny raport:` line names `digest.md` with its full path; the TL;DR is last.
 
-Before printing, read the table once as the user who was not there: a cell
-that needs the session, a file or a question number to be understood is
-rewritten, not footnoted.
+Before printing, count the words (the limit is 400, `reference/format.md`
+says what to cut first) and read the answer once as the user who was not
+there: a line that needs the session, a file or a question number to be
+understood is rewritten, not footnoted.
 
 ## Files
 
