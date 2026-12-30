@@ -109,8 +109,11 @@ TL;DR: <two sentences: the state, and the user's next step>
 - One bullet per task or question the session was GIVEN (section 1 below
   decides which), at most two lines. A branch is named in its task's bullet
   only when the user needs it to act.
-- Manual device checks are one `Od Ciebie` item with the path to
-  `phone-plan.md`. Their steps never appear in chat.
+- Manual device checks are one `Od Ciebie` item: what they settle, the path to
+  `phone-plan.md`, and the words `napisz "test", poprowadzę Cię`. The report
+  carries no steps; on "test" the session leads them in chat ("Leading the
+  check" below), the user never opens the file. Light has no merged plan: the
+  item names the newest steps file of the topic, the rest stays the same.
 - **Never in chat:** commit hashes, commands and their output, counts from
   reviewers and verifiers, which skills or agents were used, things the
   session memorised, and the logistics of the environment (ports, addresses,
@@ -181,12 +184,14 @@ One block per decision the user has to make:
 
 ### `## 4. Do sprawdzenia ręcznie`
 
-Only the summary; the steps live in `phone-plan.md`.
+Only the summary; the steps live in `phone-plan.md` and the session leads the
+user through them in chat after the word "test".
 
 ```
 Setup raz: <build / install / account, one line>
 | Blok | Temat | Kroków | Rozstrzyga |
 Plik: <full path to phone-plan.md>
+Start: napisz "test", poprowadzę Cię krok po kroku
 ```
 
 Light: no plan was merged, so the section points at where the steps are -
@@ -320,3 +325,21 @@ Zapisz: <what to note down for the answer>.
   different build says so in its first line.
 - Each block names the question it settles; a step that settles nothing is
   cut.
+- **One current plan per feature.** Before writing, look for a `phone-plan.md`
+  of the same feature under the project's evidence root. Found: extend that
+  file in place (new blocks added, superseded ones replaced, settled ones
+  dropped) and name its path in the answer; do not write a second plan.
+
+### Leading the check
+
+The plan is the record and the source, not reading for the user. When they
+write "test":
+
+- One step per message: one action and its expected result. Then wait.
+- The user answers with one word, or the session reads the device log itself
+  when the log can tell. The session stays blocked meanwhile, that is fine.
+- Write every result at once to `phone-plan-results.md` next to the plan:
+  block, step, seen, date, build.
+- At the end, close from that file the "not checked on the device" items of
+  the report (`Uwaga`, `Otwarte:`, the labels in `digest.md`), and say what
+  stays open.

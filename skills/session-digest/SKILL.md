@@ -64,7 +64,8 @@ summary, despite the description asking for it verbatim.
    -> `prompts/extract.md`
 3. **Assemble** - read `reference/format.md` and write `digest.md` and
    (full only) `phone-plan.md` into the output directory the inventory suggests (move an
-   existing pair to `previous/` first). For `phone-plan.md`, read the device
+   existing pair to `previous/` first; a plan of the same feature from an
+   earlier report is extended where it lies instead, see format.md). For `phone-plan.md`, read the device
    sections the ledger entries located and merge them: setup once, blocks by
    topic (ordered to avoid rebuilds), every step self-contained. More than
    about three sections or 60 steps: give the merge to one fresh agent - its

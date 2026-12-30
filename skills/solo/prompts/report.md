@@ -184,7 +184,8 @@ words - not footnoted.
 exist, read `../../session-digest/SKILL.md` and follow it in this session,
 for this session (inline - never through the Skill tool, which runs it in the
 background). It writes `digest.md` and
-`phone-plan.md` next to the evidence and returns the chat answer in the
+`phone-plan.md` next to the evidence (or extends the feature's existing plan,
+as the format says) and returns the chat answer in the
 shared format (`../../session-digest/reference/format.md`). Print that answer,
 then run `scripts/shift-close.sh` (section 1) and section 5. A launch shift
 does NOT print it here: `prompts/loop.md` section H says when its one chat

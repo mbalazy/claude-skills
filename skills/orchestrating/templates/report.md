@@ -121,7 +121,9 @@ its rules apply. The ones that bite here:
   counts, and the environment's logistics (ports, addresses, servers, what
   must be switched on) go to the details file, written before the report.
   The checks still happen; only their record moves.
-- Steps of a manual check go to their own file; `Od Ciebie` names its path.
+- Steps of a manual check go to one plan file per feature; `Od Ciebie` names
+  its path and ends with `napisz "test", poprowadzę Cię`. On that word lead the
+  check in chat: one step per message, the results written next to the plan.
 - A decision is written once: named in `Od Ciebie`, explained in `Do decyzji`.
 - A group with nothing in it is left out. TL;DR is last.
 

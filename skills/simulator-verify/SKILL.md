@@ -182,7 +182,7 @@ Every bit of instrumentation (overlays, logs, hardcoded props, probes) comes out
 ### 4. Report
 
 - **Rig first**: state that the rig check passed (marker seen). A report without it is not a result.
-- **PASS**: what was verified and how (which elements, which navigation, which instances). If any part depends on input produced by another app, say the device check is still outstanding.
+- **PASS**: what was verified and how (which elements, which navigation, which instances). If any part depends on input produced by another app, say the device check is still outstanding, add its step (one action, the expected result) to the feature's one plan file, and offer to lead it: the user writes "test" and gets one step per message in chat, never a file to read.
 - **FAIL**: concrete, ordered list of discrepancies - element, expected vs actual, coordinates / screenshot reference. Enough for the calling flow to fix without re-observing.
 
 ## Leave nothing running (waiting, or done)
