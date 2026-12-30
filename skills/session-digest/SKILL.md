@@ -62,11 +62,12 @@ summary, despite the description asking for it verbatim.
 2. **Extract** - one ledger entry per question (yourself, or one fresh agent
    per question when the sources are large), into `<work-dir>/ledger/`.
    -> `prompts/extract.md`
-3. **Assemble** - read `reference/format.md` and write `digest.md` and
-   (full only) `phone-plan.md` into the output directory the inventory suggests (move an
-   existing pair to `previous/` first; a plan of the same feature from an
-   earlier report is extended where it lies instead, see format.md). For `phone-plan.md`, read the device
-   sections the ledger entries located and merge them: setup once, blocks by
+3. **Assemble** - read `reference/format.md` and write `digest.md` into the
+   output directory the inventory suggests (move an existing `digest.md` to
+   `previous/` first). Full only: `phone-plan.md` - extend the feature's
+   existing plan where it lies, never move it; with none, write a new one next
+   to `digest.md` (format.md, "One current plan per feature"). For it, read the
+   device sections the ledger entries located and merge them: setup once, blocks by
    topic (ordered to avoid rebuilds), every step self-contained. More than
    about three sections or 60 steps: give the merge to one fresh agent - its
    brief is format.md's `phone-plan.md` section plus the located sections

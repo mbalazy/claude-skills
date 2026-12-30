@@ -42,11 +42,14 @@ morning sync and the final report without a word, and every detail behind
 | `digest.md` | the sections 1-6 below, each claim with its source (`path` + heading), the earlier versions, the file map | no limit |
 | `phone-plan.md` | every check that needs a human with a device, merged into one session | no limit; only when there are such checks; full mode only |
 
-Both files go to ONE directory next to the evidence:
+`digest.md` goes to the output directory next to the evidence:
 `<project evidence root>/digest-<YYYY-MM-DD>-<session-name>/` - for a pm
 project `~/.claude/pm/<slug>/.shift/evidence/`; without one
 `~/.claude/session-digest/` (`scripts/inventory.py` prints the suggestion).
-A re-run overwrites both files; the previous pair is moved to `previous/`.
+A re-run writes a new `digest.md`; the previous one is moved to `previous/`.
+`phone-plan.md` goes to the same directory only when the feature has no plan
+yet. An existing plan, from this digest or an older one, is extended where it
+lies and never moved ("One current plan per feature" below).
 The inventory and the ledger the digest was built from stay in `work/` next
 to them (`S<n>` in the digest = message n of `work/shown-messages.md`).
 

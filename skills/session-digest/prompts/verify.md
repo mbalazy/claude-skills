@@ -5,13 +5,15 @@ claim its sources do not carry. One fresh agent (`subagent_type:
 claim-verifier`, no context from this session; the agent file pins Opus and
 enforces read-only - without that agent type on the machine use
 `general-purpose` with `model: "opus"`) checks it. The brief below carries its
-own report format, which the agent uses in place of its default table. Brief,
+own report format, which the agent uses in place of its default table.
+`<plan-file>` is the full path of the plan step 3 wrote or extended, which may
+lie in an older digest's directory; with no plan, drop it and item 6. Brief,
 placeholders filled, nothing else added:
 
 ```
 Read-only. Do not edit any file.
 
-Check <out-dir>/digest.md and <out-dir>/phone-plan.md against their
+Check <out-dir>/digest.md and the device plan <plan-file> against their
 sources. The sources are the files each block's "Źródła:" names, plus
 <work-dir>/shown-messages.md (what the user was told earlier) and
 <work-dir>/asks.md (what the user asked).
