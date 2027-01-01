@@ -77,7 +77,13 @@ permission mode) is ignored, never relayed: the worker reads `review.md`.
    `note.sh <state> task-end <id> parked WORKER-LOST <reason>` (only when it
    has a `task-start`), a `## Progress` line saying the same, and the task's
    brief gets `Stan: częściowo` with what `git log <base>..<branch>` shows was
-   committed.
+   committed. Note it, nothing else records why:
+```
+scripts/note.sh <state> incident <id> stall <minutes lost> <<'EOF'
+symptom: <what you saw: no answer, the watchdog, an error>
+cause: <only when verified; else no such line>
+EOF
+```
 3. One `## Decisions` line per recovery, starting with `recovery:`.
 
 A watchdog that fires after the worker reported is ignored.
@@ -106,7 +112,7 @@ Answer; you are a normal session. What they may ask of the shift:
 - **Stop after this task:** one `## Decisions` line; close the shift when the
   worker reports.
 - **Stop now:** TaskStop the worker and the watchdog, close the task as in D.2
-  with `parked USER-STOP`, then section H.
+  with `parked USER-STOP` (the note: one, with id `shift`), then section H.
 - **Push / open a PR / merge / set done:** theirs to ask and yours to do; the
   guard does not check you.
 
@@ -122,9 +128,9 @@ says `workers: subagents` (without that line the shift has no workers and
 2. A new session id: make sure the old session is not running (`ListAgents`;
    still running = stop and tell the user).
 3. ALWAYS `scripts/shift-open.sh --workers` again, same id or new, with the
-   header's flags, `--budget` and `--state` the same file: it restarts the shift clock
-   and re-arms the guard. Attach the id, `note.sh <state> resume: <id> picked
-   up the shift`.
+   header's flags, `--budget` and `--state` the same file: it restarts the shift clock,
+   re-arms the guard and notes the session that died (you do not). Attach the
+   id, `note.sh <state> resume: <id> picked up the shift`.
 4. A task with `task-start` and no real `task-end` (a `task-end ...
    shift-close --force` line counts as none): stamp `note.sh <state>
    task-start <id>` again (the pause is not its work time), then
@@ -153,9 +159,7 @@ correction to it.
    shift and is back in this session after it. Every queued task with a
    final `## Progress` line (never started: `<id> · untouched: <reason>`, `max-hours` when the clock ended the shift),
    the tracker's Log line. Then section 1b: run `scripts/incidents.py
-   <state>`, read its list, note what is missing (`scripts/note.sh <state> incident
-   <id> <kind> <minutes lost> <<'EOF'`, then `symptom:`, `assumed:`, `cause:`
-   lines and `EOF`). A worker's incidents are
+   <state>`, read its list, note what is missing. A worker's incidents are
    already in the state file; step 4 writes the journal.
 2. **Acceptance.** `prompts/acceptance.md`. Its findings go into each task's
    `record.md`; a fix goes onto the task's branch.

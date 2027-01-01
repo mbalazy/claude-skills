@@ -13,8 +13,8 @@
 # A task is open when the state file's Log has `task-start <id>` with no later
 # `task-end <id>`: 6 of 58 tasks ended that way, and the retro then has no
 # minutes and no outcome for them. --force closes anyway and writes the
-# missing task-end line itself (parked, reason: shift-close --force; the sweep
-# adds "swept": incidents.py takes it as part of the shift that stopped).
+# missing task-end line itself (parked, reason: shift-close --force). The sweep
+# does the same, and notes the dead session in the Log as an incident.
 #
 # Every marker that goes leaves an "off" event in events.jsonl, where
 # shift_counts.py finds the end of the shift's window.
@@ -71,7 +71,6 @@ close_one() {
   fi
   if [ -n "$state" ] && [ -f "$state" ]; then
     local why="shift-close --force"
-    if [ "$STALE" = "1" ]; then why="$why, swept"; fi
     open=$(open_tasks "$state")
     if [ -n "$open" ]; then
       if [ "$FORCE" = "1" ]; then
@@ -90,6 +89,9 @@ close_one() {
       fi
     fi
     guard_off "$state" "$shift_id"
+    if [ "$STALE" = "1" ]; then
+      "$SCRIPT_DIR/note.sh" "$state" dead-sessions || echo "WARNING: the dead session of $shift_id was not noted" >&2
+    fi
     # The heading is what `resume` and pm read as "this shift is
     # over"; nothing else wrote it, so finished shifts stayed `open` for good.
     if [ "$STALE" = "0" ]; then

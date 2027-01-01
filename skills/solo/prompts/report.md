@@ -11,8 +11,10 @@
   names the state left behind.
 - State file: every queued task has a final `## Progress` line (for a task
   never started: `<id> · untouched: <reason>`; the clock ended the shift:
-  `untouched: max-hours`, which the journal counts). `## Status` is left alone:
-  `shift-close.sh` writes it.
+  `untouched: max-hours`). `## Status` is left alone: `shift-close.sh` writes it.
+- The shift ends before its queue does (`--max-hours`, `--max-tasks`, a stop by
+  the user): note one incident for it unless it is noted already, kind `stall`,
+  id `shift` (form: 1b).
 - Tracker Log (or each task's, for an id list): `solo <shift-id>
   closed <ts>: <n> done, <m> parked, <k> untouched; report <path>;
   screenshots <n> in <folder>`. With at least one screenshot the tracker also
@@ -35,27 +37,28 @@
 
 ## 1b. Journal the shift's incidents
 
-Incidents were noted when they happened. `scripts/shift-close.sh` turns them into
-entries of the project's `solo` journal, together with what needs no note:
-guard blocks, tasks parked on the budget, lost or recovered workers, a shift
-that stopped before its close. So here, before the report:
+Incidents were noted when they happened. `scripts/shift-close.sh` turns the notes
+into entries of the project's `solo` journal and adds the guard's blocks. A
+session that died was noted by the scripts at the resume. Nothing else is
+found for you. So here, before the report:
 
 1. Run `scripts/incidents.py <state-file>` and read its output: it prints what
    the close will write, and writes nothing. A `malformed` line names its file
    and line: note the incident again in the right format; the bad line stays
    and keeps being reported.
-2. An incident you know of that is not in the list: note it now, with `shift`
-   as the task id when it belongs to none (kinds: `prompts/task.md` step 1):
-   ```
-   scripts/note.sh <state> incident <id> <kind> <minutes lost> <<'EOF'
-   symptom: <what it looked like before the cause was known>
-   assumed: <what was wrongly concluded; else no such line>
-   cause: <only when verified; else no such line>
-   EOF
-   ```
-   Events
+2. An incident you know of that is not in the list (a lost worker, a budget
+   overrun, a hang): note it now, in the form below, with `shift` as the task
+   id when it belongs to none (kinds: `prompts/task.md` step 1). Events
    only: cost and time per task belong in report section 4. Rig incidents go
    to the rig journal (`prompts/runtime.md`), never here.
+
+```
+scripts/note.sh <state> incident <id> <kind> <minutes lost> <<'EOF'
+symptom: <what it looked like before the cause was known>
+assumed: <what was wrongly concluded; else no such line>
+cause: <only when verified; else no such line>
+EOF
+```
 
 Write no entry by hand. "declares no `solo` journal" = one line in the report.
 `fix` stays empty: it is a later change to this skill, recorded by a later

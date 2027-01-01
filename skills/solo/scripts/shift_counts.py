@@ -67,7 +67,6 @@ MAX_HOURS_LIMIT = 10 ** 6
 # A stamp as state files carry it: ISO with or without an offset, or the Log's
 # "2026-09-11 00:48". One without an offset is the machine's local time.
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?")
-LOG_LINE = re.compile(r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) (.*)$", re.M)
 LEGACY_HEADING = re.compile(rf"^## Status: closed ({STAMP.pattern})(?:.*\((?:opened|open|otwarta) ({STAMP.pattern}))?", re.M)
 
 # origin: "events", "legacy", or None for an unknown window
@@ -183,12 +182,16 @@ def read_text(path):
         return f.read()
 
 
-def window(state_path):
-    """The Window of the shift this state file belongs to; see the top."""
-    log, malformed = read_events()
+def stretches(state_path):
+    """Every Stretch of the shift, also when its events do not add up."""
+    return walk(read_events()[0] or [], state_path)[0]
+
+
+def walk(log, state_path):
+    """(the shift's stretches, whether its events add up)"""
     state = os.path.realpath(state_path)
-    stretches, markers, sound = [], {}, log is not None
-    for i, e in enumerate(log or []):
+    found, markers, sound = [], {}, True
+    for i, e in enumerate(log):
         if e["ev"] == "off":
             sound &= e["state"] != state or markers.pop(e["session"], None) == state
             continue
@@ -199,11 +202,20 @@ def window(state_path):
                      or (x["session"] == e["session"] and (x["ev"] == "armed" or x["state"] == state))), None)
         stale = e["epoch"] + (e["max_hours"] + guard.STALE_GRACE_HOURS) * 3600
         sound &= e.get("open") != "late" and (not then or then["epoch"] >= e["epoch"])
-        stretches.append(Stretch(e["session"], e["epoch"], min(stale, then["epoch"]) if then else stale,
-                                 (then.get("how") if then["ev"] == "off" else "armed") if then else None,
-                                 not then or then["epoch"] >= stale))
-    if stretches or not sound:
-        return Window(stretches, "events", malformed) if sound else Window([], None, malformed)
+        found.append(Stretch(e["session"], e["epoch"], min(stale, then["epoch"]) if then else stale,
+                             (then.get("how") if then["ev"] == "off" else "armed") if then else None,
+                             not then or then["epoch"] >= stale))
+    return found, sound
+
+
+def window(state_path):
+    """The Window of the shift this state file belongs to; see the top."""
+    log, malformed = read_events()
+    found, sound = walk(log or [], state_path)
+    if log is None or not sound:
+        return Window([], None, malformed)
+    if found:
+        return Window(found, "events", malformed)
     text = read_text(state_path)
     heading = LEGACY_HEADING.search(text)
     name = os.path.basename(state_path)[:-len(".md")]
@@ -291,7 +303,7 @@ def records(places, wanted=None):
 
 def events(places):
     """Every compaction and guard block of the shift, in time order:
-    [{kind, ts, by: coordinator|agents, path, text}]; None for unknown sources."""
+    [{kind, key, ts, by: coordinator|agents, path, text}]; None for unknown sources."""
     if places is None:
         return None
     found, seen = [], set()
@@ -299,7 +311,7 @@ def events(places):
         for kind, key, text in kinds_of(record):
             if (kind, key) not in seen:
                 seen.add((kind, key))
-                found.append({"kind": kind, "ts": ts, "by": by, "path": path, "text": text})
+                found.append({"kind": kind, "key": key, "ts": ts, "by": by, "path": path, "text": text})
     return sorted(found, key=lambda e: e["ts"])
 
 

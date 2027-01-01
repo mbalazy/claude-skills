@@ -22,9 +22,8 @@ is away, and the session that started you reads only your last message.
 4. A call the guard blocks or the permission mode denies is a fact to record
    in `record.md`, never something to get done another way. What went wrong
    (a hang, a false reading, a reversed decision) is noted when it happens,
-   nobody else sees it: `note.sh <state> incident <id> <kind> <minutes lost>
-   <<'EOF'`, then `symptom:`, `assumed:`, `cause:` lines and `EOF`
-   (`prompts/task.md` step 1).
+   nobody else sees it: `note.sh <state> incident`, in the exact form of
+   `prompts/task.md` step 1.
 5. Ending your turn ends you: nothing re-invokes a worker, and a command you
    started with `run_in_background` does not wake you. Wait in the foreground
    (`until <condition>; do sleep 10; done` in a Bash call with a long

@@ -59,13 +59,14 @@ header, step 11 does not apply, and after step 10 you take the next id.
   nothing - when the section or the task id is not there.
 - **This session's Bash tool is zsh, not your fish shell.** `set X`, `and`,
   `or`, `string ...` fail here. Write POSIX: `VAR=value`, `&&`, `||`, `$(...)`.
-- **An incident is noted the moment it happens**, never at the end, in the form
-  below. Kinds: `hang` (a command hung or hit its timeout), `false-pass` (a
-  reading you took as evidence and later refuted), `bad-call` (a decision you
-  reversed), `compaction` (a step redone or skipped after one), `budget`
-  (`tick.sh` says over: what ate the time), `denied` (the permission mode
-  refused a call), `stall`. The close journals these and finds the guard's
-  blocks itself. A rig that lied goes to the rig journal (`prompts/runtime.md`).
+- **An incident is noted the moment it happens, or it is lost**, in the form
+  below: one line per field, `EOF` at the left margin; a note that does not fit
+  is refused whole. Kinds: `hang` (a command hung or hit its timeout),
+  `false-pass` (a reading you took as evidence and later refuted), `bad-call`
+  (a decision you reversed), `compaction` (a step redone or skipped after one),
+  `budget` (`tick.sh` says over: what ate the time), `denied` (the permission
+  mode refused a call), `stall`. The close finds the guard's blocks itself. A
+  rig that lied goes to the rig journal (`prompts/runtime.md`).
 ```
 scripts/note.sh <state> incident <id> <kind> <minutes lost> <<'EOF'
 symptom: the app didn't start, `npm run dev` printed nothing

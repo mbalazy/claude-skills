@@ -10,7 +10,8 @@
 #           a resume needs no --source and cannot change it, and neither can the first event of a
 #           shift whose Log already holds lines
 # Every run adds an "armed" event to events.jsonl, next to the marker: shift_counts.py
-# builds the shift's window from these, never from the state file.
+# builds the shift's window from these, never from the state file. A session that armed
+# the same state file before and never closed it is noted in the Log as an incident.
 # SOLO_DIR overrides the directory of the marker and of events.jsonl (tests).
 # --budget: the per-task budget tick.sh enforces (default 120; a queue of one gets the ceiling of the shift minus the close)
 # The shift id MUST be this session's id (`pm session-id`): the guard matches
@@ -68,6 +69,9 @@ STARTED=$EPOCH
 EOF
 "$SCRIPT_DIR/shift_counts.py" --armed "$STATE" "$SHIFT" "$EPOCH" "$MAX_HOURS" \
   || echo "WARNING: no event written - the run log will not know this shift's compactions and guard blocks" >&2
+if [ -f "$STATE" ]; then
+  "$SCRIPT_DIR/note.sh" "$STATE" dead-sessions || echo "WARNING: the session that died before this one was not noted" >&2
+fi
 echo "solo run open: $SHIFT project=$PROJECT push=$PUSH pr=$PR max_hours=$MAX_HOURS budget=${BUDGET}min marker=$MARKER"
 OTHERS=$( { ls "$DIR"/*.active 2>/dev/null || true; } | { grep -v "$SHIFT.active" || true; } | wc -l | tr -d ' ')
 [ "$OTHERS" = "0" ] || echo "note: $OTHERS other marker(s) in $DIR (other sessions' runs; they do not affect this one)"

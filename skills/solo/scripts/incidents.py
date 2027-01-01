@@ -3,26 +3,25 @@
 
 usage: incidents.py <state-file>            print what the close would journal
        incidents.py <state-file> --write    journal it (the close does this through runlog.py)
-       incidents.py --format <task-id> <kind> <minutes> < the labelled lines
+       incidents.py --format <task-id> <kind> <minutes> < one line per field
                                                          the Log line of one incident (for note.sh)
+       incidents.py --dead-sessions <state-file>     the same for each session of the shift that died (for note.sh)
 
-Two sources:
-  noted     the Log lines `note.sh <state> incident ...` wrote at the moment
-            something happened, by a worker or by the session
-  derived   facts nobody has to write down: each call the guard refused
-            (shift_counts.py, from the transcripts), a task parked on the
-            budget, a lost or nudged worker, a shift that stopped before it was
-            closed, hit --max-hours or was closed over an open task
+An incident is one of two things, each with a key it is born with:
+  noted         a Log line of note.sh, written when it happened by whoever was
+                there; the key is the id in the line. Of a dead session nobody
+                can tell, so shift-open.sh (a resume) and the --stale sweep have
+                it noted, with the epoch of its arming as the id: whoever comes
+                second writes the same id.
+  guard-block   a call the guard refused, found in the transcripts inside the
+                shift's window; the key is the id of that call.
+Nothing is concluded from what the state file says in prose. What nobody noted
+is not journaled.
 
 One journal entry per incident: symptom, false_conclusion, cause, cost_min, the
-kind as its tag, session = the shift's id, fix empty (an open entry).
-
-One event is one entry, whatever the order of sweep, resume and close. What
-makes two entries the same is the part of the symptom in front of " · ": the
-event's own stamp, its task and a fixed phrase. What can still change (a list, a
-reason, minutes) stands behind it and is journaled as first seen. So a second
-stall under one task-start, or a second --max-hours end of one shift, adds
-nothing. A note has no such part: its whole text counts.
+kind as its tag, session = the shift's id, fix empty (an open entry). The symptom
+ends with [<first 8 characters of the shift's id>:<key>], and an incident is
+journaled when an entry ends with its mark. Texts and times are never compared.
 
 A line that says "incident" and does not parse is printed with its file and
 line and counted as found. A project that declares no `solo` journal gets one
@@ -32,11 +31,10 @@ PM_DATA_DIR overrides ~/.claude/pm, as in pm itself.
 import json
 import os
 import re
+import secrets
 import select
 import subprocess
 import sys
-import textwrap
-import time
 from datetime import datetime
 
 import guard
@@ -49,17 +47,16 @@ KINDS = {
     "bad-call": "a decision that turned out wrong",
     "compaction": "a step redone or skipped after a compaction",
     "budget": "the budget tick tripped: what ate the time",
-    "stall": "the work stopped by itself (usage limit, crash, dirty tree)",
+    "stall": "the work stopped (a dead session, a lost worker, the clock, a dirty tree)",
     "denied": "a call the permission mode denied",
 }
-# Found in the transcripts by the close: a note of it would be a second entry.
-DERIVED_ONLY = "guard-block"
+# Found in the transcripts: a note of it would be a second entry.
+GUARD_BLOCK = "guard-block"
 # The gh and glab commands that have subcommands of their own.
 FORGE_GROUPS = {"pr", "mr", "issue", "release", "repo", "run", "workflow", "secret", "variable", "label", "gist"}
-NOTE = re.compile(r"incident (\S+) (\S+) (\d+) min (\{.*\})$")
-LABELS = ("symptom", "assumed", "cause")
-LABEL = re.compile(r"([A-Za-z]+(?:[ _-][A-Za-z]+)?):(?:\s+(.*))?$")
-FORM = """The form (the quoted 'EOF' keeps the shell out of your text):
+NOTE = re.compile(r"- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) incident ([0-9a-f]{8}) (\S+) (\S+) (\d+) min (\{.*\})$")
+FIELD = re.compile(r"\s*[-*]?\s*(symptom|assumed|cause)\s*:(.*)$", re.I)
+FORM = """Nothing was noted. The form (one line per field, EOF at the left margin with nothing after it):
 note.sh <state-file> incident <task-id> <kind> <minutes lost> <<'EOF'
 symptom: what it looked like before you knew the cause
 assumed: what you wrongly concluded (no such thing: leave the line out)
@@ -74,30 +71,21 @@ def flat(text):
 
 
 def read_fields(text):
-    """({label: text}, None) of the labelled lines, or (None, what is wrong)."""
-    lines = textwrap.dedent(text).strip("\n").splitlines()
-    # an indented terminator does not end a here-document and arrives as text
-    if lines and lines[-1].strip() == "EOF":
-        lines.pop()
-    fields, last = {}, None
-    for line in lines:
-        m = LABEL.match(line)
-        if m:
-            last = m.group(1).lower()
-            if last not in LABELS:
-                return None, (f"unknown label '{m.group(1)}:' - only {', '.join(l + ':' for l in LABELS)}; "
-                              "a line that continues the field above is indented")
-            if last in fields:
-                return None, f"'{last}:' stands there twice"
-            fields[last] = m.group(2) or ""
-        elif last:
-            fields[last] += "\n" + line
-        elif line.strip():
-            return None, "the first line has no label"
-    fields = {k: flat(v) for k, v in fields.items()}
-    if not fields.get("symptom"):
-        return None, "the symptom is missing"
-    return fields, None
+    """({label: text}, None) of the lines on standard input, or (None, what is wrong)."""
+    fields = {}
+    for line in text.split("\n"):
+        if not line.strip():
+            continue
+        if line.strip() == "EOF":
+            return None, "the shell did not see the end of the text: EOF has spaces around it, and what followed it did not run"
+        m = FIELD.match(line)
+        if not m:
+            return None, f"not a 'symptom:', 'assumed:' or 'cause:' line: {flat(line)[:80]}"
+        label = m.group(1).lower()
+        if label in fields:
+            return None, f"'{label}:' stands there twice"
+        fields[label] = flat(m.group(2))
+    return (fields, None) if fields.get("symptom") else (None, "the symptom is missing")
 
 
 def stdin_text():
@@ -107,11 +95,15 @@ def stdin_text():
     return sys.stdin.buffer.read().decode("utf-8", "replace")
 
 
+def log_text(key, task, kind, minutes, fields):
+    return f"incident {key} {task} {kind} {minutes} min {json.dumps(fields, ensure_ascii=False)}"
+
+
 def format_note(argv, text):
     if len(argv) != 3:
         return None, "takes <task-id> <kind> <minutes>; the text comes on standard input, never as an argument"
     task, kind, minutes = argv
-    if kind == DERIVED_ONLY:
+    if kind == GUARD_BLOCK:
         return None, "a call the guard refused is taken from the transcript at the close - do not note it"
     if kind not in KINDS:
         return None, f"unknown kind '{kind}' - one of: {', '.join(KINDS)}"
@@ -122,44 +114,42 @@ def format_note(argv, text):
     fields, why = read_fields(text)
     if why:
         return None, why
-    return f"incident {task} {kind} {minutes} min {json.dumps({k: v for k, v in fields.items() if v}, ensure_ascii=False)}", None
+    return log_text(secrets.token_hex(4), task, kind, minutes, {k: v for k, v in fields.items() if v}), None
 
 
-def entry(at, task, kind, what, cost=0, false="", cause="", detail=None):
-    """`detail` is what may read differently at a later close."""
-    key = f"{at} {task}: {what}" + ("" if detail is None else " · ")
-    return {"kind": kind, "task": task, "key": key, "open_ended": detail is not None, "symptom": key + (detail or ""),
+def dead_sessions(state_path):
+    """The Log text for each dead session that has no incident there yet."""
+    with open(state_path, encoding="utf-8", errors="replace") as f:
+        have = {e["key"] for e in noted(f.read(), state_path)[0]}
+    dead = {f"{s.start:08x}": s for s in shift_counts.stretches(state_path) if s.ended in ("armed", "stale")}
+    return [log_text(key, "shift", "stall", 0, {"symptom": "the session that armed the guard at "
+                     f"{datetime.fromtimestamp(s.start):%Y-%m-%d %H:%M:%S} stopped without closing the shift"})
+            for key, s in dead.items() if key not in have]
+
+
+def entry(key, at, task, kind, what, cost=0, false="", cause=""):
+    return {"key": key, "kind": kind, "task": task, "symptom": f"{at} {task}: {what}",
             "false_conclusion": false, "cause": cause, "cost_min": cost}
-
-
-def is_in(journal, e):
-    return any(s.startswith(e["key"]) for s in journal) if e["open_ended"] else e["symptom"] in journal
-
-
-def section(text, name):
-    m = re.search(rf"^## {name}[^\n]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
-    return [re.sub(r"^(-\s+)+", "", l.strip()) for l in (m.group(1) if m else "").splitlines() if l.strip()]
 
 
 def noted(text, path):
     """(entries, malformed) of the Log's incident lines."""
     out, bad = [], []
-    for n, line in enumerate(text.splitlines(), 1):
-        m = re.match(r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) (incident\b.*)$", line, re.I)
-        if not m:
+    for n, line in enumerate(text.split("\n"), 1):
+        if not re.match(r"- \d{4}-\d{2}-\d{2} \d{2}:\d{2} incident\b", line, re.I):
             continue
-        note = NOTE.match(m.group(2))
+        note = NOTE.match(line)
         try:
-            said = json.loads(note.group(4)) if note else {}
+            said = json.loads(note.group(6)) if note else {}
         except ValueError:
             note, said = None, {}
-        why = ("not the format note.sh writes" if not note else f"unknown kind '{note.group(2)}'" if note.group(2) not in KINDS
+        why = ("not the format note.sh writes" if not note else f"unknown kind '{note.group(4)}'" if note.group(4) not in KINDS
                else "the symptom is missing" if not said.get("symptom") else None)
         if why:
-            bad.append(f"{path}:{n}: malformed incident ({why}): {m.group(2)}")
+            bad.append(f"{path}:{n}: malformed incident ({why}): {line[2:]}")
             continue
-        out.append(entry(m.group(1), note.group(1), note.group(2), said["symptom"], int(note.group(3)),
-                         said.get("assumed", ""), said.get("cause", "")))
+        at, key, task, kind, minutes, _ = note.groups()
+        out.append(entry(key, at, task, kind, said["symptom"], int(minutes), said.get("assumed", ""), said.get("cause", "")))
     return out, bad
 
 
@@ -183,98 +173,14 @@ def refused(reason):
     return what, rule[:300]
 
 
-def task_at(log, ts):
-    """The task whose clock was running, for a session that does the tasks itself."""
-    running = None
-    for stamp, rest in log:
-        if shift_counts.parse_stamp(stamp) > ts:
-            break
-        m = re.match(r"task-(start|end) (\S+)", rest)
-        if m:
-            running = m.group(2) if m.group(1) == "start" else None
-    return running
-
-
-def guard_blocks(events, log):
+def guard_blocks(events):
     out = []
     for e in events:
-        if e["kind"] != "guard_block":
-            continue
-        task = (shift_counts.task_of_transcript(e["path"]) if e["by"] == "agents" else None) or task_at(log, e["ts"])
-        what, rule = refused(e["text"])
-        at = datetime.fromtimestamp(e["ts"]).strftime("%Y-%m-%d %H:%M:%S")
-        out.append(entry(at, task or "shift", DERIVED_ONLY, f"the guard refused `{what}`: {rule}"))
-    return out
-
-
-def second(ts):
-    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
-
-
-def stops(shift_window, text):
-    """The start of every stretch in which the shift stopped without a close.
-
-    The sweep of a dead shift and its resume both see the same stretch, so they
-    name the same stop. Armed again before the guard went stale and before any
-    task was started in between is a corrected call, not a stop."""
-    if shift_window.origin != "events":
-        return []
-    clocks = [int(n) for n in re.findall(r"^- \S+ \S+ task-start \S+ epoch=(\d+)", text, re.M)]
-    over = {"close": lambda s: False, "force": lambda s: False, "stale": lambda s: True,
-            "armed": lambda s: s.expired or any(s.start <= c < s.end for c in clocks)}
-    return [second(s.start) for s in shift_window.stretches if over.get(s.ended, lambda s: time.time() >= s.end)(s)]
-
-
-def derived(text, log, already, shift_window, day):
-    """The incidents the state file and the guard's events prove."""
-    opened = second(shift_window.stretches[0].start) if shift_window.stretches else day
-    stopped = stops(shift_window, text)
-    out = [entry(s, "shift", "stall", "the shift stopped before it was closed (this is when it was last opened or resumed)") for s in stopped]
-    m = re.search(r"^budget:\s*(\d+)", text, re.M)
-    budget = int(m.group(1)) if m else 120
-    started = {}
-
-    def stall(task, at, why, minutes=0):
-        """A nudge and the loss that follows it are one stall: its key is the task's clock."""
-        clocks = started.get(task) or [opened]
-        before = [s for s in clocks if at and shift_counts.parse_stamp(s) <= at]
-        return entry(before[-1] if before else clocks[0], task, "stall", "its worker stalled", minutes, detail=why)
-
-    for stamp, rest in log:
-        m = re.match(r"task-start (\S+)", rest)
-        if m:
-            started.setdefault(m.group(1), []).append(stamp)
-        m = re.match(r"task-end (\S+) parked\b\s*(.*)$", rest)
-        if m:
-            task, why = m.groups()
-            at = shift_counts.parse_stamp(stamp)
-            minutes = round((at - shift_counts.parse_stamp(started[task][-1])) / 60) if task in started else 0
-            if why.startswith("WORKER-LOST"):
-                out.append(stall(task, at, why, minutes))
-            elif why.startswith("shift-close --force"):
-                # written by the sweep it belongs to the stop above
-                if "swept" not in why:
-                    out.append(entry(stamp, task, "stall", "the shift was closed while this task was still open"))
-            elif not why.startswith("USER-STOP") and (minutes >= budget or re.search(r"budget", why, re.I)):
-                # the worker's own note says what ate the time, this one could not
-                if not any(e["kind"] == "budget" and e["task"] == task for e in already):
-                    out.append(entry(stamp, task, "budget", "parked over its budget", minutes,
-                                     detail=f"{minutes} min of {budget}: {why}"))
-    ids = [l.split("·")[0].strip() for l in section(text, "Queue") if "·" in l]
-    for line in section(text, "Decisions"):
-        m = re.search(r"recovery: *(.*)$", line)
-        if not m or (stopped and "resum" in m.group(1)):       # the resume has its entry already
-            continue
-        task = next((i for i in sorted(ids, key=len, reverse=True) if i in line), None)
-        said = shift_counts.STAMP.search(line)
-        if task:
-            out.append(stall(task, shift_counts.parse_stamp(line), m.group(1)))
-        else:
-            out.append(entry(said.group(0) if said else opened, "shift", "stall", f"recovered: {m.group(1)}"))
-    last = {l.split("·")[0].strip(): l for l in section(text, "Progress") if "·" in l}
-    cut = [task for task, l in last.items() if re.search(r"· untouched\b.*max-hours", l)]
-    if cut:
-        out.append(entry(opened, "shift", "stall", "--max-hours ended the shift before every task was started", detail=", ".join(cut)))
+        if e["kind"] == "guard_block":
+            task = shift_counts.task_of_transcript(e["path"]) if e["by"] == "agents" else None
+            what, rule = refused(e["text"])
+            out.append(entry(e["key"], f"{datetime.fromtimestamp(e['ts']):%Y-%m-%d %H:%M}", task or "shift", GUARD_BLOCK,
+                             f"the guard refused `{what}`: {rule}"))
     return out
 
 
@@ -283,18 +189,21 @@ def collect(state_path, shift_window=None, places=None):
     transcripts could not be read, so guard blocks may be missing. A caller
     that has the shift's window and transcripts already passes both."""
     with open(state_path, encoding="utf-8", errors="replace") as f:
-        text = f.read()
+        found, bad = noted(f.read(), state_path)
     if shift_window is None:
         shift_window = shift_counts.window(state_path)
         places = shift_counts.sources(shift_window)
-    # a line typed by hand can carry a time that does not exist
-    log = [(stamp, rest) for stamp, rest in shift_counts.LOG_LINE.findall(text) if shift_counts.parse_stamp(stamp) is not None]
-    found, bad = noted(text, state_path)
-    found += derived(text, log, found, shift_window, os.path.basename(state_path)[:10])
     events = shift_counts.events(places)
-    found += guard_blocks(events or [], log)
-    unique = {e["key"]: e for e in reversed(found)}         # the same note written twice in a minute is one
-    return sorted(unique.values(), key=lambda e: e["symptom"]), bad, events is not None
+    unique = {}
+    for e in found + guard_blocks(events or []):
+        unique.setdefault(e["key"], e)
+    for e in unique.values():
+        e["mark"] = f"[{session_of(state_path)[:8]}:{e['key']}]"
+    return list(unique.values()), bad, events is not None
+
+
+def session_of(state_path):
+    return shift_counts.session_of(os.path.basename(state_path)[:-len(".md")])
 
 
 def project_of(state_path):
@@ -303,15 +212,15 @@ def project_of(state_path):
 
 
 def journaled(project):
-    """The symptoms the project's journal already holds."""
+    """The marks the entries of the project's journal end with."""
     root = os.environ.get("PM_DATA_DIR") or os.path.expanduser("~/.claude/pm")
     out = set()
     try:
         with open(os.path.join(root, project, ".journal", f"{JOURNAL}.jsonl"), encoding="utf-8") as f:
             for line in f:
                 try:
-                    out.add(json.loads(line).get("symptom") or "")
-                except (ValueError, AttributeError):
+                    out.add(json.loads(line)["symptom"].split(" ")[-1])
+                except (ValueError, AttributeError, KeyError, TypeError):
                     continue
     except FileNotFoundError:
         pass
@@ -324,7 +233,7 @@ def numbers(state_path, shift_window=None, places=None):
     found, bad, complete = collect(state_path, shift_window, places)
     have = journaled(project_of(state_path))
     return {"incidents_found": len(found) + len(bad) if complete else None,
-            "incidents_written": sum(is_in(have, e) for e in found)}
+            "incidents_written": sum(e["mark"] in have for e in found)}
 
 
 def pm(*args):
@@ -334,7 +243,7 @@ def pm(*args):
 
 
 def add(project, session, e):
-    args = ["add", JOURNAL, "-p", project, f"--symptom={e['symptom']}", f"--tag={e['kind']}", f"--session={session}"]
+    args = ["add", JOURNAL, "-p", project, f"--symptom={e['symptom']} {e['mark']}", f"--tag={e['kind']}", f"--session={session}"]
     for flag, key in (("--false", "false_conclusion"), ("--cause", "cause"), ("--cost", "cost_min")):
         if e[key]:
             args.append(f"{flag}={e[key]}")
@@ -344,13 +253,12 @@ def add(project, session, e):
 def run(state_path, write, shift_window=None, places=None):
     found, bad, complete = collect(state_path, shift_window, places)
     project = project_of(state_path)
-    session = shift_counts.session_of(os.path.basename(state_path)[:-len(".md")])
     for line in bad:
         print(line)
     if not complete:
         print("the shift's transcripts were not found: guard blocks are not in this list")
     have = journaled(project)
-    todo = [e for e in found if not is_in(have, e)]
+    todo = [e for e in found if e["mark"] not in have]
     for e in found:
         print(f"{'new    ' if e in todo else 'already'}  [{e['kind']}] {e['symptom']}"
               + "".join(f" · {name}: {e[key]}" for name, key in
@@ -364,7 +272,7 @@ def run(state_path, write, shift_window=None, places=None):
         if code:
             raise OSError(said.splitlines()[0] if said else f"pm exited {code}")
         for e in todo if write else []:
-            code, said = add(project, session, e)
+            code, said = add(project, session_of(state_path), e)
             if code:
                 failed += 1
                 print(f"NOT journaled: {e['symptom']}: {said.splitlines()[0] if said else code}")
@@ -385,6 +293,9 @@ def main(argv):
             print(f"incident: {why}\n{FORM}", file=sys.stderr)
             return 1
         print(line)
+        return 0
+    if argv[:1] == ["--dead-sessions"] and len(argv) == 2:
+        print("".join(f"{line}\n" for line in dead_sessions(argv[1])), end="")
         return 0
     args = [a for a in argv if a != "--write"]
     if len(args) != 1 or args[0].startswith("-"):

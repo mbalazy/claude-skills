@@ -33,8 +33,9 @@ still answer most of it.
 Then `python3 <solo>/scripts/runlog.py --show 10`: the shift's
 row says `incidents <found> journaled <written>`. Found above written = a
 malformed note, a failed write or no `solo` journal (`incidents.py
-<state-file>`, next to it, names which). 0 found in a shift with a parked or
-very long task = nobody noted anything, itself a finding.
+<state-file>`, next to it, names which). Only notes and guard blocks are
+counted: lost, parked, untouched or resumes in the row with 0 found = nobody
+noted what happened, itself a finding.
 
 ## Step 2: Four questions, in this order
 

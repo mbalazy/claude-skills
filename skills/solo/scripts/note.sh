@@ -6,15 +6,18 @@
 # usage: note.sh <state-file> <text...>
 #        note.sh <state-file> task-start <task-id>
 #        note.sh <state-file> task-end <task-id> <done|parked> <detail...>
+#        note.sh <state-file> dead-sessions     (shift-open.sh, shift-close.sh --stale)
 #        note.sh <state-file> incident <task-id> <kind> <minutes lost> <<'EOF'
 #        symptom: what it looked like before you knew the cause
 #        assumed: what you wrongly concluded (optional line)
 #        cause: the verified cause (optional line)
 #        EOF
 #
-# An incident is written the moment it happens; the close turns these lines
-# into journal entries. incidents.py holds the format and the kinds, and a call
-# that does not fit is refused here, while its author can still fix it.
+# An incident is written the moment it happens and gets its id here; the close
+# turns these lines into journal entries. `dead-sessions` writes one for each
+# session of the shift that stopped without a close and has none yet.
+# incidents.py holds the format and the kinds, and a call that does not fit is
+# refused here, while its author can still fix it.
 # Its text comes on standard input: as shell arguments an apostrophe moved words
 # into the wrong field, and a backtick ran.
 #
@@ -33,12 +36,17 @@ case "${1:-}" in
     echo "  (as one argument the epoch stamp is not written and tick.sh has no clock)" >&2
     exit 1 ;;
 esac
-if [ "${1:-}" = "incident" ]; then
-  shift
-  LINE=$("$(dirname "$0")/incidents.py" --format "$@") || exit 1
-  set -- "$LINE"
-fi
 TS=$(date '+%Y-%m-%d %H:%M')
+case "${1:-}" in
+  incident)
+    shift
+    LINE=$("$(dirname "$0")/incidents.py" --format "$@") || exit 1
+    set -- "$LINE" ;;
+  dead-sessions)
+    LINE=$("$(dirname "$0")/incidents.py" --dead-sessions "$STATE") || exit 1
+    [ -n "$LINE" ] || exit 0
+    set -- "${LINE//$'\n'/$'\n'- $TS }" ;;
+esac
 # state.py rewrites the whole file; without this lock an append that lands
 # between its read and its replace is lost (two writers: the session that runs
 # the queue and its worker).

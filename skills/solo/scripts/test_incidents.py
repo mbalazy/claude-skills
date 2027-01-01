@@ -52,9 +52,10 @@ class Journal(Base):
             return json.loads(f.readlines()[-1])
 
 
-TWO = ['10:30 incident vega-1 hang 20 min {"symptom": "the build hung at 0 % CPU", "assumed": "the code loops", "cause": "a full disk"}',
-       '11:30 incident vega-2 false-pass 5 min {"symptom": "the screen was blank"}']
-STOPPED = "shift: the shift stopped before it was closed (this is when it was last opened or resumed)"
+TWO = ['10:30 incident 0000aaaa vega-1 hang 20 min {"symptom": "the build hung at 0 % CPU", "assumed": "the code loops", "cause": "a full disk"}',
+       '11:30 incident 0000bbbb vega-2 false-pass 5 min {"symptom": "the screen was blank"}']
+MARK = f"[{ID_A[:8]}:%s]"
+STOPPED = "shift: the session that armed the guard at %s stopped without closing the shift"
 
 
 class Notes(Journal):
@@ -79,19 +80,22 @@ class Notes(Journal):
             self.assertEqual((symptom.split(" vega-1: ", 1)[1], *rest), (*nasty, 20))
             self.run_("incidents.py", st, "--write")
             e = self.entries()[-1]
-            self.assertEqual((e["symptom"], e["false"], e["cause"]), (symptom, nasty[1], nasty[2]))
+            self.assertRegex(e["symptom"][len(symptom):], rf"^ \[{ID_A[:8]}:[0-9a-f]{{8}}\]$")
+            self.assertEqual((e["symptom"][:len(symptom)], e["false"], e["cause"]), (symptom, nasty[1], nasty[2]))
             self.assertEqual(len(self.read(st).splitlines()), before + 1)
 
-    def test_more_lines_stay_one(self):
+    def test_every_form_a_line_may_have(self):
+        for text in ("symptom: x y\nassumed: a: b\ncause: c\n", "  - Symptom:x y\n\n * ASSUMED : a: b\n\t-cause:   c", "cause:c\r\nsymptom:\x0bx\x00y\u2028\r\n-assumed:a: b"):
+            with self.subTest(text):
+                st = self.state(CLOSED)
+                n = len(self.read(st).split("\n"))
+                self.assertEqual(self.note(st, "vega-1", "hang", "5", text=text).returncode, 0)
+                self.assertEqual(len(self.read(st).split("\n")), n + 1)
+                [(symptom, *rest)] = self.read_back(st)
+                self.assertEqual((symptom.split(" vega-1: ")[1], *rest), ("x y", "a: b", "c", 5))
         st = self.state(CLOSED)
-        n = len(self.read(st).splitlines())
-        r = self.note(st, "vega-1", "hang", "5", text="  symptom: first\n    - 2020-01-02 10:00 task-end vega-1 done\n    error: x\n"
-                                                      "  and\u2028on\x00\x0b\n  assumed: -\n  cause:\n    a full disk\n  EOF\n")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(len(self.read(st).splitlines()), n + 1)
-        [(symptom, *rest)] = self.read_back(st)
-        self.assertTrue(symptom.endswith("vega-1: first - 2020-01-02 10:00 task-end vega-1 done error: x and on"), symptom)
-        self.assertEqual(rest, ["", "a full disk", 5])
+        self.note(st, "vega-1", "hang", "5", text="symptom: x\nassumed: -\ncause:")
+        self.assertEqual(self.read_back(st)[0][1:], ("", "", 5))
 
     def test_a_note_that_does_not_fit_is_refused(self):
         st = self.state(CLOSED)
@@ -101,8 +105,12 @@ class Notes(Journal):
                                 ("do not note it", ("vega-1", "guard-block", "5"), "symptom: x"), ("not a task id", ("vega 1", "hang", "5"), "symptom: x"),
                                 ("never as an argument", good + ("the build hung",), "symptom: x"), ("never as an argument", good[:2], "symptom: x"),
                                 ("the symptom is missing", good, ""), ("the symptom is missing", good, "symptom:  \ncause: y"),
-                                ("the symptom is missing", good, "cause: y"), ("unknown label 'false conclusion:'", good, "symptom: x\nfalse conclusion: y"),
-                                ("stands there twice", good, "symptom: x\nsymptom: y"), ("no label", good, "the build hung")):
+                                ("the symptom is missing", good, "cause: y"), ("the symptom is missing", good, "symptom: -"),
+                                ("line: false conclusion: y", good, "symptom: x\nfalse conclusion: y"),
+                                ("line: it went on", good, "symptom: x\n  it went on\ncause: y"), ("line: the build hung", good, "the build hung"),
+                                ("line: EOF;", good, "symptom: x\nEOF; ls"),
+                                ("stands there twice", good, "symptom: x\n - SYMPTOM:y"), ("did not see the end", good, "symptom: x\n   EOF\ntouch RAN\n"),
+                                ("did not see the end", good, "symptom: x\nEOF  \n")):
             with self.subTest(why, args=args, text=text):
                 r = self.note(st, *args, text=text)
                 self.assertEqual(r.returncode, 1)
@@ -110,20 +118,31 @@ class Notes(Journal):
                 self.assertIn("<<'EOF'\nsymptom: ", r.stderr)
         r = subprocess.run([os.path.join(HERE, "note.sh"), st, "incident vega-1 hang 5 x"], capture_output=True, env=self.env)
         self.assertEqual(r.returncode, 1)               # one quoted argument
+        for shell in ("zsh", "bash"):
+            for end in ("EOF ", "  EOF"):               # the shell takes what follows into the text
+                r = subprocess.run([shell, "-c", f"'{HERE}/note.sh' '{st}' incident vega-1 hang 20 <<'EOF'\nsymptom: x\n{end}\ntouch RAN\n"],
+                                   capture_output=True, text=True, env=self.env, cwd=self.home)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("what followed it did not run", r.stderr)
         self.assertEqual(self.read(st), before)
 
     def test_every_prompt_shows_the_form_that_works(self):
-        skill = os.path.join(HERE, "..")
-        for name in ("prompts/task.md", "prompts/report.md", "prompts/loop.md", "prompts/acceptance.md", "agents/solo-worker.md"):
-            text = " ".join(self.read(os.path.join(skill, name)).split())
-            self.assertRegex(text, r"note\.sh <state> incident <id> (<kind>|false-pass) <minutes lost> <<'EOF'", name)
-            self.assertNotRegex(text, r"incident <id> \S+ <minutes( lost)?> '")
-        call = re.search(r"(?s)```\n(scripts/note\.sh <state> incident.*?\nEOF\n)```", self.read(os.path.join(skill, "prompts/task.md"))).group(1)
-        st = self.state(CLOSED)
-        call = call.replace("scripts/", HERE + "/").replace("<state>", st).replace("<id> <kind> <minutes lost>", "vega-1 hang 5")
-        r = subprocess.run(["zsh", "-c", call], capture_output=True, text=True, env=self.env)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("the app didn't start, `npm run dev` printed nothing", self.read_back(st)[0][0])
+        skill, shown = os.path.join(HERE, ".."), []
+        for folder in ("prompts", "agents", "templates", "."):
+            for name in sorted(os.listdir(os.path.join(skill, folder))):
+                if name.endswith(".md"):
+                    text = self.read(os.path.join(skill, folder, name))
+                    calls = re.findall(r"(?ms)^```\n(scripts/note\.sh <state> incident.*?\nEOF\n)```$", text)
+                    self.assertEqual(text.count("<<'EOF'"), len(calls), f"{name}: an incident call that is not a block at the left margin")
+                    shown += [(name, c) for c in calls]
+        self.assertEqual([name for name, _ in shown], ["acceptance.md", "loop.md", "report.md", "task.md"])
+        for name, call in shown:
+            with self.subTest(name):
+                st = self.state(CLOSED)
+                call = call.replace("scripts/", HERE + "/").replace("<state>", st).replace("<id>", "vega-1").replace("<kind>", "hang").replace("<minutes lost>", "5", 1)
+                r = subprocess.run(["zsh", "-c", call], capture_output=True, text=True, env=self.env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(len(self.read_back(st)), 1)
 
 
 class Write(Journal):
@@ -135,9 +154,9 @@ class Write(Journal):
         r = self.run_("incidents.py", st, "--write")
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertEqual(self.entries(), [
-            {"symptom": f"{DAY} 10:30 vega-1: the build hung at 0 % CPU", "tag": "hang", "session": ID_A,
+            {"symptom": f"{DAY} 10:30 vega-1: the build hung at 0 % CPU {MARK % '0000aaaa'}", "tag": "hang", "session": ID_A,
              "false": "the code loops", "cause": "a full disk", "cost": "20"},
-            {"symptom": f"{DAY} 11:30 vega-2: the screen was blank", "tag": "false-pass", "session": ID_A, "cost": "5"}])
+            {"symptom": f"{DAY} 11:30 vega-2: the screen was blank {MARK % '0000bbbb'}", "tag": "false-pass", "session": ID_A, "cost": "5"}])
         again = self.run_("incidents.py", st, "--write")
         self.assertIn("2 already in the journal, 0 written", again.stdout)
         self.assertEqual(len(self.entries()), 2)
@@ -152,14 +171,15 @@ class Write(Journal):
         self.assertEqual(sorted(e["tag"] for e in self.entries()), ["false-pass", "hang"])
 
     def test_malformed_is_reported_with_its_line(self):
-        st = self.state(CLOSED, log=TWO[:1] + ["10:40 incident: the sim died", '10:41 incident vega-1 oops 3 min {"symptom": "x"}',
-                                               "10:42 an incident mentioned in passing"])
+        st = self.state(CLOSED, log=TWO[:1] + ["10:40 incident: the sim died", '10:41 incident 0000cccc vega-1 oops 3 min {"symptom": "x"}',
+                                               "10:42 an incident mentioned in passing",
+                                               '10:43 incident vega-1 hang 3 min {"symptom": "typed by hand, no id"}'])
         r = self.run_("incidents.py", st, "--write")
         with open(st, encoding="utf-8") as f:
             n = next(i for i, l in enumerate(f, 1) if "the sim died" in l)
         self.assertIn(f"{st}:{n}: malformed incident", r.stdout)
         self.assertIn(f"{st}:{n + 1}: malformed incident (unknown kind 'oops')", r.stdout)
-        self.assertIn("3 found, 2 malformed", r.stdout)
+        self.assertIn("4 found, 3 malformed", r.stdout)
         self.assertEqual((r.returncode, len(self.entries())), (1, 1))
 
     def test_no_journal_declared(self):
@@ -170,20 +190,21 @@ class Write(Journal):
         self.assertEqual(self.entries("lyra"), [])
 
 
-class Derived(Journal):
-    def found(self, state):
-        return [(e["kind"], e["symptom"][len(DAY) + 1:]) for e in incidents.collect(state)[0]]
-
-    def test_guard_block_names_the_class_not_the_command(self):
+class GuardBlocks(Journal):
+    def test_a_block_names_the_class_not_the_command(self):
         secret = REFUSED.replace("`git push`", "`TOKEN=abc git push https://x.example/private`")
         st = self.state(CLOSED, log=["10:00 task-start vega-1 epoch=1", "10:20 task-end vega-1 done ok"])
-        self.transcript([result("10:10:07", secret), result("10:30", secret)])
-        worker = self.transcript([result("11:00", secret)], agent="aw-vega-2-x")
+        self.transcript([result("10:10:07", secret, call="toolu_a"), result("10:10:07", secret, call="toolu_b")])     # two in one second
+        worker = self.transcript([result("11:00", secret, call="toolu_c"), result("10:10:07", secret, call="toolu_a")], agent="aw-vega-2-x")
         self.write(worker[:-len(".jsonl")] + ".meta.json", json.dumps({"name": "w-vega-2"}))
-        self.run_("incidents.py", st, "--write")
+        self.event("armed", "10:00", st)
+        self.event("off", "12:00", st)
+        for zone in ({}, {"TZ": "Asia/Tokyo"}, {"TZ": "America/New_York"}):
+            self.run_("incidents.py", st, "--write", **zone)
         rule = "the guard refused `git push`: git push is off for this shift"
         self.assertEqual([e["symptom"] for e in self.entries()], [
-            f"{DAY} 10:10:07 vega-1: {rule}", f"{DAY} 10:30:00 shift: {rule}", f"{DAY} 11:00:00 vega-2: {rule}"])
+            f"{DAY} 10:10 shift: {rule} {MARK % 'toolu_a'}", f"{DAY} 10:10 shift: {rule} {MARK % 'toolu_b'}",
+            f"{DAY} 11:00 vega-2: {rule} {MARK % 'toolu_c'}"])
         self.assertEqual({e["tag"] for e in self.entries()}, {"guard-block"})
 
     def test_command_classes(self):
@@ -204,39 +225,13 @@ class Derived(Journal):
                 self.assertEqual(incidents.refused(guard.check_bash(command, flags))[0], want)
         self.assertEqual(incidents.refused("any rule: `bash -c 'git push acme main'`")[0], "bash")
 
-    def test_budget(self):
-        log = ["10:00 task-start vega-1 epoch=1", "12:05 task-end vega-1 parked gate still red",
-               "12:05 task-start vega-2 epoch=1", "12:10 task-end vega-2 parked no credentials"]
-        st = self.state(CLOSED, log=log)
-        self.assertEqual(self.found(st), [("budget", "12:05 vega-1: parked over its budget · 125 min of 120: gate still red")])
-        st = self.state(CLOSED, log=log + ['11:59 incident vega-1 budget 60 min {"symptom": "two cold builds"}'])
-        self.assertEqual(self.found(st), [("budget", "11:59 vega-1: two cold builds")])     # the note says more
-
-    def test_lost_recovered_resumed(self):
+    def test_prose_is_not_evidence(self):
         st = self.state(CLOSED, queue=("vega-1", "vega-2"), log=[
-            f"10:00 task-start vega-1 epoch={epoch_of('10:00')}", "10:40 task-end vega-1 parked WORKER-LOST no answer",
-            f"11:01 resume: {ID_A} picked up the shift"])
-        for clock in ("10:00", "11:00"):
-            self.event("armed", clock, st)
-        self.event("off", "12:00", st)
-        with open(st, encoding="utf-8") as f:
-            text = f.read()
-        self.write(st, text.replace("## Log", "## Decisions\n- recovery: vega-1 nudged once\n- vega-2: recovery: nudged, came back\n"
-                                              "- recovery: session killed, resumed\n\n## Log"))
-        self.assertEqual(self.found(st), [
-            ("stall", "10:00 vega-1: its worker stalled · WORKER-LOST no answer"),
-            ("stall", f"10:00:00 {STOPPED}"),
-            ("stall", "10:00:00 vega-2: its worker stalled · nudged, came back")])
-
-    def test_early_end_and_forced_close(self):
-        st = self.state(CLOSED, log=["11:50 task-start vega-1 epoch=1", "12:00 task-end vega-1 parked shift-close --force"])
-        with open(st, encoding="utf-8") as f:
-            text = f.read()
-        self.write(st, text.replace("## Progress\n", "## Progress\n- vega-2 · untouched: max-hours\nvega-3 · untouched: max-hours\n"
-                                                     "vega-4 · untouched: removed by the user\n"))
-        self.assertEqual(self.found(st), [
-            ("stall", "10:00:00 shift: --max-hours ended the shift before every task was started · vega-2, vega-3"),
-            ("stall", "12:00 vega-1: the shift was closed while this task was still open")])
+            f"10:00 task-start vega-1 epoch={epoch_of('10:00')}", "12:05 task-end vega-1 parked WORKER-LOST over the budget",
+            f"11:01 resume: {ID_A} picked up the shift", "12:05 task-start vega-3 epoch=1", "12:06 task-end vega-3 parked shift-close --force"])
+        self.write(st, self.read(st).replace("## Progress\n", "## Progress\nvega-2 · untouched: max-hours\n")
+                   .replace("## Log", "## Decisions\n- recovery: vega-1 nudged once, resumed\n\n## Log"))
+        self.assertEqual(incidents.collect(st), ([], [], True))
 
 
 class Close(Journal):
@@ -258,7 +253,7 @@ class Close(Journal):
             f.write(f"- {now} resume: {ID_B} picked up the shift\n")
         self.transcript([], sid=ID_B)
         self.close(st, sid=ID_B)
-        self.assertEqual([e["tag"] for e in self.entries()], ["hang", "false-pass"])      # no task had started: nothing stopped
+        self.assertEqual([e["tag"] for e in self.entries()], ["hang", "false-pass"])
         self.assertEqual({e["session"] for e in self.entries()}, {ID_A})
 
     def test_truly_none_is_zero_and_unknown_is_null(self):
@@ -282,88 +277,91 @@ class Close(Journal):
             self.assertFalse(os.path.exists(os.path.join(self.solo, f"{ID_A}.active")))
             self.assertEqual((self.row()["incidents_found"], self.row()["incidents_written"]), (2, 0))
 
-    def test_a_dead_shift_swept_later(self):
-        st = self.state("open 2020-01-01 10:00", log=TWO[:1])
-        self.event("armed", int(time.time()) - 7 * 3600, st)
-        self.close(st, "--stale", started=1)
-        self.assertCountEqual([e["symptom"].split(": ", 1)[1] for e in self.entries()],
-                         [STOPPED.split(": ", 1)[1], "the build hung at 0 % CPU"])
 
-
-class OneEventOneEntry(Journal):
+class DeadSession(Journal):
+    """A session that stopped without a close is one incident, whoever notes it and however often."""
     def setUp(self):
         super().setUp()
         self.transcript([], sid=ID_B)
 
-    def died(self, hours_ago):
-        """A shift armed that long ago, with one task started in it: (state file, its stop)."""
+    def died(self, hours_ago, log=()):
         armed = int(time.time()) - int(hours_ago * 3600)
-        st = self.state("open 2020-01-01 10:00", log=[f"10:00 task-start vega-1 epoch={armed + 60}"])
+        st = self.state("open 2020-01-01 10:00", log=log)
         self.write(os.path.join(self.solo, "events.jsonl"), "")
         self.write(os.path.join(self.pm, "vega", ".journal", "solo.jsonl"), "")
         self.event("armed", armed, st)
-        return st, f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(armed))} {STOPPED}"
+        return st, self.stop(armed)
 
-    def resume(self, st, sid, by_hand=True):
-        self.assertEqual(self.sh("shift-open.sh", "--project", "vega", "--shift", sid, "--state", st).returncode, 0)
-        if by_hand:
-            self.sh("note.sh", st, f"resume: {sid} picked up the shift")
+    def stop(self, armed):
+        return STOPPED % time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(armed)) + " " + MARK % f"{armed:08x}"
+
+    def stops(self):
+        return [s[len(DAY) + 7:] for s in self.symptoms()]
+
+    def resume(self, st, sid, **env):
+        r = subprocess.run([os.path.join(HERE, "shift-open.sh"), "--project", "vega", "--shift", sid, "--state", st],
+                           capture_output=True, text=True, env=dict(self.env, **env))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.sh("note.sh", st, f"resume: {sid} picked up the shift")
 
     def test_one_death(self):
         for hours_ago, swept in ((7, True), (7, False), (1, False)):
-            for by_hand in (True, False):
+            for log in ((), ["10:00 task-start vega-1 epoch=1"]):
                 for sid in (ID_A, ID_B):
-                    with self.subTest(hours_ago=hours_ago, swept=swept, by_hand=by_hand, sid=sid):
-                        st, stopped = self.died(hours_ago)
+                    with self.subTest(hours_ago=hours_ago, swept=swept, log=log, sid=sid):
+                        st, stop = self.died(hours_ago, log)
                         if swept:
                             self.close(st, "--stale", started=1)
-                            self.assertEqual(self.symptoms(), [stopped])
-                        self.resume(st, sid, by_hand)
-                        self.run_("incidents.py", st, "--write")
-                        self.assertEqual(self.symptoms(), [stopped])
+                            self.assertEqual(self.stops(), [stop])
+                            self.assertEqual((self.row()["incidents_found"], self.row()["incidents_written"]), (1, 1))
+                        self.resume(st, sid, TZ="Asia/Tokyo")
+                        self.sh("note.sh", st, "task-start", "vega-1")            # the clock of the task starts again
                         self.sh("note.sh", st, "task-end", "vega-1", "done", "ok")
                         self.sh("shift-close.sh", sid)
-                        self.assertEqual(self.symptoms(), [stopped])
+                        self.run_("incidents.py", st, "--write")
+                        self.assertEqual(len(self.stops()), 1)
+                        self.assertTrue(self.stops()[0].endswith(stop[-19:]))
+                        self.assertEqual(self.read(st).count("stopped without closing"), 1)
                         self.assertEqual((self.row()["incidents_found"], self.row()["incidents_written"]), (1, 1))
 
-    def test_two_deaths(self):
-        st, first = self.died(20)
-        self.event("off", int(time.time()) - 12 * 3600, st, how="stale")
-        second = int(time.time()) - 10 * 3600
+    def test_two_deaths_inside_one_task(self):
+        st, first = self.died(9, log=["10:00 task-start vega-1 epoch=1"])
+        second = int(time.time()) - 2 * 3600
         self.event("armed", second, st, ID_B)
-        self.close(st, "--stale", sid=ID_B, started=1)
-        self.resume(st, ID_A)
+        self.resume(st, ID_A)                                   # both found at once: two lines
+        self.sh("note.sh", st, "task-end", "vega-1", "done", "ok")
         self.sh("shift-close.sh", ID_A)
-        self.assertEqual(self.symptoms(), [first, f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(second))} {STOPPED}"])
+        self.assertEqual(self.stops(), [first, self.stop(second)])
+        self.assertTrue(all(l.startswith("- 20") for l in self.read(st).split("## Log\n")[1].splitlines() if "stopped without" in l))
 
-    def test_dead_before_any_task_and_never_swept(self):
-        st = self.state(CLOSED)
-        self.event("armed", "2020-01-01 10:00", st)
-        self.event("armed", "10:00", st)
-        self.event("off", "12:00", st)
-        self.assertEqual([e["symptom"] for e in incidents.collect(st)[0]], [f"2020-01-01 10:00:00 {STOPPED}"])
+    def test_two_resumes_racing_write_one_entry(self):
+        st, stop = self.died(3)
+        self.event("armed", int(time.time()) - 60, st, ID_B)
+        line = subprocess.run([os.path.join(HERE, "incidents.py"), "--dead-sessions", st], capture_output=True, text=True, env=self.env).stdout.strip()
+        with open(st, "a", encoding="utf-8") as f:
+            f.write(f"- {DAY} 10:00 {line}\n- {DAY} 10:01 {line}\n")
+        self.event("off", int(time.time()), st, ID_B)
+        self.run_("incidents.py", st, "--write")
+        self.assertEqual(self.stops(), [stop])
+        self.assertEqual(incidents.numbers(st), {"incidents_found": 1, "incidents_written": 1})
 
-    def test_not_a_stop(self):
-        # armed again at once to correct a flag; then past the guard's own limit, but closed by its session
-        st = self.state(CLOSED, log=[f"10:03 task-start vega-1 epoch={epoch_of('10:03')}", "17:00 task-end vega-1 done ok"])
-        self.event("armed", "10:00", st)
-        self.event("armed", "10:02", st)
-        self.event("off", "17:00", st)
-        self.assertEqual(incidents.collect(st)[0], [])
+    def test_counts_that_are_unknown_hide_no_death(self):
+        st, stop = self.died(3)
+        self.write(os.path.join(self.solo, "events.jsonl"), "")
+        armed = int(time.time()) - 3600
+        self.event("armed", armed, st, open="late")
+        self.resume(st, ID_B)
+        self.sh("shift-close.sh", ID_B)
+        self.assertEqual(self.stops(), [self.stop(armed)])
+        self.assertEqual((self.row()["shift_window"], self.row()["incidents_found"], self.row()["incidents_written"]), (None, None, 1))
 
-    def test_details_that_change_add_nothing(self):
-        self.st = self.state(CLOSED, log=["10:00 task-start vega-1 epoch=1"])
-        with open(self.st, encoding="utf-8") as f:
-            text = f.read()
-        progress = "vega-2 · untouched: max-hours\nvega-3 · untouched: max-hours\n"
-        for more, decision, want in (("", "- recovery: vega-1 nudged once", "vega-2, vega-3"),
-                                     ("vega-2 · done · b@1\nvega-3 · untouched: max-hours\n", "- recovery: vega-1 nudged once\n- recovery: vega-1 nudged twice", "vega-3")):
-            self.write(self.st, text.replace("## Progress\n", f"## Progress\n{progress}{more}\n## Decisions\n{decision}\n")
-                       + ("" if not more else f"- {DAY} 11:00 task-end vega-1 parked WORKER-LOST no answer\n"))
-            self.assertIn(f"before every task was started · {want}\n", self.run_("incidents.py", self.st, "--write").stdout)
-            self.assertEqual(self.symptoms(), [
-                f"{DAY} 10:00 vega-1: its worker stalled · vega-1 nudged once",
-                f"{DAY} 10:00:00 shift: --max-hours ended the shift before every task was started · vega-2, vega-3"])
+    def test_a_closed_stretch_is_no_death(self):
+        for how, hours in (("close", 1), ("force", 1), ("close", 9)):
+            st, _ = self.died(hours)
+            self.event("off", int(time.time()) - 5, st, how=how)
+            self.resume(st, ID_B)
+            self.sh("shift-close.sh", ID_B)
+            self.assertEqual(self.stops(), [])
 
 
 class Trace(Journal):

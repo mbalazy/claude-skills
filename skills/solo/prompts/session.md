@@ -134,7 +134,8 @@ wall (a session that stalls until the limit resets) is the expected reason to
 resume; treat the state file as authoritative and the conversation as gone.
 A resume runs under a NEW session id: run `scripts/launch-check.sh` again,
 open a marker for THIS id (`shift-open.sh` with the same flags and
-`--state` the existing file - `tick.sh` finds the marker by that path),
+`--state` the existing file - `tick.sh` finds the marker by that path; it
+also notes the session that died, so you do not),
 attach this id too (`pm_update_task sessions` on the tracker and the
 current task), and `note.sh <state> resume: <new id> picked up the shift`.
 The old session's marker is closed by `shift-close.sh <old-id>` at once if

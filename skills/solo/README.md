@@ -80,8 +80,9 @@ those events do not add up the numbers are unknown (`?`), never partial. Tests:
 `python3 scripts/test_guard.py`, `test_report_back.py`, `test_shift_counts.py`,
 `test_incidents.py`, and `test_docs.py`, which holds the markdown of the three
 solo skills to the files, options and sizes it names: run it after every edit of
-a prompt. `scripts/incidents.py` turns what went wrong in a shift into
-entries of the project's `solo` journal at the close.
+a prompt. At the close `scripts/incidents.py` turns what was noted during the
+shift, and each call the guard refused, into entries of the project's `solo`
+journal.
 
 When a `/solo <queue>` shift ends it messages the Claude Code session that prepared the queue
 with `solo-prep`, and that session does the acceptance
