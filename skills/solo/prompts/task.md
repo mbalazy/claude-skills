@@ -46,9 +46,8 @@ header, step 11 does not apply, and after step 10 you take the next id.
    the existing code makes cheapest to change), record it as `ASSUMPTION:
    default = X, EXCLUDED: Y because ...` in `record.md` (step 8) and in
    `Przed PR-em:`,
-   and continue - the same rule `prompts/intake.md` applies when it derives
-   criteria. Ten minutes of certainty beat an hour of guessing; a night lost
-   to a question nobody can answer is worse than either.
+   and continue: a night lost to a question nobody can answer is worse than
+   either reading.
 
 **Three rules about the tools, for the whole task:**
 
@@ -198,8 +197,7 @@ proof is run against.
 
 **The fast gate never replaces the full one.** A single-package filter in
 step 4 belongs to the build loop; step 5 runs the project's full command on
-the whole branch before the reviewer. On vega-247 the lint error in
-`packages/ui` showed up only on the full run.
+the whole branch before the reviewer.
 
 ## 6. Runtime pass (when step 1 said so)
 
@@ -260,10 +258,20 @@ round buys nothing.
 
 ## 8. Record
 
-- **Brief** (overwrite): the four plain-words lines first, exactly as the
-  report will carry them - `Bug:` / `Stan:` / `Sprawdzone:` / `Przed PR-em:`
-  (format in `prompts/report.md`) - then at most two sentences of technical
-  end state (branch, head sha, gate numbers).
+- **Brief** (overwrite): these four lines first, as the report will carry them,
+  then at most two sentences of technical end state (branch, head sha, gate
+  numbers). Plain words, no numbers, paths or names from the code in the four.
+  Labels and verdicts verbatim: pm's cockpit parses them, in Polish on purpose.
+  - `Bug:` what the user runs into (a feature: could not do before), one sentence
+  - `Stan:` **naprawione** / **częściowo** / **nie naprawione** (a feature:
+    **zrobione** / **częściowo** / **nie zrobione**), then one sentence: what now
+    happens on that screen. "Częściowo" names what still misbehaves, and is the
+    most a task with a missing review gets
+  - `Sprawdzone:` one sentence: where and how, and whether it was the reporter's
+    own scenario or a stand-in (then: what the human can do to close the gap);
+    runtime off or rig down: that, and why
+  - `Przed PR-em:` what still stands between the branch and a PR, each with its
+    reason, the criteria solo derived among them, or "nic"
 - **`record.md`** in `~/.claude/pm/<slug>/.shift/evidence/<task-id>/`, filled
   as you go: the checkpoints and their commits, the gate numbers, the
   `OBSERVED:` lines and runtime verdicts with evidence paths, the reviewer's
@@ -278,10 +286,8 @@ round buys nothing.
 - **Links**: `branch` already set; `pr` when `--pr` opened one; when this task
   has screenshots in the user's folder, `screenshots: <the shots: folder>`, and
   `record.md` lists their file names.
-- **State file**: `scripts/state.py <file> append <Section> <text>` for the
-  sections, `scripts/note.sh <file> <text>` for the Log - nothing else writes
-  to that file, and `task-start` / `task-end` are separate arguments,
-  never one quoted string.
+- **State file**: `scripts/state.py <file> append <Section> <text>`, and
+  `scripts/note.sh` with `task-start` / `task-end` as arguments of their own.
 
 ## 9. Status and delivery
 
