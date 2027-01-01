@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""runlog.py <state-file> <shift-id>   append one line about a closed shift to ~/.claude/solo/runs.jsonl
-runlog.py --show [N]                  print the last N lines as a table
+"""runlog.py <state-file> <shift-id>          append one line about a closed shift to ~/.claude/solo/runs.jsonl
+runlog.py --close <state-file> <shift-id>  the same after the rest of the close: the shift's numbers
+                                           into the state file, its incidents into the journal
+runlog.py --show [N]                       print the last N lines as a table
 
-The line is derived from the state file and the session's transcripts, never
-from what a model remembers, so the record of how the coordinator + workers shape
-behaves accumulates without anyone writing it. Compactions and guard blocks are
-shift_counts.py's numbers, null when they cannot be known, and the token totals
-cover the same window and sessions; `source` is the header line shift-open.sh
-wrote; incidents_found / incidents_written are incidents.py's (found, and of
-those in the project's journal). shift-close.sh calls it after the journaling;
-a failure here never fails the close.
+The line is derived from the state file, the guard's events and the session's
+transcripts, never from what a model remembers, so the record of how the
+coordinator + workers shape behaves accumulates without anyone writing it.
+Compactions, guard blocks and the token totals are shift_counts.py's, over one
+window; shift_window says where that came from (events | legacy). `source` is
+the header line shift-open.sh wrote; incidents_found / incidents_written are
+incidents.py's (found, and of those in the project's journal). What could not
+be computed is null, and the line is written all the same.
 
---show prints both numbers as <coordinator>+<agents>. Lines are only ever
-appended: one written before a field existed shows "?" there. SOLO_DIR
-overrides ~/.claude/solo."""
-import json, os, re, sys, time
+--show prints both numbers as <coordinator>+<agents> and "?" for what is not
+known or was not recorded yet when the line was written. Lines are only ever
+appended. SOLO_DIR overrides ~/.claude/solo."""
+import json, os, re, subprocess, sys, time
 
 import incidents
 import shift_counts
@@ -34,16 +36,24 @@ def section(text, name):
     return [l.strip() for l in (m.group(1) if m else "").splitlines() if l.strip().startswith("-")]
 
 
-def incident_numbers(state, shift):
+STATE_KEYS = ("project", "repo", "runtime", "mode", "window", "flags", "source", "tasks", "done", "parked", "untouched",
+              "workers_started", "shape", "resumes", "worker_lost", "review_missing", "user_stop", "recoveries",
+              "first_log", "last_log")
+TOKEN_KEYS = ("coordinator", "agents", "workers_weighted_k", "other_agents_weighted_k", "worker_peak_ctx_k")
+
+
+def attempt(what, otherwise, do, *args):
+    """One part that cannot be computed must not cost the shift the others."""
     try:
-        return incidents.numbers(state, shift)
-    except Exception as e:              # a bad incident must not cost the shift its whole line
-        print(f"incidents not counted: {e!r}", file=sys.stderr)
-        return {"incidents_found": None, "incidents_written": None}
+        return do(*args)
+    except Exception as e:
+        print(f"{what}: not computed: {e!r}", file=sys.stderr)
+        return otherwise
 
 
-def record(state, shift):
-    text = open(state, encoding="utf-8").read()
+def from_state(state):
+    with open(state, encoding="utf-8", errors="replace") as f:
+        text = f.read()
     head = text.split("## Queue")[0]
     field = lambda k: (re.search(rf"(?m)^{k}:[ \t]*(.*)$", head) or [None, ""])[1].strip()
     first = lambda k: (re.search(rf"{k}:\s*([^·\n]+)", head) or [None, ""])[1].strip()
@@ -60,9 +70,7 @@ def record(state, shift):
     log = section(text, "Log")
     workers = [l for l in log if re.search(r"\d\d:\d\d worker ", l)] or section(text, "Workers")
     resumes = [l for l in log if " resume: " in l]
-    places = shift_counts.sources(state)
-    rec = {
-        "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "shift": shift,
+    return {
         "project": first("project"), "repo": first("repo"),
         "runtime": first("runtime"), "mode": (field("mode").split() or [""])[0], "window": field("window"),
         "flags": field("flags"), "source": state_file.source_of(text.splitlines()),
@@ -77,23 +85,51 @@ def record(state, shift):
         "review_missing": sum("task-end" in l and "REVIEW-MISSING" in l for l in log),
         "user_stop": sum("task-end" in l and "USER-STOP" in l for l in log),
         "recoveries": sum("recover" in l.lower() for l in section(text, "Decisions")),
-        **shift_counts.totals(shift_counts.events(places)), **incident_numbers(state, shift),
         "first_log": log[0][2:18] if log else "", "last_log": log[-1][2:18] if log else "",
-        "state": state,
     }
-    if places:
-        calls = shift_counts.api_calls(places)
-        rec["coordinator"] = usage([c for c in calls if c["by"] == "coordinator"])
-        agents = {}
-        for c in calls:
-            if c["by"] == "agents":
-                agents.setdefault(c["path"], []).append(c)
-        us = [(os.path.basename(path), usage(own)) for path, own in agents.items()]
-        rec["agents"] = len(us)
-        rec["workers_weighted_k"] = sum(u["weighted_k"] for n, u in us if "-aw-" in n)
-        rec["other_agents_weighted_k"] = sum(u["weighted_k"] for n, u in us if "-aw-" not in n)
-        rec["worker_peak_ctx_k"] = max([u["peak_ctx_k"] for n, u in us if "-aw-" in n] or [0])
-    return rec
+
+
+def tokens(places):
+    if places is None:
+        return dict.fromkeys(TOKEN_KEYS)
+    calls = shift_counts.api_calls(places)
+    agents = {}
+    for c in calls:
+        if c["by"] == "agents":
+            agents.setdefault(c["path"], []).append(c)
+    us = [(os.path.basename(path), usage(own)) for path, own in agents.items()]
+    return dict(zip(TOKEN_KEYS, (
+        usage([c for c in calls if c["by"] == "coordinator"]), len(us),
+        sum(u["weighted_k"] for n, u in us if "-aw-" in n), sum(u["weighted_k"] for n, u in us if "-aw-" not in n),
+        max([u["peak_ctx_k"] for n, u in us if "-aw-" in n] or [0]))))
+
+
+def write_row(state, shift, close):
+    unknown = shift_counts.Window([], None, None)
+    window = attempt("the shift's window", unknown, shift_counts.window, state)
+    places = attempt("the shift's transcripts", None, shift_counts.sources, window)
+    counts = attempt("compactions and guard blocks", shift_counts.totals(None),
+                     lambda: shift_counts.totals(shift_counts.events(places)))
+    if close:
+        line = attempt("the state file's line", "shift_counts.py failed", shift_counts.describe, window, counts)
+        print(line)
+        attempt("the state file's line", None, subprocess.run,
+                [os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.py"), state, "append", "Compactions noticed", line])
+        # Before the row, which counts what reached the journal.
+        if attempt("incidents", 1, incidents.run, state, True, window, places):
+            print(f"note: not every incident reached the journal; after a fix: {os.path.abspath(incidents.__file__)} \"{state}\" --write",
+                  file=sys.stderr)
+    row = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "shift": shift,
+           **attempt("the state file", dict.fromkeys(STATE_KEYS), from_state, state),
+           **counts, "shift_window": window.origin, "malformed_events": window.malformed,
+           **attempt("incidents", {"incidents_found": None, "incidents_written": None}, incidents.numbers, state, window, places),
+           "state": state,
+           **attempt("tokens", dict.fromkeys(TOKEN_KEYS), tokens, places)}
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    print(f"run recorded in {LOG}")
+    return 0
 
 
 def show(n):
@@ -106,15 +142,16 @@ def show(n):
         a, b = (r.get(f"{name}_{by}") for by in ("coordinator", "agents"))
         return "?" if a is None or b is None else f"{a}+{b}"
 
-    def known(r, name):
-        return "?" if r.get(name) is None else r[name]
+    def known(r, *names):
+        return next((r[n] for n in names if r.get(n) is not None), "?")
 
     for l in lines:
         r = json.loads(l)
         m = r.get("coordinator") or r.get("mother") or {}
-        print(f"{r['ts'][:16]} {r['project'][:18]:18} {r['mode'][:6]:6} {r.get('source', '?'):12} done {r['done']} parked {r['parked']} untouched {r['untouched']}"
-              f" | lost {r['worker_lost']} resumes {r.get('resumes', r.get('workers_resumed', '?'))} no-review {r['review_missing']} blocks {pair(r, 'guard_blocks')} compactions {pair(r, 'compactions')} incidents {known(r, 'incidents_found')} journaled {known(r, 'incidents_written')} recoveries {r.get('recoveries', '?')}"
-              f" | coordinator {m.get('weighted_k', '?')}k peak {m.get('peak_ctx_k', '?')}k workers {r.get('workers_weighted_k', '?')}k others {r.get('other_agents_weighted_k', '?')}k"
+        print(f"{r['ts'][:16]} {known(r, 'project')[:18]:18} {known(r, 'mode')[:6]:6} {known(r, 'source'):12} done {known(r, 'done')} parked {known(r, 'parked')} untouched {known(r, 'untouched')}"
+              f" | lost {known(r, 'worker_lost')} resumes {known(r, 'resumes', 'workers_resumed')} no-review {known(r, 'review_missing')} blocks {pair(r, 'guard_blocks')} compactions {pair(r, 'compactions')}{' (legacy window)' if r.get('shift_window') == 'legacy' else ''}"
+              f" incidents {known(r, 'incidents_found')} journaled {known(r, 'incidents_written')} recoveries {known(r, 'recoveries')}"
+              f" | coordinator {known(m, 'weighted_k')}k peak {known(m, 'peak_ctx_k')}k workers {known(r, 'workers_weighted_k')}k others {known(r, 'other_agents_weighted_k')}k"
               f" | {r['shift'][:8]}")
     return 0
 
@@ -122,15 +159,11 @@ def show(n):
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "--show":
         return show(int(sys.argv[2]) if len(sys.argv) > 2 else 20)
-    if len(sys.argv) != 3:
+    args = [a for a in sys.argv[1:] if a != "--close"]
+    if len(args) != 2:
         print(__doc__, file=sys.stderr)
         return 2
-    rec = record(sys.argv[1], sys.argv[2])
-    os.makedirs(os.path.dirname(LOG), exist_ok=True)
-    with open(LOG, "a", encoding="utf-8") as f:
-        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    print(f"run recorded in {LOG}")
-    return 0
+    return write_row(*args, close="--close" in sys.argv)
 
 
 if __name__ == "__main__":

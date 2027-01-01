@@ -3,11 +3,14 @@
 retro make of both. Run: python3 test_shift_counts.py"""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timezone
+from unittest import mock
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 RETRO = os.path.join(HERE, "..", "..", "solo-retro", "scripts", "retro.py")
@@ -16,6 +19,7 @@ ID_B = "bbbbbbbb-0000-4000-8000-000000000002"
 DAY = "2030-01-02"
 BLOCKED = "solo guard (shift x): BLOCKED - git push is off for this shift: `git push`. "
 REFUSED = "PreToolUse:Bash hook error: [[ -f guard.py ] || exit 0; python3 guard.py]: " + BLOCKED
+KEYS = ("compactions_coordinator", "compactions_agents", "guard_blocks_coordinator", "guard_blocks_agents")
 MARK = "<!-- solo-prep:shared:start -->"
 
 
@@ -23,6 +27,11 @@ def at(clock, day=DAY):
     """A transcript timestamp (UTC) for a local wall clock time."""
     fmt = "%Y-%m-%d %H:%M:%S" if clock.count(":") == 2 else "%Y-%m-%d %H:%M"
     return datetime.strptime(f"{day} {clock}", fmt).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def epoch_of(clock):
+    """Of "10:30", or of "2030-01-03 10:30"."""
+    return int(datetime.strptime(clock if "-" in clock else f"{DAY} {clock}", "%Y-%m-%d %H:%M").timestamp())
 
 
 def compaction(clock, day=DAY, uuid=None):
@@ -66,6 +75,10 @@ class Base(unittest.TestCase):
         self.env = dict(os.environ, HOME=self.home, PATH=os.path.join(self.home, "bin") + os.pathsep + os.environ["PATH"])
         for k in ("CLAUDE_CONFIG_DIR", "SOLO_DIR", "PM_DATA_DIR"):
             self.env.pop(k, None)
+        # modules called in this process must not reach real data either
+        here = mock.patch.dict(os.environ, self.env, clear=True)
+        here.start()
+        self.addCleanup(here.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -94,96 +107,326 @@ class Base(unittest.TestCase):
     def counts(self, state):
         """(compactions coordinator, agents, guard blocks coordinator, agents)"""
         r = self.run_("shift_counts.py", state, "--json")
-        return tuple(json.loads(r.stdout).values())
+        return tuple(json.loads(r.stdout)[k] for k in KEYS)
+
+    def event(self, ev, at_, state, session=ID_A, **more):
+        """An event as the scripts write it, and the Log line that once stood
+        for it: whatever the state file says must make no difference."""
+        epoch = at_ if isinstance(at_, int) else epoch_of(at_)
+        e = {"ev": ev, "state": state, "session": session, "epoch": epoch, **({"max_hours": 4} if ev == "armed" else {"how": "close"}), **more}
+        with open(os.path.join(self.solo, "events.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(e) + "\n")
+        if e.get("how") != "stale" and os.path.exists(state):
+            with open(state, "a", encoding="utf-8") as f:
+                f.write(f"- {datetime.fromtimestamp(epoch):%Y-%m-%d %H:%M} guard {ev}: {session}\n")
+
+    def sh(self, script, *args, **env):
+        return subprocess.run([os.path.join(HERE, script), *args], capture_output=True, text=True, env=dict(self.env, **env))
+
+    def events(self):
+        with open(os.path.join(self.solo, "events.jsonl"), encoding="utf-8") as f:
+            return [json.loads(line) for line in f]
+
+    def last_row(self):
+        with open(os.path.join(self.solo, "runs.jsonl"), encoding="utf-8") as f:
+            return json.loads(f.readlines()[-1])
+
+    def everywhere(self, state):
+        """What the run-log row, the retro and the command line say of one shift."""
+        retro = json.loads(self.run_(RETRO, "--state", state, "--json").stdout)["counts"]
+        row = self.last_row()
+        return [tuple(row[k] for k in KEYS), tuple(retro[k] for k in KEYS), self.counts(state)]
 
 
 CLOSED = f"closed {DAY} 12:00 (opened {DAY} 10:00)"
 
 
 class Window(Base):
-    def test_only_inside_the_window(self):
+    """The window from the guard's events."""
+
+    def test_from_armed_to_off(self):
         st = self.state(CLOSED)
-        self.state(f"open {DAY} 11:30", name=ID_B)                  # another session's shift cuts nothing
-        self.transcript([compaction("09:59:59"), compaction("10:00:00"), compaction("11:00"), compaction("12:00:59"),
-                         compaction("12:01:00"), compaction("11:00", day="2030-01-03")])
-        self.assertEqual(self.counts(st), (3, 0, 0, 0))
+        self.event("armed", "10:00", st)
+        self.event("armed", "11:00", "/another/state.md", ID_B)     # another session's shift cuts nothing
+        self.event("off", "11:15", "/another/state.md", ID_B)
+        self.event("off", "12:00", st)
+        self.transcript([compaction("09:59:59"), compaction("10:00:00"), compaction("11:59:59"), compaction("12:00:00"),
+                         compaction("11:00", day="2030-01-03")])
+        self.assertEqual(self.counts(st), (2, 0, 0, 0))
 
-    def test_second_shift_of_one_session(self):
-        first = self.state(f"closed {DAY} 11:00 (opened {DAY} 10:00)")
-        # opened in the minute the first one closed: nothing may count twice
-        second = self.state(f"closed {DAY} 12:00 (opened {DAY} 11:00)", name=f"{ID_A}-2", project="lyra")
-        self.transcript([compaction("10:30"), compaction("11:00:20"), compaction("11:30"), compaction("11:40")])
-        self.assertEqual(self.counts(first), (1, 0, 0, 0))
-        self.assertEqual(self.counts(second), (3, 0, 0, 0))
-
-    def test_no_close_stamp(self):
-        flags = ["flags: --max-hours 1"]
-        self.transcript([compaction("10:30"), compaction("12:59"), compaction("13:30")])
-        st = self.state(f"open {DAY} 10:00", header=flags)
-        self.assertEqual(self.counts(st), (2, 0, 0, 0))             # 1 h + the 2 h of a stale marker
-        self.state(f"open {DAY} 12:00", name=f"{ID_A}-2")
-        self.assertEqual(self.counts(st), (1, 0, 0, 0))             # the next shift ends it earlier
-        os.remove(os.path.join(os.path.dirname(st), f"{DAY}-{ID_A}-2.md"))
-        st = self.state(f"open {DAY} 10:00", header=flags, log=[f"12:00 resume: {ID_A} picked up the shift"])
-        self.assertEqual(self.counts(st), (3, 0, 0, 0))             # a resume restarts the clock
-
-    def test_stamps_from_the_log(self):
-        self.transcript([compaction("09:00"), compaction("10:30"), compaction("12:30")])
-        st = self.state("open", log=["10:00 shift opened, queue vega-1", "12:00 shift closed: 1 done"])
+    def test_never_taken_off_ends_when_the_marker_is_stale(self):
+        st = self.state(f"open {DAY} 10:00", header=["flags: --max-hours 9"])
+        self.event("armed", "10:00", st, max_hours=1)
+        self.transcript([compaction("12:59"), compaction("13:00")])
         self.assertEqual(self.counts(st), (1, 0, 0, 0))
-
-    def test_resumed_under_a_new_session(self):
-        st = self.state(CLOSED, log=["10:00 task-start vega-1 epoch=1", f"11:00 resume: {ID_B} picked up the shift"])
-        self.transcript([compaction("10:30"), compaction("11:30", uuid="old-session-went-on")])
-        self.transcript([compaction("10:40", uuid="before-it-took-over"), compaction("11:40"), compaction("11:50")], sid=ID_B)
-        self.assertEqual(self.counts(st), (3, 0, 0, 0))
 
     def test_resumed_after_another_shift_of_the_session(self):
         self.transcript([compaction("10:30"), compaction("12:10"), compaction("12:40"), compaction("13:30"), compaction("14:00"),
                          result("14:10", REFUSED)])
-        for line in (f"13:00 resume: {ID_A} picked up the shift", f"13:00 guard armed: {ID_A}"):
-            for second in (f"closed {DAY} 12:30 (opened {DAY} 12:00)", f"open {DAY} 12:00"):
-                with self.subTest(line=line, second=second):
-                    st = self.state(f"closed {DAY} 15:00 (opened {DAY} 10:00)", log=["10:00 shift opened", line])
-                    other = self.state(second, name=f"{ID_A}-2", project="lyra")
-                    self.assertEqual(self.counts(st), (3, 0, 1, 0))
-                    # left open, it ends where the session went back to the first
-                    self.assertEqual(self.counts(other), (1 if "closed" in second else 2, 0, 0, 0))
+        for left_open in (False, True):
+            with self.subTest(left_open=left_open):
+                self.write(os.path.join(self.solo, "events.jsonl"), "")
+                st = self.state(f"closed {DAY} 15:00 (opened {DAY} 10:00)", log=["10:00 shift opened"])
+                other = self.state(f"open {DAY} 12:00", name=f"{ID_A}-2", project="lyra")
+                self.event("armed", "10:00", st)
+                self.event("armed", "12:00", other)
+                if not left_open:
+                    self.event("off", "12:30", other)
+                self.event("armed", "13:00", st)
+                self.event("off", "15:00", st)
+                self.assertEqual(self.counts(st), (3, 0, 1, 0))
+                self.assertEqual(self.counts(other), (2 if left_open else 1, 0, 0, 0))
 
     def test_a_session_takes_over_another_ones_shift(self):
-        taken = self.state(f"closed {DAY} 15:00 (opened {DAY} 10:00)", log=["10:00 shift opened", f"13:00 guard armed: {ID_B}"])
-        own = self.state(f"open {DAY} 12:00", name=ID_B, project="lyra")
-        self.transcript([compaction("10:30")])
-        self.transcript([compaction("12:30", uuid="own"), compaction("13:30", uuid="taken")], sid=ID_B)
+        taken, own = self.state(CLOSED), self.state(f"open {DAY} 12:00", name=ID_B, project="lyra")
+        self.event("armed", "10:00", taken)
+        self.event("armed", "12:00", own, ID_B)
+        self.event("armed", "13:00", taken, ID_B)
+        self.event("off", "15:00", taken, ID_B)
+        self.transcript([compaction("10:30"), compaction("13:10", uuid="old-session-went-on")])
+        self.transcript([compaction("10:40", uuid="before"), compaction("12:30", uuid="own"), compaction("13:30", uuid="taken")], sid=ID_B)
         self.assertEqual(self.counts(taken), (2, 0, 0, 0))
         self.assertEqual(self.counts(own), (1, 0, 0, 0))
 
-    def test_a_missing_stamp_is_unknown(self):
-        self.transcript([compaction("10:30"), compaction("11:30")])
-        self.transcript([compaction("11:40")], sid=ID_B)
-        self.assertEqual(self.counts(self.state(CLOSED, log=[f"10:00 guard armed: {ID_A}", f"12:00 guard off: {ID_A} closed the shift"])),
-                         (2, 0, 0, 0))
-        for why, log in (("closed by a session never armed", [f"12:00 guard off: {ID_B} closed the shift"]),
-                         ("closed by one that was not armed last", [f"11:00 guard armed: {ID_B}", f"12:00 guard off: {ID_A} closed the shift"]),
-                         ("armed again after the close", [f"12:30 guard armed: {ID_A}"])):
-            with self.subTest(why):
-                self.assertEqual(self.counts(self.state(CLOSED, log=log)), (None,) * 4)
-        st = self.state(CLOSED)
-        self.state(f"closed {DAY} 11:20 (opened {DAY} 11:00)", name=f"{ID_A}-2")
-        self.assertEqual(self.counts(st), (None,) * 4)              # closed after another shift, never armed again
+    def test_the_state_file_is_not_asked_for_the_time(self):
+        self.transcript([compaction("10:30"), compaction("11:30"), compaction("13:00"), compaction("14:00")])
+        for status in (f"closed {DAY} 11:00 (opened {DAY} 10:00)", "closed", "done", f"closed {DAY} 24:61", f"open {DAY} 09:00"):
+            with self.subTest(status):
+                self.write(os.path.join(self.solo, "events.jsonl"), "")
+                st = self.state(status, log=["09:00 shift opened", f"11:00 resume: {ID_B} picked up the shift", "13:30 shift closed"])
+                self.event("armed", "10:00", st)
+                self.event("off", "12:00", st)
+                self.assertEqual(self.counts(st), (2, 0, 0, 0))
 
-    def test_unknown_is_never_zero(self):
-        none = (None,) * 4
-        self.assertEqual(self.counts(self.state(CLOSED)), none)     # no transcript
-        self.transcript([compaction("11:00")])
-        self.assertEqual(self.counts(self.state("open")), none)     # no stamp anywhere
-        self.assertEqual(self.run_("shift_counts.py", self.state("open")).returncode, 2)
+    def test_a_note_that_names_the_old_session(self):
+        for closed in (True, False):
+            with self.subTest(closed=closed):
+                self.write(os.path.join(self.solo, "events.jsonl"), "")
+                st = self.state(f"closed {DAY} 15:00 (opened {DAY} 10:00)" if closed else f"open {DAY} 10:00")
+                self.event("armed", "10:00", st)
+                self.event("armed", "13:00", st, ID_B)
+                with open(st, "a", encoding="utf-8") as f:
+                    f.write(f"- {DAY} 13:01 resume: {ID_A} died, {ID_B} picked up the shift\n")
+                if closed:
+                    self.event("off", "15:00", st, ID_B)
+                self.transcript([compaction("10:30")])
+                self.transcript([compaction("13:30"), compaction("14:00")], sid=ID_B)
+                self.assertEqual(self.counts(st), (3, 0, 0, 0))
+
+    def test_what_a_dead_shifts_session_did_before_the_resume(self):
+        for sid in (ID_A, ID_B):
+            with self.subTest(sid=sid):
+                self.write(os.path.join(self.solo, "events.jsonl"), "")
+                st = self.state(f"closed 2030-01-04 12:00 (opened {DAY} 10:00)")
+                self.event("armed", "10:00", st)
+                self.event("off", "20:00", st, how="stale")
+                self.event("armed", "2030-01-04 10:00", st, sid)
+                self.event("off", "2030-01-04 12:00", st, sid)
+                self.transcript([compaction("10:30"), compaction("17:00"), compaction("10:00", "2030-01-03")]
+                                + ([compaction("11:00", "2030-01-04")] if sid == ID_A else []))
+                self.transcript([compaction("11:00", "2030-01-04", uuid="b")], sid=ID_B)
+                self.assertEqual(self.counts(st), (2, 0, 0, 0))
+
+    def test_two_shifts_armed_in_one_minute(self):
+        for gap in (20, 0):                                         # seconds
+            with self.subTest(gap=gap):
+                self.write(os.path.join(self.solo, "events.jsonl"), "")
+                first, second = self.state(f"open {DAY} 10:00"), self.state(CLOSED, name=f"{ID_A}-2")
+                self.event("armed", epoch_of("10:00"), first)
+                self.event("armed", epoch_of("10:00") + gap, second)
+                self.event("off", "12:00", second)
+                self.transcript([compaction("11:00")])
+                self.assertEqual(self.counts(second), (1, 0, 0, 0))
+                self.assertEqual(self.counts(first), (0, 0, 0, 0))
+
+    def test_the_repeated_hour_of_the_clock_change(self):
+        self.env["TZ"] = "Europe/Warsaw"
+        utc = lambda clock: int(datetime.strptime(f"2027-{clock} +0000", "%Y-%m-%d %H:%M %z").timestamp())
+        st = self.state("closed 2027-10-31 02:30 (opened 2027-10-31 00:30)")
+        self.event("armed", utc("10-30 22:30"), st)
+        self.event("off", utc("10-31 01:30"), st)
+        self.transcript([{**compaction("10:00", uuid=clock), "timestamp": f"2027-10-31T{clock}:00.000Z"} for clock in ("00:20", "00:50", "01:10", "01:40")])
+        self.assertEqual(self.counts(st), (3, 0, 0, 0))
+
+    def test_malformed_events_are_skipped_and_counted(self):
+        st = self.state(CLOSED)
+        self.event("armed", "10:00", st)
+        good = {"ev": "armed", "state": st, "session": ID_A, "epoch": epoch_of("11:00"), "max_hours": 4}
+        bad = ["{broken", "[]", "7", "null"] + [json.dumps({**good, **change}) for change in (
+            {"epoch": "11:00"}, {"epoch": None}, {"epoch": float("nan")}, {"epoch": 1e300}, {"epoch": -5}, {"max_hours": "x"}, {"max_hours": None},
+            {"max_hours": 1e300}, {"state": None}, {"session": 5}, {"ev": "maybe"})] + [json.dumps({k: v for k, v in good.items() if k != "epoch"})]
+        with open(os.path.join(self.solo, "events.jsonl"), "a", encoding="utf-8") as f:
+            f.write("\n".join(bad) + "\n\n")
+        self.event("off", "12:00", st)
+        self.transcript([compaction("11:30"), compaction("12:30")])
+        self.assertEqual(self.counts(st), (1, 0, 0, 0))
+        said = f"{len(bad)} malformed line(s) in events.jsonl skipped"
+        self.assertIn(said, self.run_("shift_counts.py", st).stdout)
+        self.assertIn(said, self.run_(RETRO, "--state", st).stdout)
+        self.assertEqual(self.run_("runlog.py", st, ID_A).returncode, 0)
+        self.assertEqual(self.last_row()["malformed_events"], len(bad))
 
     def test_every_config_dir_once(self):
         st = self.state(CLOSED)
         self.transcript([compaction("11:00")], config=".claude-work")
         os.symlink(os.path.join(self.home, ".claude-work", "projects"), os.path.join(self.home, ".claude", "projects"))
         self.assertEqual(self.counts(st), (1, 0, 0, 0))
+
+
+class Legacy(Base):
+    """Shifts from before the events."""
+
+    def test_one_stretch_from_the_heading(self):
+        st = self.state(CLOSED, log=["09:00 shift opened", f"11:00 resume: {ID_B} picked up the shift"])
+        self.state(f"open {DAY} 11:30", name=f"{ID_A}-2")
+        self.transcript([compaction("09:30"), compaction("10:00"), compaction("11:45"), compaction("12:00:59"), compaction("12:01")])
+        self.assertEqual(self.counts(st), (3, 0, 0, 0))
+        self.assertRegex(self.run_("shift_counts.py", st).stdout, r"to 2030-01-02 12:00, legacy window\)")
+        self.assertEqual(json.loads(self.run_("shift_counts.py", st, "--json").stdout)["shift_window"], "legacy")
+        self.assertIn("\nshift window: legacy window\n", self.run_(RETRO, "--state", st).stdout)
+        self.assertEqual(json.loads(self.run_(RETRO, "--state", st, "--json").stdout)["shift_window"], "legacy")
+        self.run_("runlog.py", st, ID_A)
+        self.assertEqual(self.last_row()["shift_window"], "legacy")
+        self.assertIn("compactions 3+0 (legacy window)", self.run_("runlog.py", "--show").stdout)
+
+    def test_offsets_in_the_stamps(self):
+        st = self.state("closed 2030-01-02T12:00+0000 (opened 2030-01-02T10:00:00Z)")
+        self.transcript([{**compaction("10:00", uuid=c), "timestamp": f"2030-01-02T{c}:00Z"} for c in ("09:59", "10:01", "12:00", "12:01")])
+        self.assertEqual(self.counts(st), (2, 0, 0, 0))
+
+    def test_unknown_is_never_zero(self):
+        none = (None,) * 4
+        self.assertEqual(self.counts(self.state(CLOSED)), none)     # no transcript
+        self.transcript([compaction("11:00")])
+        for status in ("open", f"open {DAY} 10:00", f"closed {DAY} 12:00", f"closed {DAY} 12:00 (opened 10:00)", "closed (opened 10:00)",
+                       f"closed {DAY} 24:61 (opened {DAY} 10:00)", f"closed {DAY} 12:00 (opened {DAY} 13:00)"):
+            with self.subTest(status):
+                st = self.state(status, log=["10:00 shift opened", "12:00 shift closed"])
+                self.run_("runlog.py", st, ID_A)
+                self.assertEqual(self.everywhere(st), [none] * 3)
+                self.assertEqual(self.run_("shift_counts.py", st).returncode, 2)
+                self.assertIn("blocks ? compactions ?", self.run_("runlog.py", "--show", "1").stdout)
+
+    def test_never_mixed_with_events(self):
+        st = self.state(CLOSED)
+        self.event("armed", "11:30", st)
+        self.event("off", "12:00", st)
+        self.transcript([compaction("11:00"), compaction("11:40")])
+        self.assertEqual(self.counts(st), (1, 0, 0, 0))
+        self.assertNotIn("legacy", self.run_("shift_counts.py", st).stdout)
+
+
+class Scripts(Base):
+    """What shift-open.sh and shift-close.sh write, and the readers after a real close."""
+
+    def open_(self, state, sid=ID_A, *args):
+        return self.sh("shift-open.sh", "--project", "vega", "--shift", sid, "--state", state, *args)
+
+    def test_every_marker_that_goes_leaves_an_event(self):
+        st = self.state(f"open {DAY} 10:00", log=["10:00 task-start vega-1 epoch=1"])
+        before = int(time.time())
+        self.open_(st, ID_A, "--max-hours", "7")
+        self.assertEqual(self.sh("shift-close.sh", ID_A).returncode, 1)         # a task is open: no event, the marker stays
+        self.assertEqual(len(self.events()), 1)
+        self.sh("shift-close.sh", ID_A, "--force")
+        armed, off = self.events()
+        self.assertTrue(before <= armed.pop("epoch") <= off.pop("epoch") <= time.time())
+        self.assertEqual(armed, {"ev": "armed", "state": st, "session": ID_A, "max_hours": 7, "first": True})
+        self.assertEqual(off, {"ev": "off", "state": st, "session": ID_A, "how": "force"})
+        # a resume under a new id; the old marker goes by its own close, by the new one's close, or by the sweep
+        ends = lambda: [(e["session"], e["how"]) for e in self.events()[2:]]
+        for close, want in (([ID_A], [(ID_A, "close")]), ([ID_B], [(ID_B, "close"), (ID_A, "close")]), (["--stale"], [(ID_A, "stale")])):
+            with self.subTest(close):
+                os.remove(os.path.join(self.solo, "events.jsonl"))
+                self.open_(st, ID_A)
+                marker = os.path.join(self.solo, f"{ID_A}.active")
+                with open(marker, encoding="utf-8") as f:
+                    text = re.sub(r"STARTED=\d+", "STARTED=1", f.read())
+                self.write(marker, text)
+                self.open_(st, ID_B)
+                self.assertEqual([e["first"] for e in self.events()], [True, False])
+                self.sh("shift-close.sh", *close)
+                self.assertEqual(ends(), want)
+                if os.path.exists(os.path.join(self.solo, f"{ID_B}.active")):
+                    self.sh("shift-close.sh", ID_B)
+        # the state file is gone
+        self.write(os.path.join(self.solo, f"{ID_A}.active"), f"SHIFT_ID={ID_A}\nSTATE_FILE=/gone.md\nMAX_HOURS=4\nSTARTED=1\n")
+        self.sh("shift-close.sh", ID_A)
+        self.assertEqual((self.events()[-1]["state"], self.events()[-1]["how"]), ("/gone.md", "close"))
+
+    def test_events_say_nothing_in_the_state_file(self):
+        st = self.state(f"open {DAY} 10:00")
+        self.open_(st)
+        self.sh("shift-close.sh", ID_A)
+        with open(st, encoding="utf-8") as f:
+            self.assertNotRegex(f.read(), r"guard (armed|off|stale)")
+
+    def test_closed_by_another_session_without_a_resume_line(self):
+        st = self.state("open 2020-01-01 10:00")
+        self.event("armed", int(time.time()) - 3600, st)
+        self.transcript([compaction(datetime.fromtimestamp(time.time() - 1800).strftime("%H:%M:%S"),
+                                    datetime.fromtimestamp(time.time() - 1800).strftime("%Y-%m-%d"))])
+        self.open_(st, ID_B)
+        now = datetime.now()
+        self.transcript([compaction(now.strftime("%H:%M:%S"), now.strftime("%Y-%m-%d"), uuid="b")], sid=ID_B)
+        time.sleep(1.1)
+        self.assertEqual(self.sh("shift-close.sh", ID_B).returncode, 0)
+        self.assertEqual(self.everywhere(st), [(2, 0, 0, 0)] * 3)
+
+    def test_an_impossible_time_costs_nothing(self):
+        for project, name in (("vega", ID_A), ("lyra", "cccccccc-0000-4000-8000-000000000003")):
+            with self.subTest(project):
+                st = self.state(f"open {DAY} 10:00")
+                bad = self.state(f"open {DAY} 10:00", name=name, project=project)
+                with open(bad, "a", encoding="utf-8") as f:
+                    f.write(f"- {DAY} 24:05 resume: {ID_A} picked up the shift\n- {DAY} 24:05 task-start vega-1 epoch=5\n- {DAY} 24:06 task-end vega-1 done ok\n")
+                self.transcript([])
+                self.open_(st)
+                r = self.sh("shift-close.sh", ID_A)
+                self.assertIn("run recorded", r.stdout, r.stderr)
+                self.assertEqual(self.everywhere(st), [(0, 0, 0, 0)] * 3)
+                self.assertEqual(self.last_row()["incidents_found"], 0)
+
+    def test_a_part_that_cannot_be_computed_is_null(self):
+        st = self.state(f"open {DAY} 10:00")
+        self.transcript([])
+        self.open_(st)
+        os.remove(os.path.join(self.solo, "events.jsonl"))
+        os.mkdir(os.path.join(self.solo, "events.jsonl"))           # not a file: reading it raises
+        r = self.sh("shift-close.sh", ID_A)
+        self.assertEqual(r.returncode, 0)
+        row = self.last_row()
+        self.assertEqual([row[k] for k in (*KEYS, "shift_window", "incidents_found", "coordinator")], [None] * 7)
+        self.assertEqual((row["project"], row["shape"]), ("vega", "launch"))
+        self.run_("runlog.py", "/no/such/state.md", ID_A)
+        self.assertEqual(self.last_row()["project"], None)
+        self.assertEqual(self.run_("runlog.py", "--show").returncode, 0)
+
+    def test_concurrent_and_torn_lines(self):
+        path = self.write(os.path.join(self.solo, "events.jsonl"), '{"ev": "ar')        # a crash in the middle of a line
+        long = "/" + "x" * 3000
+        running = [subprocess.Popen([sys.executable, "-c",
+                                     "import sys; sys.path.insert(0, sys.argv[1]); import shift_counts as s\n"
+                                     "for i in range(200): s.append_event(ev='off', state=sys.argv[2], session=sys.argv[3], epoch=i + 1)",
+                                     HERE, long, str(n)], env=self.env) for n in range(6)]
+        self.assertEqual([p.wait() for p in running], [0] * 6)
+        with open(path, encoding="utf-8") as f:
+            lines = [l for l in f.read().split("\n") if l]
+        self.assertEqual(len(lines), 1201)
+        self.assertEqual(len({(json.loads(l)["session"], json.loads(l)["epoch"]) for l in lines[1:]}), 1200)
+
+    def test_a_close_reads_the_events_once(self):
+        st = self.state(f"open {DAY} 10:00")
+        self.transcript([])
+        self.open_(st)
+        tool = self.write(os.path.join(self.home, "count", "sitecustomize.py"),
+                          "import builtins, os\nreal = builtins.open\ndef counted(f, *a, **k):\n"
+                          "    if str(f).endswith('events.jsonl'): os.write(os.open(os.environ['READS'], os.O_WRONLY | os.O_APPEND | os.O_CREAT), b'x')\n"
+                          "    return real(f, *a, **k)\nbuiltins.open = counted\n")
+        reads = os.path.join(self.home, "reads")
+        r = self.sh("shift-close.sh", ID_A, PYTHONPATH=os.path.dirname(tool), READS=reads)
+        self.assertIn("run recorded", r.stdout)
+        self.assertEqual(os.path.getsize(reads), 1)
 
 
 class GuardBlocks(Base):
@@ -246,7 +489,10 @@ class Tokens(Base):
         self.assertEqual(retro["calls"], 4)
 
     def test_every_session_of_a_resumed_shift(self):
-        st = self.state(CLOSED, log=[f"11:00 resume: {ID_B} picked up the shift"])
+        st = self.state(CLOSED)
+        self.event("armed", "10:00", st)
+        self.event("armed", "11:00", st, ID_B)
+        self.event("off", "12:00", st, ID_B)
         self.transcript([call("10:30", "a", 5000), call("11:30", "old-session-went-on", 1000)])
         self.transcript([call("10:45", "before-it-took-over", 1000), call("11:30", "b", 3000)], sid=ID_B)
         self.transcript([call("11:40", "w", 20000)], sid=ID_B, agent="aw-vega-1-x")
@@ -274,9 +520,15 @@ class Source(Base):
     def task(self, tid, text=""):
         self.write(os.path.join(self.pm, "vega", f"{tid}-some-title.md"), f"---\nid: {tid}\n---\n{text}\n")
 
+    def fresh(self):
+        """As if the state file had never been armed."""
+        if os.path.exists(os.path.join(self.solo, "events.jsonl")):
+            os.remove(os.path.join(self.solo, "events.jsonl"))
+
     def test_each_value_reaches_the_run_log(self):
         for value in ("solo-prep", "conversation", "pm", "intake", "mixed"):
             with self.subTest(value):
+                self.fresh()
                 st = self.state(CLOSED, header=["source: <solo-prep | conversation | pm | intake | mixed>   (a note)"])
                 self.assertEqual(self.recorded(st), "unknown")      # the template's placeholder is no value
                 r = self.open_(st, "--source", value)
@@ -284,14 +536,17 @@ class Source(Base):
                 self.assertEqual(self.line(st), [f"source: {value}"])
                 self.assertEqual(self.recorded(st), value)
 
-    def test_missing_line_is_unknown(self):
-        st = self.state(CLOSED)
-        r = self.open_(st)
-        self.assertEqual(r.returncode, 0)
-        self.assertIn("no --source", r.stderr)
-        self.assertEqual(self.recorded(st), "unknown")
-        self.open_(st, "--source", "intake")                        # a file written before the line existed
-        self.assertEqual(self.recorded(st), "intake")
+    def test_no_flag_is_unknown_whatever_the_file_says(self):
+        for header in ([], ["source: mixed"], ["source: mixed", "source: pm"]):
+            with self.subTest(header):
+                self.fresh()
+                st = self.state(CLOSED, header=header)
+                r = self.open_(st)
+                self.assertEqual(r.returncode, 0)
+                self.assertIn("no --source", r.stderr)
+                self.open_(st, "--source", "pm")                    # a resume, too late for it
+                self.assertEqual(self.line(st), ["source: unknown"])
+                self.assertEqual(self.recorded(st), "unknown")
 
     def test_a_resume_keeps_it(self):
         st = self.state(CLOSED)
@@ -305,6 +560,7 @@ class Source(Base):
         for filled in ("source: pm", "source: pm (ready ids)", "source: mixed"):
             for flag, want in (("pm", "solo-prep"), ("intake", "intake")):
                 with self.subTest(filled=filled, flag=flag):
+                    self.fresh()
                     st = self.state(CLOSED, header=[filled])
                     self.open_(st, "--source", flag)
                     self.assertEqual(self.line(st), [f"source: {want}"])
@@ -332,39 +588,13 @@ class Source(Base):
         self.open_(st, "--source", "pm")
         self.assertEqual(self.line(st), ["source: solo-prep"])
         for queue in (("vega-1", "vega-1-1"), ("vega-1-1",)):       # one unprepared task is enough
+            self.fresh()
             st = self.state(CLOSED, queue=queue)
             self.open_(st, "--source", "pm")
             self.assertEqual(self.line(st), ["source: pm"])
 
 
 class RunLogAndRetro(Base):
-    def everywhere(self, state):
-        """What the run-log row, the retro and the command line say of one shift."""
-        keys = ("compactions_coordinator", "compactions_agents", "guard_blocks_coordinator", "guard_blocks_agents")
-        with open(os.path.join(self.solo, "runs.jsonl"), encoding="utf-8") as f:
-            row = json.loads(f.readlines()[-1])
-        out = [tuple(row[k] for k in keys)]
-        for shift in (ID_A, "latest"):
-            retro = json.loads(self.run_(RETRO, shift, "--json").stdout)
-            out.append(tuple(retro["counts"][k] for k in keys))
-        return out + [self.counts(state)]
-
-    def test_closed_by_another_session_without_a_resume_line(self):
-        self.transcript([compaction("10:30", "2020-01-01")])
-        sh = lambda script, *args: subprocess.run([os.path.join(HERE, script), *args], capture_output=True, text=True, env=self.env)
-        # armed by the script: its stamp names the session, whatever the model forgot
-        st = self.state("open 2020-01-01 10:00")
-        sh("shift-open.sh", "--project", "vega", "--shift", ID_B, "--state", st, "--source", "pm")
-        now = datetime.now()
-        self.transcript([compaction(now.strftime("%H:%M:%S"), now.strftime("%Y-%m-%d"))], sid=ID_B)
-        self.assertEqual(sh("shift-close.sh", ID_B).returncode, 0)
-        self.assertEqual(self.everywhere(st), [(2, 0, 0, 0)] * 4)
-        # armed before shift-open.sh wrote that stamp: unknown, for every reader
-        st = self.state("open 2020-01-01 10:00")
-        self.write(os.path.join(self.solo, f"{ID_B}.active"), f"SHIFT_ID={ID_B}\nSTATE_FILE={st}\nMAX_HOURS=4\nSTARTED=1\n")
-        self.assertEqual(sh("shift-close.sh", ID_B).returncode, 0)
-        self.assertEqual(self.everywhere(st), [(None,) * 4] * 4)
-
     def test_close_log_and_retro_agree(self):
         st = self.state(f"open {DAY} 10:00", header=["source: pm", "flags: --max-hours 9"],
                         log=["10:00 task-start vega-1 epoch=" + str(int(datetime(2030, 1, 2, 10).timestamp())),
@@ -373,7 +603,7 @@ class RunLogAndRetro(Base):
         self.transcript([compaction("10:40"), compaction("10:50"), result("10:41", REFUSED), result("10:42", REFUSED),
                          result("10:43", REFUSED)], agent="w1")
         self.write(os.path.join(self.solo, f"{ID_A}.active"), f"SHIFT_ID={ID_A}\nSTATE_FILE={st}\nMAX_HOURS=9\nSTARTED=1\n")
-        # the close stamps the real clock, so the sweep closes it: a dead shift keeps its heading
+        self.event("armed", "10:00", st, max_hours=9)
         r = subprocess.run([os.path.join(HERE, "shift-close.sh"), "--stale"], capture_output=True, text=True, env=self.env)
         self.assertIn("stale markers removed: 1", r.stdout, r.stderr)
         with open(st, encoding="utf-8") as f:
@@ -390,17 +620,6 @@ class RunLogAndRetro(Base):
         text = self.run_(RETRO, ID_A).stdout
         self.assertIn("- coordinator 1, agents 2\n", text)
         self.assertIn("guard blocks: coordinator 1, agents 3", text)
-
-    def test_close_sets_the_stamp_before_counting(self):
-        now = datetime.now()
-        day, clock = now.strftime("%Y-%m-%d"), now.strftime("%H:%M")
-        # open far longer than its --max-hours: only the close stamp makes the window reach now
-        st = self.state("open 2020-01-01 10:00", header=["flags: --max-hours 1"])
-        self.transcript([compaction(clock, day)])
-        self.write(os.path.join(self.solo, f"{ID_A}.active"), f"SHIFT_ID={ID_A}\nSTATE_FILE={st}\nMAX_HOURS=1\nSTARTED=1\n")
-        subprocess.run([os.path.join(HERE, "shift-close.sh"), ID_A], capture_output=True, text=True, env=self.env)
-        with open(os.path.join(self.solo, "runs.jsonl"), encoding="utf-8") as f:
-            self.assertEqual(json.loads(f.read())["compactions_coordinator"], 1)
 
     def test_show_mixes_old_and_new_rows(self):
         old = {"ts": "2029-01-01T00:00:00", "shift": "old", "project": "vega", "mode": "auto", "done": 1, "parked": 0,

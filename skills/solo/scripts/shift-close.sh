@@ -1,10 +1,9 @@
 #!/bin/bash
 # Close a solo run: refuse while a task is still open, set the state file's
-# heading to `## Status: closed <ts>` and log who closed it, record the shift's
-# compactions and guard blocks (shift_counts.py), write its incidents to the project's solo journal
-# (incidents.py), then remove the run's per-session marker and print
-# how long it ran. (--stale leaves the
-# heading `open`: a dead run is still one `/solo resume` continues.)
+# heading to `## Status: closed <ts>`, hand over to `runlog.py --close` (the
+# shift's compactions and guard blocks, its incidents, its run-log line), then
+# remove the run's per-session marker and print how long it ran. (--stale leaves
+# the heading `open`: a dead run is still one `/solo resume` continues.)
 #
 # usage: shift-close.sh <session-id>          close that run
 #        shift-close.sh                       close the only marker (errors when several)
@@ -15,10 +14,12 @@
 # `task-end <id>`: 6 of 58 tasks ended that way, and the retro then has no
 # minutes and no outcome for them. --force closes anyway and writes the
 # missing task-end line itself (parked, reason: shift-close --force; the sweep
-# adds "swept", and logs "guard stale: <session-id>": incidents.py takes both as
-# one event, the shift that stopped).
+# adds "swept": incidents.py takes it as part of the shift that stopped).
 #
-# SOLO_DIR overrides the directory of the markers and of runs.jsonl (tests).
+# Every marker that goes leaves an "off" event in events.jsonl, where
+# shift_counts.py finds the end of the shift's window.
+#
+# SOLO_DIR overrides the directory of the markers, runs.jsonl and events.jsonl (tests).
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIR="${SOLO_DIR:-$HOME/.claude/solo}"
@@ -35,6 +36,13 @@ open_tasks() {
     /^- .* task-end [^ ]+/   { for (i=1;i<=NF;i++) if ($i=="task-end")   { delete started[$(i+1)] } }
     END { for (i=1;i<=n;i++) if (order[i] in started) { print order[i]; delete started[order[i]] } }
   ' "$state"
+}
+
+# guard_off <state-file> <session-id> - before the marker goes, so a crash in between leaves both.
+guard_off() {
+  local how=close
+  if [ "$STALE" = "1" ]; then how=stale; elif [ "$FORCE" = "1" ]; then how=force; fi
+  "$SCRIPT_DIR/shift_counts.py" --off "$1" "$2" "$how" || echo "WARNING: no event written for $2 - the shift's window has no end of its own" >&2
 }
 
 close_one() {
@@ -54,6 +62,7 @@ close_one() {
       # session's leftover and must not stop this close.
       if [ "$(grep '^STATE_FILE=' "$other" | cut -d= -f2-)" = "$state" ] \
          && [ "$(grep '^STARTED=' "$other" | cut -d= -f2)" -gt "${started:-0}" ]; then
+        guard_off "$state" "$shift_id"
         rm -f "$m"
         echo "marker of $shift_id removed; the shift goes on under $(basename "$other" .active)"
         return 0
@@ -62,10 +71,7 @@ close_one() {
   fi
   if [ -n "$state" ] && [ -f "$state" ]; then
     local why="shift-close --force"
-    if [ "$STALE" = "1" ] && grep -q '^## Status: open' "$state"; then
-      why="$why, swept"
-      "$SCRIPT_DIR/note.sh" "$state" "guard stale: $shift_id left the shift open" >/dev/null || true
-    fi
+    if [ "$STALE" = "1" ]; then why="$why, swept"; fi
     open=$(open_tasks "$state")
     if [ -n "$open" ]; then
       if [ "$FORCE" = "1" ]; then
@@ -83,6 +89,7 @@ close_one() {
         return 1
       fi
     fi
+    guard_off "$state" "$shift_id"
     # The heading is what `resume` and pm read as "this shift is
     # over"; nothing else wrote it, so finished shifts stayed `open` for good.
     if [ "$STALE" = "0" ]; then
@@ -97,28 +104,23 @@ new, n = re.subn(r"(?m)^## Status: open[ \t]*(.*)$",
 if n:
     open(path, "w", encoding="utf-8").write(new)
 PY
-      # shift_counts.py compares it with the session that was armed last.
-      "$SCRIPT_DIR/note.sh" "$state" "guard off: $shift_id closed the shift" >/dev/null || true
     fi
-    # The transcripts' counts, into the state file, also when 0. After the
-    # heading: the closing stamp is the end of the window they are taken in.
-    out=$("$SCRIPT_DIR/shift_counts.py" "$state" 2>&1 | tail -1)
-    "$SCRIPT_DIR/state.py" "$state" append "Compactions noticed" "${out:-shift_counts.py failed}" || true
-    # Before the run-log line, which counts what reached the journal.
-    "$SCRIPT_DIR/incidents.py" "$state" "$shift_id" --write 2>&1 || echo "note: not every incident reached the journal; after a fix: $SCRIPT_DIR/incidents.py \"$state\" --write" >&2
-  elif [ -n "$state" ]; then
+  else
     echo "note: STATE_FILE=$state from the marker does not exist - no open-task check, no counts" >&2
+    guard_off "$state" "$shift_id"
   fi
 
   min=$(( (NOW - ${started:-$NOW}) / 60 ))
   if [ -n "$state" ] && [ -f "$state" ]; then
-    python3 "$(dirname "$0")/runlog.py" "$state" "$shift_id" || echo "note: run not recorded (runlog.py failed)" >&2
+    "$SCRIPT_DIR/runlog.py" --close "$state" "$shift_id" || echo "note: run not recorded (runlog.py failed)" >&2
   fi
   rm -f "$m"
   if [ -n "$state" ]; then
     for other in "$DIR"/*.active; do
       [ -f "$other" ] || continue
-      [ "$(grep '^STATE_FILE=' "$other" | cut -d= -f2-)" = "$state" ] && rm -f "$other" && echo "older marker of the same shift removed: $(basename "$other" .active)"
+      [ "$(grep '^STATE_FILE=' "$other" | cut -d= -f2-)" = "$state" ] || continue
+      guard_off "$state" "$(basename "$other" .active)"
+      rm -f "$other" && echo "older marker of the same shift removed: $(basename "$other" .active)"
     done
   fi
   echo "solo run closed: $shift_id after ${min} min; guard is off for that session"

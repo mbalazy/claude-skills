@@ -9,7 +9,7 @@ import unittest
 
 import incidents
 import guard
-from test_shift_counts import CLOSED, DAY, HERE, ID_A, ID_B, REFUSED, RETRO, Base, at, result
+from test_shift_counts import CLOSED, DAY, HERE, ID_A, ID_B, REFUSED, RETRO, Base, at, epoch_of, result
 
 
 class Journal(Base):
@@ -57,7 +57,7 @@ STOPPED = "shift: the shift stopped before it was closed (this is when it was la
 
 class Notes(Journal):
     def read_back(self, state):
-        found, bad, _ = incidents.collect(state, None, [])
+        found, bad, _ = incidents.collect(state)
         self.assertEqual(bad, [])
         return [tuple(e[k] for k in ("symptom", "false_conclusion", "cause", "cost_min")) for e in found]
 
@@ -130,13 +130,13 @@ class Write(Journal):
         dry = self.run_("incidents.py", st)
         self.assertIn("2 found, 0 malformed, 0 already in the journal, 2 to write", dry.stdout)
         self.assertEqual(self.entries(), [])
-        r = self.run_("incidents.py", st, ID_A, "--write")
+        r = self.run_("incidents.py", st, "--write")
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertEqual(self.entries(), [
             {"symptom": f"{DAY} 10:30 vega-1: the build hung at 0 % CPU", "tag": "hang", "session": ID_A,
              "false": "the code loops", "cause": "a full disk", "cost": "20"},
             {"symptom": f"{DAY} 11:30 vega-2: the screen was blank", "tag": "false-pass", "session": ID_A, "cost": "5"}])
-        again = self.run_("incidents.py", st, ID_A, "--write")
+        again = self.run_("incidents.py", st, "--write")
         self.assertIn("2 already in the journal, 0 written", again.stdout)
         self.assertEqual(len(self.entries()), 2)
 
@@ -170,7 +170,7 @@ class Write(Journal):
 
 class Derived(Journal):
     def found(self, state):
-        return [(e["kind"], e["symptom"][len(DAY) + 1:]) for e in incidents.collect(state, None, [])[0]]
+        return [(e["kind"], e["symptom"][len(DAY) + 1:]) for e in incidents.collect(state)[0]]
 
     def test_guard_block_names_the_class_not_the_command(self):
         secret = REFUSED.replace("`git push`", "`TOKEN=abc git push https://x.example/private`")
@@ -212,16 +212,19 @@ class Derived(Journal):
 
     def test_lost_recovered_resumed(self):
         st = self.state(CLOSED, queue=("vega-1", "vega-2"), log=[
-            "10:00 task-start vega-1 epoch=1", "10:40 task-end vega-1 parked WORKER-LOST no answer",
-            f"11:00 guard armed: {ID_A}", f"11:01 resume: {ID_A} picked up the shift"])
+            f"10:00 task-start vega-1 epoch={epoch_of('10:00')}", "10:40 task-end vega-1 parked WORKER-LOST no answer",
+            f"11:01 resume: {ID_A} picked up the shift"])
+        for clock in ("10:00", "11:00"):
+            self.event("armed", clock, st)
+        self.event("off", "12:00", st)
         with open(st, encoding="utf-8") as f:
             text = f.read()
         self.write(st, text.replace("## Log", "## Decisions\n- recovery: vega-1 nudged once\n- vega-2: recovery: nudged, came back\n"
                                               "- recovery: session killed, resumed\n\n## Log"))
         self.assertEqual(self.found(st), [
-            ("stall", f"10:00 {STOPPED}"),
             ("stall", "10:00 vega-1: its worker stalled · WORKER-LOST no answer"),
-            ("stall", "10:00 vega-2: its worker stalled · nudged, came back")])
+            ("stall", f"10:00:00 {STOPPED}"),
+            ("stall", "10:00:00 vega-2: its worker stalled · nudged, came back")])
 
     def test_early_end_and_forced_close(self):
         st = self.state(CLOSED, log=["11:50 task-start vega-1 epoch=1", "12:00 task-end vega-1 parked shift-close --force"])
@@ -230,7 +233,7 @@ class Derived(Journal):
         self.write(st, text.replace("## Progress\n", "## Progress\n- vega-2 · untouched: max-hours\nvega-3 · untouched: max-hours\n"
                                                      "vega-4 · untouched: removed by the user\n"))
         self.assertEqual(self.found(st), [
-            ("stall", "10:00 shift: --max-hours ended the shift before every task was started · vega-2, vega-3"),
+            ("stall", "10:00:00 shift: --max-hours ended the shift before every task was started · vega-2, vega-3"),
             ("stall", "12:00 vega-1: the shift was closed while this task was still open")])
 
 
@@ -279,6 +282,7 @@ class Close(Journal):
 
     def test_a_dead_shift_swept_later(self):
         st = self.state("open 2020-01-01 10:00", log=TWO[:1])
+        self.event("armed", int(time.time()) - 7 * 3600, st)
         self.close(st, "--stale", started=1)
         self.assertEqual([e["symptom"].split(": ", 1)[1] for e in self.entries()],
                          [STOPPED.split(": ", 1)[1], "the build hung at 0 % CPU"])
@@ -288,53 +292,61 @@ class OneEventOneEntry(Journal):
     def setUp(self):
         super().setUp()
         self.transcript([], sid=ID_B)
-        self.st = self.state("open 2020-01-01 10:00", log=["10:00 task-start vega-1 epoch=1"])
-        self.add(f"2020-01-01 10:00 guard armed: {ID_A}", before="- " + DAY)
 
-    def add(self, line, before=None):
-        with open(self.st, encoding="utf-8") as f:
-            text = f.read()
-        self.write(self.st, text.replace(before, f"- {line}\n{before}", 1) if before else f"{text}- {line}\n")
+    def died(self, hours_ago):
+        """A shift armed that long ago, with one task started in it: (state file, its stop)."""
+        armed = int(time.time()) - int(hours_ago * 3600)
+        st = self.state("open 2020-01-01 10:00", log=[f"10:00 task-start vega-1 epoch={armed + 60}"])
+        self.write(os.path.join(self.solo, "events.jsonl"), "")
+        self.write(os.path.join(self.pm, "vega", ".journal", "solo.jsonl"), "")
+        self.event("armed", armed, st)
+        return st, f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(armed))} {STOPPED}"
 
-    def resume(self, sid, by_hand=True):
-        subprocess.run([os.path.join(HERE, "shift-open.sh"), "--project", "vega", "--shift", sid, "--state", self.st],
-                       capture_output=True, env=self.env, check=True)
+    def resume(self, st, sid, by_hand=True):
+        self.assertEqual(self.sh("shift-open.sh", "--project", "vega", "--shift", sid, "--state", st).returncode, 0)
         if by_hand:
-            self.add(f"{time.strftime('%Y-%m-%d %H:%M')} resume: {sid} picked up the shift")
+            self.sh("note.sh", st, f"resume: {sid} picked up the shift")
 
     def test_one_death(self):
-        stopped = f"2020-01-01 10:00 {STOPPED}"
-        start = self.st, self.read(self.st)
-        for swept in (True, False):
+        for hours_ago, swept in ((7, True), (7, False), (1, False)):
             for by_hand in (True, False):
                 for sid in (ID_A, ID_B):
-                    with self.subTest(swept=swept, by_hand=by_hand, sid=sid):
-                        self.write(*start)
-                        self.write(os.path.join(self.pm, "vega", ".journal", "solo.jsonl"), "")
+                    with self.subTest(hours_ago=hours_ago, swept=swept, by_hand=by_hand, sid=sid):
+                        st, stopped = self.died(hours_ago)
                         if swept:
-                            self.close(self.st, "--stale", started=1)
+                            self.close(st, "--stale", started=1)
                             self.assertEqual(self.symptoms(), [stopped])
-                        self.resume(sid, by_hand)
-                        self.run_("incidents.py", self.st, "--write")
+                        self.resume(st, sid, by_hand)
+                        self.run_("incidents.py", st, "--write")
                         self.assertEqual(self.symptoms(), [stopped])
-                        self.add("2020-01-02 10:00 task-end vega-1 done ok")
-                        self.close(self.st, sid=sid)
+                        self.sh("note.sh", st, "task-end", "vega-1", "done", "ok")
+                        self.sh("shift-close.sh", sid)
                         self.assertEqual(self.symptoms(), [stopped])
                         self.assertEqual((self.row()["incidents_found"], self.row()["incidents_written"]), (1, 1))
 
     def test_two_deaths(self):
-        self.close(self.st, "--stale", started=1)
-        self.add(f"2020-01-02 09:00 guard armed: {ID_B}")
-        self.add(f"2020-01-02 09:01 resume: {ID_B} picked up the shift")
-        self.add("2020-01-02 09:02 task-start vega-1 epoch=1")
-        self.close(self.st, "--stale", sid=ID_B, started=1)
-        self.resume(ID_A)
-        self.close(self.st)
-        self.assertEqual(self.symptoms(), [f"2020-01-01 10:00 {STOPPED}", f"2020-01-02 09:01 {STOPPED}"])
+        st, first = self.died(20)
+        self.event("off", int(time.time()) - 12 * 3600, st, how="stale")
+        second = int(time.time()) - 10 * 3600
+        self.event("armed", second, st, ID_B)
+        self.close(st, "--stale", sid=ID_B, started=1)
+        self.resume(st, ID_A)
+        self.sh("shift-close.sh", ID_A)
+        self.assertEqual(self.symptoms(), [first, f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(second))} {STOPPED}"])
 
-    def test_opened_twice_before_any_task_is_no_stop(self):
-        st = self.state(CLOSED, log=[f"10:00 guard armed: {ID_A}", "10:01 shift opened", f"10:02 guard armed: {ID_A}",
-                                     "10:03 task-start vega-1 epoch=1", "11:00 task-end vega-1 done ok"])
+    def test_dead_before_any_task_and_never_swept(self):
+        st = self.state(CLOSED)
+        self.event("armed", "2030-01-01 10:00", st)
+        self.event("armed", "10:00", st)
+        self.event("off", "12:00", st)
+        self.assertEqual([e["symptom"] for e in incidents.collect(st)[0]], [f"2030-01-01 10:00:00 {STOPPED}"])
+
+    def test_not_a_stop(self):
+        # armed again at once to correct a flag; then past the guard's own limit, but closed by its session
+        st = self.state(CLOSED, log=[f"10:03 task-start vega-1 epoch={epoch_of('10:03')}", "17:00 task-end vega-1 done ok"])
+        self.event("armed", "10:00", st)
+        self.event("armed", "10:02", st)
+        self.event("off", "17:00", st)
         self.assertEqual(incidents.collect(st)[0], [])
 
     def test_details_that_change_add_nothing(self):
@@ -348,8 +360,8 @@ class OneEventOneEntry(Journal):
                        + ("" if not more else f"- {DAY} 11:00 task-end vega-1 parked WORKER-LOST no answer\n"))
             self.assertIn(f"before every task was started · {want}\n", self.run_("incidents.py", self.st, "--write").stdout)
             self.assertEqual(self.symptoms(), [
-                f"{DAY} 10:00 shift: --max-hours ended the shift before every task was started · vega-2, vega-3",
-                f"{DAY} 10:00 vega-1: its worker stalled · vega-1 nudged once"])
+                f"{DAY} 10:00 vega-1: its worker stalled · vega-1 nudged once",
+                f"{DAY} 10:00:00 shift: --max-hours ended the shift before every task was started · vega-2, vega-3"])
 
 
 class Trace(Journal):

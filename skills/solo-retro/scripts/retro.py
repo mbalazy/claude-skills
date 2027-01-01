@@ -31,6 +31,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime
 
 # realpath: the skill is installed as a link, its sibling is found in the repo.
@@ -57,20 +58,15 @@ def find_state(shift_id, project):
     return max(files, key=os.path.getmtime)
 
 
-def wall_from_state(state):
-    """(minutes, source) from the state file itself, else (None, None).
+def wall_of(shift_window):
+    """(minutes, source) the shift's guard was in force, else (None, None).
 
     The transcript's first and last message are NOT the shift: a session
     resumed the next morning reported 700 minutes for a shift that ran
-    21:45-00:52 (vega d2847400). The state file knows when the
-    shift opened and when it closed; the transcript is only the fallback.
-
-    Both stamps are read by shift_counts.open_close.
-    """
-    open_ts, close_ts = shift_counts.open_close(state["text"])
-    if open_ts and close_ts and close_ts > open_ts:
-        return round((close_ts - open_ts) / 60), "state file"
-    return None, None
+    21:45-00:52 (vega d2847400). The transcript is only the fallback."""
+    seconds = sum(max(0, min(s.end, time.time()) - s.start) if shift_window.origin == "events" else s.end - s.start
+                  for s in shift_window.stretches)
+    return (round(seconds / 60), shift_window.origin) if seconds else (None, None)
 
 
 def read_state(path):
@@ -93,7 +89,10 @@ def read_state(path):
             continue
         me = re.match(r"task-end (\S+)\s*(\S*)\s*(.*)", rest)
         if me:
-            epoch = datetime.strptime(stamp, "%Y-%m-%d %H:%M").timestamp() + 30  # the stamp has no seconds: take mid-minute
+            epoch = shift_counts.parse_stamp(stamp)
+            if epoch is None:           # typed by hand, a time that does not exist
+                continue
+            epoch += 30                 # the stamp has no seconds: take mid-minute
             for t in reversed(tasks):
                 if t["id"] == me.group(1) and t["end"] is None:
                     t["end"], t["outcome"], t["detail"] = epoch, me.group(2), me.group(3)
@@ -206,7 +205,8 @@ def main():
     project = a.project or os.path.basename(os.path.dirname(os.path.dirname(state_path)))
     state = read_state(state_path)
     tasks = state["tasks"]
-    places = shift_counts.sources(state_path, transcript=a.transcript)
+    window = shift_counts.window(state_path)
+    places = shift_counts.sources(window, a.transcript)
     tr = read_transcripts(places) if places else None
     found = shift_counts.events(places)
     counts = shift_counts.totals(found)
@@ -221,7 +221,7 @@ def main():
 
     out = {"shift": shift_id, "project": project, "state_file": state_path, "report": report if os.path.exists(report) else None,
            "transcript": transcript, "status": state["status"], "header": state["header"], "tasks": [], "shift_totals": {},
-           "counts": counts, "compactions": [], "procedure": {}, "journal": None}
+           "counts": counts, "shift_window": window.origin, "malformed_events": window.malformed, "compactions": [], "procedure": {}, "journal": None}
 
     # per task
     per = {}
@@ -247,9 +247,9 @@ def main():
                              "compactions_inside": []})
     if tr:
         cr = sum(c[1] for c in tr["calls"]); cw = sum(c[2] for c in tr["calls"]); inp = sum(c[3] for c in tr["calls"]); o = sum(c[4] for c in tr["calls"])
-        wall, wall_source = wall_from_state(state)
+        wall, wall_source = wall_of(window)
         if wall is None and tr["first"] and tr["last"]:
-            wall, wall_source = round((tr["last"] - tr["first"]) / 60), "transcript (fallback: no open/close stamp in the state file)"
+            wall, wall_source = round((tr["last"] - tr["first"]) / 60), "transcript (fallback: no window)"
         out["shift_totals"] = {"calls": len(tr["calls"]), "cache_read": cr, "cache_write": cw, "output": o, "cost_usd": round(cost_of(cr, cw, inp, o), 2),
                                "wall_minutes": wall, "wall_source": wall_source,
                                "avg_context_k": round(sum(c[1] + c[2] + c[3] for c in tr["calls"]) / max(1, len(tr["calls"])) / 1000)}
@@ -258,7 +258,7 @@ def main():
             out["compactions"].append({"at": datetime.fromtimestamp(c).strftime("%H:%M"), "by": e["by"],
                                        "where": f"inside {t['id']} at +{round((c - t['start']) / 60)} min" if t else "between tasks / outside"})
         # The close journals through a script, so no tool call shows it.
-        left = incidents.numbers(state_path, places=places)
+        left = incidents.numbers(state_path, window, places)
         out["procedure"] = {"tasks_started": len(tasks), "tasks_with_end_line": sum(1 for t in tasks if t["end"]),
                             "reviewer_spawns": tr["reviewer_spawns"], "brief_updates": tr["brief_updates"], "journal_writes": left["incidents_written"] + tr["journal_writes"],
                             "incidents_found": left["incidents_found"], "incidents_written": left["incidents_written"],
@@ -271,7 +271,8 @@ def main():
         return 0
 
     print(f"# solo retro: {shift_id} ({project})")
-    print(f"state: {state_path}\nreport: {out['report'] or 'MISSING'}\ntranscript: {transcript or 'NOT FOUND'}\nstatus: {state['status']}")
+    print(f"state: {state_path}\nreport: {out['report'] or 'MISSING'}\ntranscript: {transcript or 'NOT FOUND'}\nstatus: {state['status']}\n"
+          f"shift window: {', '.join(filter(None, [{'events': 'events', None: 'unknown'}.get(window.origin), shift_counts.label(window)]))}")
     for k, v in state["header"].items():
         print(f"{k}: {v}")
     print("\n## Per task")

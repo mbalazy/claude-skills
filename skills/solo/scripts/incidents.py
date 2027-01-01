@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """incidents.py - the incidents of one shift, and their way into the project's `solo` journal.
 
-usage: incidents.py <state-file> [<shift-id>]            print what the close would journal
-       incidents.py <state-file> [<shift-id>] --write    journal it (shift-close.sh runs this)
+usage: incidents.py <state-file>            print what the close would journal
+       incidents.py <state-file> --write    journal it (the close does this through runlog.py)
        incidents.py --format <task-id> <kind> <minutes> < the labelled lines
                                                          the Log line of one incident (for note.sh)
 
@@ -36,6 +36,7 @@ import select
 import subprocess
 import sys
 import textwrap
+import time
 from datetime import datetime
 
 import guard
@@ -206,33 +207,28 @@ def guard_blocks(events, log):
     return out
 
 
-def stops(text, log):
-    """The stamps of the stretches that ended without a close, one per stop.
-
-    The sweep of a dead shift and its resume both see the same stop, and a
-    resume leaves two lines (the script's and the session's own): each of them
-    names the stretch before it by its first stamp, and a stretch in which no
-    task moved is only the other line of the same open or resume."""
-    opened = shift_counts.open_close(text)[0]
-    begun = datetime.fromtimestamp(opened).strftime("%Y-%m-%d %H:%M") if opened else "?"
-    out, worked = [], False
-    for stamp, rest in log:
-        if re.match(r"task-(start|end) ", rest):
-            worked = True
-        elif rest.startswith("guard stale: "):
-            out.append(begun)
-        elif shift_counts.CARRIED_BY.match(rest):
-            if worked:
-                out.append(begun)
-            begun, worked = stamp, False
-    return sorted(set(out))
+def second(ts):
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def derived(text, log, already):
-    """The incidents the state file itself proves."""
-    opened = shift_counts.open_close(text)[0]
-    opened = datetime.fromtimestamp(opened).strftime("%Y-%m-%d %H:%M") if opened else "?"
-    stopped = stops(text, log)
+def stops(shift_window, text):
+    """The start of every stretch in which the shift stopped without a close.
+
+    The sweep of a dead shift and its resume both see the same stretch, so they
+    name the same stop. Armed again before the guard went stale and before any
+    task was started in between is a corrected call, not a stop."""
+    if shift_window.origin != "events":
+        return []
+    clocks = [int(n) for n in re.findall(r"^- \S+ \S+ task-start \S+ epoch=(\d+)", text, re.M)]
+    over = {"close": lambda s: False, "force": lambda s: False, "stale": lambda s: True,
+            "armed": lambda s: s.expired or any(s.start <= c < s.end for c in clocks)}
+    return [second(s.start) for s in shift_window.stretches if over.get(s.ended, lambda s: time.time() >= s.end)(s)]
+
+
+def derived(text, log, already, shift_window, day):
+    """The incidents the state file and the guard's events prove."""
+    opened = second(shift_window.stretches[0].start) if shift_window.stretches else day
+    stopped = stops(shift_window, text)
     out = [entry(s, "shift", "stall", "the shift stopped before it was closed (this is when it was last opened or resumed)") for s in stopped]
     m = re.search(r"^budget:\s*(\d+)", text, re.M)
     budget = int(m.group(1)) if m else 120
@@ -282,15 +278,20 @@ def derived(text, log, already):
     return out
 
 
-def collect(state_path, shift_id=None, places=None):
+def collect(state_path, shift_window=None, places=None):
     """(entries, malformed lines, complete). complete is False when the
-    transcripts could not be read, so guard blocks may be missing."""
+    transcripts could not be read, so guard blocks may be missing. A caller
+    that has the shift's window and transcripts already passes both."""
     with open(state_path, encoding="utf-8", errors="replace") as f:
         text = f.read()
-    log = shift_counts.LOG_LINE.findall(text)
+    if shift_window is None:
+        shift_window = shift_counts.window(state_path)
+        places = shift_counts.sources(shift_window)
+    # a line typed by hand can carry a time that does not exist
+    log = [(stamp, rest) for stamp, rest in shift_counts.LOG_LINE.findall(text) if shift_counts.parse_stamp(stamp) is not None]
     found, bad = noted(text, state_path)
-    found += derived(text, log, found)
-    events = shift_counts.events(places if places is not None else shift_counts.sources(state_path, shift_id))
+    found += derived(text, log, found, shift_window, os.path.basename(state_path)[:10])
+    events = shift_counts.events(places)
     found += guard_blocks(events or [], log)
     unique = {e["key"]: e for e in reversed(found)}         # the same note written twice in a minute is one
     return sorted(unique.values(), key=lambda e: e["symptom"]), bad, events is not None
@@ -317,10 +318,10 @@ def journaled(project):
     return out
 
 
-def numbers(state_path, shift_id=None, places=None):
+def numbers(state_path, shift_window=None, places=None):
     """The run log's two numbers. found is None when the transcripts are
     missing; written counts this shift's incidents that are in the journal."""
-    found, bad, complete = collect(state_path, shift_id, places)
+    found, bad, complete = collect(state_path, shift_window, places)
     have = journaled(project_of(state_path))
     return {"incidents_found": len(found) + len(bad) if complete else None,
             "incidents_written": sum(is_in(have, e) for e in found)}
@@ -340,8 +341,8 @@ def add(project, session, e):
     return pm(*args)
 
 
-def run(state_path, shift_id, write):
-    found, bad, complete = collect(state_path, shift_id)
+def run(state_path, write, shift_window=None, places=None):
+    found, bad, complete = collect(state_path, shift_window, places)
     project = project_of(state_path)
     session = shift_counts.session_of(os.path.basename(state_path)[:-len(".md")])
     for line in bad:
@@ -386,13 +387,13 @@ def main(argv):
         print(line)
         return 0
     args = [a for a in argv if a != "--write"]
-    if len(args) not in (1, 2) or args[0].startswith("-"):
+    if len(args) != 1 or args[0].startswith("-"):
         print(__doc__, file=sys.stderr)
         return 2
     if not os.path.isfile(args[0]):
         print(f"incidents.py: no state file: {args[0]}", file=sys.stderr)
         return 2
-    return run(args[0], args[1] if len(args) > 1 else None, "--write" in argv)
+    return run(args[0], "--write" in argv)
 
 
 if __name__ == "__main__":

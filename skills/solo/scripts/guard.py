@@ -82,6 +82,8 @@ MCP_READ_EXCEPTIONS = (r"(^|[-_])post[-_]search$", r"^create_session$", r"^resol
 
 BASE_BRANCHES = {"main", "master", "development", "develop", "dev", "trunk"}
 RESTORE_MAX_LINES = 3
+# A marker holds this much longer than its MAX_HOURS. shift-close.sh --stale has the same number.
+STALE_GRACE_HOURS = 2
 
 SHELLS = {"bash", "sh", "zsh", "fish", "dash"}
 KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "!", "time"}
@@ -115,7 +117,7 @@ def marker_for(session_id):
 
 def marker_stale(flags):
     try:
-        return time.time() - int(flags["STARTED"]) > (float(flags.get("MAX_HOURS", 4)) + 2) * 3600
+        return time.time() - int(flags["STARTED"]) > (float(flags.get("MAX_HOURS", 4)) + STALE_GRACE_HOURS) * 3600
     except (KeyError, ValueError):
         return False
 

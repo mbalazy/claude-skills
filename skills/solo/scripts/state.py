@@ -21,10 +21,10 @@ usage: state.py <state-file> append     <Section> <text...>
               solo-prep (a tracker that skill prepared), conversation (the plan
               agreed in the chat), pm (ready pm ids), intake (links, keys,
               text), mixed (more than one of these). Called by shift-open.sh.
-              The only writer of that line: the first open replaces whatever
-              stands there, a later one (the Log has a "guard armed:" line)
-              keeps it. "pm" becomes "solo-prep" when every queued task
-              carries the marker solo-prep's checker demands in each sub.
+              Writes it every time, over whatever stands there: shift-open.sh
+              decides when (the first open only) and is the only caller. "pm"
+              becomes "solo-prep" when every queued task carries the marker
+              solo-prep's checker demands in each sub.
   sections    prints every section with its line count - run it after an
               append to see that the line landed where you meant.
 
@@ -252,25 +252,19 @@ def prepared_by_solo_prep(lines):
 
 
 def cmd_set_source(path, argv):
-    if len(argv) != 1 or argv[0] not in SOURCES:
+    if len(argv) != 1 or argv[0] not in SOURCES + ("unknown",):
         usage(f"set-source needs one of: {', '.join(SOURCES)}")
     lines = read_lines(path)
-    value = source_of(lines)
-    if value != "unknown" and any(re.match(r"- \S+ \S+ guard armed: ", line) for line in lines):
-        print(f"source: {value} (already set, kept)")
-        return
     value = argv[0]
     if value == "pm" and prepared_by_solo_prep(lines):
         value = "solo-prep"
     end = header_end(lines)
-    at = next((i for i in range(end) if lines[i].startswith("source:")), None)
-    if at is None:
-        at = end
-        while at > 0 and not lines[at - 1].strip():
-            at -= 1
-        lines.insert(at, "")
-    lines[at] = f"source: {value}"
-    write_lines(path, lines)
+    had = [i for i in range(end) if lines[i].startswith("source:")]
+    at = had[0] if had else end
+    while not had and at > 0 and not lines[at - 1].strip():
+        at -= 1
+    head = [line for i, line in enumerate(lines[:end]) if i not in had]
+    write_lines(path, head[:at] + [f"source: {value}"] + head[at:] + lines[end:])
     print(f"source: {value}")
 
 
