@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for shift_counts.py and what the run log and the retro make of it. Run: python3 test_shift_counts.py"""
+"""Tests for shift_counts.py, the queue's source and what the run log and the
+retro make of both. Run: python3 test_shift_counts.py"""
 import json
 import os
 import subprocess
@@ -15,6 +16,7 @@ ID_B = "bbbbbbbb-0000-4000-8000-000000000002"
 DAY = "2030-01-02"
 BLOCKED = "solo guard (shift x): BLOCKED - git push is off for this shift: `git push`. "
 REFUSED = "PreToolUse:Bash hook error: [[ -f guard.py ] || exit 0; python3 guard.py]: " + BLOCKED
+MARK = "<!-- solo-prep:shared:start -->"
 
 
 def at(clock, day=DAY):
@@ -160,9 +162,68 @@ class GuardBlocks(Base):
         self.assertEqual(self.counts(st), (0, 0, 0, 1))
 
 
+class Source(Base):
+    def open_(self, state, *args):
+        return subprocess.run([os.path.join(HERE, "shift-open.sh"), "--project", "vega", "--shift", ID_A, "--state", state,
+                               *args], capture_output=True, text=True, env=self.env)
+
+    def line(self, state):
+        with open(state, encoding="utf-8") as f:
+            return [l.strip() for l in f if l.startswith("source:")]
+
+    def recorded(self, state):
+        self.assertEqual(self.run_("runlog.py", state, ID_A).returncode, 0)
+        with open(os.path.join(self.solo, "runs.jsonl"), encoding="utf-8") as f:
+            return json.loads(f.readlines()[-1])["source"]
+
+    def task(self, tid, text=""):
+        self.write(os.path.join(self.pm, "vega", f"{tid}-some-title.md"), f"---\nid: {tid}\n---\n{text}\n")
+
+    def test_each_value_reaches_the_run_log(self):
+        for value in ("solo-prep", "conversation", "pm", "intake", "mixed"):
+            with self.subTest(value):
+                st = self.state(CLOSED, header=["source: <solo-prep | conversation | pm | intake | mixed>   (a note)"])
+                self.assertEqual(self.recorded(st), "unknown")      # the template's placeholder is no value
+                r = self.open_(st, "--source", value)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(self.line(st), [f"source: {value}"])
+                self.assertEqual(self.recorded(st), value)
+
+    def test_missing_line_is_unknown(self):
+        st = self.state(CLOSED)
+        r = self.open_(st)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("no --source", r.stderr)
+        self.assertEqual(self.recorded(st), "unknown")
+        self.open_(st, "--source", "intake")                        # a file written before the line existed
+        self.assertEqual(self.recorded(st), "intake")
+
+    def test_set_once(self):
+        st = self.state(CLOSED, header=["source: intake"])
+        self.assertEqual(self.open_(st, "--source", "pm").returncode, 0)
+        self.assertEqual(self.open_(st).stderr.count("no --source"), 0)
+        self.assertEqual(self.line(st), ["source: intake"])
+
+    def test_wrong_value_opens_nothing(self):
+        r = self.open_(self.state(CLOSED), "--source", "slack")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(os.listdir(self.solo), [])
+
+    def test_solo_prep_tracker_is_recognised(self):
+        self.task("vega-1", MARK)
+        self.task("vega-1-1")                                       # its name starts with vega-1 too
+        st = self.state(CLOSED)
+        self.open_(st, "--source", "pm")
+        self.assertEqual(self.line(st), ["source: solo-prep"])
+        for queue in (("vega-1", "vega-1-1"), ("vega-1-1",)):       # one unprepared task is enough
+            st = self.state(CLOSED, queue=queue)
+            self.open_(st, "--source", "pm")
+            self.assertEqual(self.line(st), ["source: pm"])
+
+
 class RunLogAndRetro(Base):
     def test_close_log_and_retro_agree(self):
-        st = self.state(f"open {DAY} 10:00", header=["flags: --max-hours 9"],
+        st = self.state(f"open {DAY} 10:00", header=["source: pm", "flags: --max-hours 9"],
                         log=["10:00 task-start vega-1 epoch=" + str(int(datetime(2030, 1, 2, 10).timestamp())),
                              "11:00 task-end vega-1 done ok"])
         self.transcript([compaction("09:00"), compaction("10:30"), result("10:31", REFUSED)])
@@ -203,7 +264,7 @@ class RunLogAndRetro(Base):
                "untouched": 0, "worker_lost": 0, "review_missing": 0, "guard_blocks": 0,
                "compactions": "- compactions.sh: 6 in the coordinator, 0 in 13 worker/agent transcript(s) (transcript)"}
         log = self.write(os.path.join(self.solo, "runs.jsonl"), json.dumps(old) + "\n")
-        st = self.state(CLOSED)
+        st = self.state(CLOSED, header=["source: intake"])
         self.transcript([compaction("11:00")])
         self.run_("runlog.py", st, ID_A)
         os.remove(os.path.join(self.home, ".claude", "projects", "-x", f"{ID_A}.jsonl"))
@@ -215,8 +276,8 @@ class RunLogAndRetro(Base):
         self.assertEqual(len(rows), 3, r.stderr)
         for row, want in zip(rows, ("blocks ? compactions ?", "blocks 0+0 compactions 1+0", "blocks ? compactions ?")):
             self.assertIn(want, row)
-        self.assertRegex(rows[0], r"auto +done 1")
-        self.assertRegex(rows[1], r"auto +done 0")
+        self.assertRegex(rows[0], r"auto +\? +done 1")
+        self.assertRegex(rows[1], r"auto +intake +done 0")
 
 
 if __name__ == "__main__":

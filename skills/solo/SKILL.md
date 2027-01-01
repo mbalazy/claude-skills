@@ -33,7 +33,7 @@ The rules that matter are not left to memory. **Mechanics** (all in
 | `tick.sh <state> [budget]` | prints minutes on the current task and on the shift, exit 1 when over budget - you have no clock, this is it. The budget comes from the marker (`shift-open.sh --budget`), default 120 |
 | `launch-check.sh [repo] [--workers]` | preflight, exit 1 = stop or relaunch: the auto-compact window this session really runs with (`window.sh`), the permission mode (bypass, or auto: by flag, by the config dir's `defaultMode`, or because the config dir's managed `remote-settings.json` disables bypass), the guard hook registered in the config dir's settings.json (with `--workers` also the `solo-worker` agent installed), and the repo's shared `.claude/settings.json` `ask` rules - **an `ask` rule prompts in every mode, bypass included**, so such a repo needs `--setting-sources user,local` with the shared DENY list mirrored in `.claude/settings.local.json`. The model cannot see its own launch flags; this can |
 | `report_to.py` | finds the session that does the acceptance: `resolve <state>` prints `send: <its current name>` or `skip: <reason>`; `line` prints the `report-to:` line solo-prep puts in the tracker |
-| `runlog.py` | called by `shift-close.sh`: one line per closed shift in `~/.claude/solo/runs.jsonl` (outcomes, lost workers, missing reviews, tokens, and the compactions and guard blocks `shift_counts.py` finds inside the shift's window), derived from the state file and the transcripts; `runlog.py --show` prints the table |
+| `runlog.py` | called by `shift-close.sh`: one line per closed shift in `~/.claude/solo/runs.jsonl` (outcomes, lost workers, missing reviews, the queue's source, tokens, and the compactions and guard blocks `shift_counts.py` finds inside the shift's window), derived from the state file and the transcripts; `runlog.py --show` prints the table |
 | `shot.sh` | copies a screenshot into the folder the user looks through in the morning, under one naming scheme; `--dir` prints the default folder, `--count` the number of files |
 
 A blocked call is a fact to record (brief, state file), never something to
@@ -226,9 +226,11 @@ shifts run on one project at the same time. You are in a slot when
    and `shots:` lines are the flag, else the line in the tracker's Spec (an id
    list: the first id's parent), else the default above. Only then arm
    the guard: `scripts/shift-open.sh --project <slug> --shift <shift-id>
-   --state <state-file> [--push] [--pr] [--max-hours H] --base <base>
-   [--budget MIN]` (the guard uses `--base` to tell the base branch from a
-   task branch). **Queue of one: `--budget $((H * 60 - 30))`** (210 with the
+   --state <state-file> --source <pm | intake | mixed> [--push] [--pr]
+   [--max-hours H] --base <base> [--budget MIN]` (the guard uses `--base` to
+   tell the base branch from a task branch; `--source`: `pm` = a tracker or pm
+   ids, `intake` = only what step 4 turned into tasks, `mixed` = both).
+   **Queue of one: `--budget $((H * 60 - 30))`** (210 with the
    default 4 hours) - the whole shift minus the close is that task's budget,
    decided HERE, once, and written into the state header as `budget:`. For
    any longer queue the default 120 stands.

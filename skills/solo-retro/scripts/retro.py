@@ -98,7 +98,7 @@ def read_state(path):
                     break
     status = re.search(r"^## Status: (.*)$", text, re.M)
     header = {}
-    for key in ("project", "runtime", "flags", "window", "budget", "rig", "base"):
+    for key in ("project", "source", "runtime", "flags", "window", "budget", "rig", "base"):
         mm = re.search(rf"^{key}: (.*)$", text, re.M)
         if mm:
             header[key] = mm.group(1).strip()

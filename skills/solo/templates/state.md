@@ -4,6 +4,7 @@
 project: <slug> · repo: <path> · base: <branch>@<sha at start>
 start: <branch | detached>@<sha>   (where the checkout stood; the close returns there)
 workers: <subagents | none>   (subagents = /solo launch: this session coordinates and re-reads <skill>/prompts/loop.md after a compaction)
+source: <solo-prep | conversation | pm | intake | mixed>   (where the queue came from; scripts/shift-open.sh --source writes it)
 mode: <bypass | auto>   (the mode: line of scripts/launch-check.sh)
 runtime: <sim|web|off> · reason: <declared by pm executor show | --flag | doctor failed>
 flags: <--push --pr --max-tasks N --max-hours H>

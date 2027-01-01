@@ -4,6 +4,7 @@
 usage: state.py <state-file> append     <Section> <text...>
        state.py <state-file> set-queue  <task-id> <new line...>
        state.py <state-file> set-header <key> <value...>
+       state.py <state-file> set-source <solo-prep|conversation|pm|intake|mixed>
        state.py <state-file> sections
 
   append      adds "- <text>" as the LAST line of "## <Section>" (before the
@@ -16,6 +17,13 @@ usage: state.py <state-file> append     <Section> <text...>
               those keys (project/runtime/flags/window/budget/env/rig) under
               the "## Status:" heading - so that block counts as header too.
               Exit 1 on 0 or more than 1 match.
+  set-source  writes the header's "source:" line, where the queue came from:
+              solo-prep (a tracker that skill prepared), conversation (the plan
+              agreed in the chat), pm (ready pm ids), intake (links, keys,
+              text), mixed (more than one of these). Called by shift-open.sh.
+              Set once: a valid value already there stays. "pm" becomes
+              "solo-prep" when every queued task carries the shared-block
+              marker solo-prep's checker demands in each sub.
   sections    prints every section with its line count - run it after an
               append to see that the line landed where you meant.
 
@@ -29,12 +37,15 @@ state file overwrote the Queue section while aiming at one line. Section
 edits go through here, the Log goes through note.sh, and nothing else writes
 to the file.
 """
+import glob
 import os
 import re
 import sys
 import tempfile
 
 USAGE = __doc__.split("\n\n")[1].strip()
+SOURCES = ("solo-prep", "conversation", "pm", "intake", "mixed")
+PREPARED_MARK = "<!-- solo-prep:shared:start -->"
 
 
 def die(msg):
@@ -212,6 +223,56 @@ def cmd_set_header(path, argv):
     print(f"set-header -> header ({body_count(lines, 0, end)} lines)")
 
 
+def source_of(lines):
+    """The queue's origin as the header states it, "unknown" when it does not."""
+    for line in lines[:header_end(lines)]:
+        m = re.match(r"source:\s*(\S+)", line)
+        if m and m.group(1) in SOURCES:
+            return m.group(1)
+    return "unknown"
+
+
+def prepared_by_solo_prep(lines):
+    """True when every task of ## Queue has solo-prep's marker in its pm file."""
+    _, _, start, end = find_section(lines, "Queue")
+    ids = [line_body(line).split(" ·")[0] for line in lines[start:end] if " ·" in line]
+    root = os.environ.get("PM_DATA_DIR") or os.path.expanduser("~/.claude/pm")
+    for task_id in ids:
+        # a-3 is also the start of a-3-1's file name: the id field decides
+        own = re.compile(rf"^id:\s*['\"]?{re.escape(task_id)}['\"]?\s*$", re.M)
+        for f in glob.glob(os.path.join(root, "*", glob.escape(task_id) + "*.md")):
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+            if own.search(text) and PREPARED_MARK in text:
+                break
+        else:
+            return False
+    return bool(ids)
+
+
+def cmd_set_source(path, argv):
+    if len(argv) != 1 or argv[0] not in SOURCES:
+        usage(f"set-source needs one of: {', '.join(SOURCES)}")
+    lines = read_lines(path)
+    value = source_of(lines)
+    if value != "unknown":
+        print(f"source: {value} (already set, kept)")
+        return
+    value = argv[0]
+    if value == "pm" and prepared_by_solo_prep(lines):
+        value = "solo-prep"
+    end = header_end(lines)
+    at = next((i for i in range(end) if lines[i].startswith("source:")), None)
+    if at is None:                          # a state file older than the line
+        at = end
+        while at > 0 and not lines[at - 1].strip():
+            at -= 1
+        lines.insert(at, "")
+    lines[at] = f"source: {value}"
+    write_lines(path, lines)
+    print(f"source: {value}")
+
+
 def cmd_sections(path, argv):
     if argv:
         usage("sections takes no arguments")
@@ -232,7 +293,7 @@ def main(argv):
         usage("need <state-file> <command>")
     path, command, rest = argv[0], argv[1], argv[2:]
     handlers = {"append": cmd_append, "set-queue": cmd_set_queue,
-                "set-header": cmd_set_header, "sections": cmd_sections}
+                "set-header": cmd_set_header, "set-source": cmd_set_source, "sections": cmd_sections}
     if command not in handlers:
         usage(f"unknown command: {command}")
     handlers[command](path, rest)

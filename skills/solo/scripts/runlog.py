@@ -5,7 +5,8 @@ runlog.py --show [N]                  print the last N lines as a table
 The line is derived from the state file and the session's transcripts, never
 from what a model remembers, so the record of how the coordinator + workers shape
 behaves accumulates without anyone writing it. Compactions and guard blocks are
-shift_counts.py's numbers, null when they cannot be known. shift-close.sh calls it; a failure here never
+shift_counts.py's numbers, null when they cannot be known; `source` is the
+header line shift-open.sh wrote. shift-close.sh calls it; a failure here never
 fails the close.
 
 --show prints both numbers as <coordinator>+<agents>. Lines are only ever
@@ -14,6 +15,7 @@ overrides ~/.claude/solo."""
 import glob, json, os, re, sys, time
 
 import shift_counts
+import state as state_file
 
 LOG = os.path.join(os.environ.get("SOLO_DIR") or os.path.expanduser("~/.claude/solo"), "runs.jsonl")
 
@@ -77,7 +79,7 @@ def record(state, shift):
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "shift": shift,
         "project": first("project"), "repo": first("repo"),
         "runtime": first("runtime"), "mode": (field("mode").split() or [""])[0], "window": field("window"),
-        "flags": field("flags"),
+        "flags": field("flags"), "source": state_file.source_of(text.splitlines()),
         "tasks": tasks,
         "done": sum(t["outcome"] == "done" for t in tasks),
         "parked": sum(t["outcome"] == "parked" for t in tasks),
@@ -120,7 +122,7 @@ def show(n):
     for l in lines:
         r = json.loads(l)
         m = r.get("coordinator") or r.get("mother") or {}
-        print(f"{r['ts'][:16]} {r['project'][:18]:18} {r['mode'][:6]:6} done {r['done']} parked {r['parked']} untouched {r['untouched']}"
+        print(f"{r['ts'][:16]} {r['project'][:18]:18} {r['mode'][:6]:6} {r.get('source', '?'):12} done {r['done']} parked {r['parked']} untouched {r['untouched']}"
               f" | lost {r['worker_lost']} resumes {r.get('resumes', r.get('workers_resumed', '?'))} no-review {r['review_missing']} blocks {pair(r, 'guard_blocks')} compactions {pair(r, 'compactions')} recoveries {r.get('recoveries', '?')}"
               f" | coordinator {m.get('weighted_k', '?')}k peak {m.get('peak_ctx_k', '?')}k workers {r.get('workers_weighted_k', '?')}k others {r.get('other_agents_weighted_k', '?')}k"
               f" | {r['shift'][:8]}")
