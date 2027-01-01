@@ -4,7 +4,7 @@
 The window of a shift is the time its guard was in force.
 
 usage: shift_counts.py <state-file> [--json]
-       shift_counts.py --first <state-file>                                "yes" until the file was armed once
+       shift_counts.py --opening <state-file>                              what arming it now is: first | resume | late
        shift_counts.py --armed <state-file> <session> <epoch> <max-hours>  shift-open.sh: the guard is on
        shift_counts.py --off <state-file> <session> <close|force|stale>    shift-close.sh: a marker goes
 
@@ -23,7 +23,12 @@ earliest of:
   the next "armed" event of that session for another state file (one session
   has one marker)
   epoch + max_hours + 2 h, when the guard itself calls the marker stale
+"Next" is the order of the lines, the one thing a clock that steps cannot change.
 What the state file says about time is never read for such a shift.
+
+Events that do not add up are not trusted, and the shift is unknown, never partly
+counted: an "off" that takes a marker no "armed" left, a first event for a shift
+whose Log already held lines (armed "late"), a stretch that ends before it starts.
 
 A shift that was never armed under this record is older than it and gets a
 LEGACY window, crude on purpose and labelled in every output: one stretch, the
@@ -66,7 +71,8 @@ LEGACY_HEADING = re.compile(rf"^## Status: closed ({STAMP.pattern}).*\((?:opened
 
 # origin: "events", "legacy", or None for an unknown window
 Window = namedtuple("Window", "stretches origin malformed")
-# ended: how the "off" event says it ended, "armed" when another arming did, None while nothing has;
+# ended: how the "off" event says it ended, "armed" when another arming did (the session died), None while
+# nothing has (with end in the past: it died too);
 # expired: the guard went stale before that
 Stretch = namedtuple("Stretch", "session start end ended expired")
 
@@ -133,13 +139,15 @@ def append_event(**event):
 
 
 def read_events():
-    """(events by time, number of malformed lines)"""
+    """(events in the order they were written, number of malformed lines), (None, None) when unreadable"""
     good, bad = [], 0
     try:
         with open(events_path(), encoding="utf-8", errors="replace") as f:
             lines = [line for line in f if line.strip()]
     except FileNotFoundError:
         return [], 0
+    except OSError:
+        return None, None
     for line in lines:
         try:
             e = json.loads(line)
@@ -151,34 +159,55 @@ def read_events():
             good.append(e)
         else:
             bad += 1
-    return sorted(good, key=lambda e: e["epoch"]), bad
+    return good, bad
 
 
-def armed_before(state_path):
+def log_start(text):
+    """The first line of a state file's Log, None when nothing was noted yet."""
+    m = re.search(r"^## Log\b[^\n]*\n(?:(?!- |## ).*\n)*(- .*)", text, re.M)
+    return m and m.group(1)
+
+
+def opening(state_path):
+    """What arming this state file now is: "first"; a "resume", the events know it;
+    or "late", the shift was under way before its first event."""
     state = os.path.realpath(state_path)
-    return any(e["ev"] == "armed" and e["state"] == state for e in read_events()[0])
+    if any(e["state"] == state for e in read_events()[0] or []):
+        return "resume"
+    return "late" if os.path.isfile(state) and log_start(read_text(state)) else "first"
+
+
+def read_text(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read()
 
 
 def window(state_path):
     """The Window of the shift this state file belongs to; see the top."""
     log, malformed = read_events()
     state = os.path.realpath(state_path)
-    stretches = []
-    for i, e in enumerate(log):
-        if e["ev"] != "armed" or e["state"] != state:
+    stretches, markers, sound = [], {}, log is not None
+    for i, e in enumerate(log or []):
+        if e["ev"] == "off":
+            sound &= e["state"] != state or markers.pop(e["session"], None) == state
+            continue
+        markers[e["session"]] = e["state"]
+        if e["state"] != state:
             continue
         then = next((x for x in log[i + 1:] if (x["ev"] == "armed" and state == x["state"])
                      or (x["session"] == e["session"] and (x["ev"] == "armed" or x["state"] == state))), None)
         stale = e["epoch"] + (e["max_hours"] + guard.STALE_GRACE_HOURS) * 3600
+        sound &= e.get("open") != "late" and (not then or then["epoch"] >= e["epoch"])
         stretches.append(Stretch(e["session"], e["epoch"], min(stale, then["epoch"]) if then else stale,
                                  (then.get("how") if then["ev"] == "off" else "armed") if then else None,
                                  not then or then["epoch"] >= stale))
-    if stretches:
-        return Window(stretches, "events", malformed)
-    with open(state_path, encoding="utf-8", errors="replace") as f:
-        heading = LEGACY_HEADING.search(f.read())
+    if stretches or not sound:
+        return Window(stretches, "events", malformed) if sound else Window([], None, malformed)
+    text = read_text(state_path)
+    heading = LEGACY_HEADING.search(text)
     name = os.path.basename(state_path)[:-len(".md")]
-    closed, opened = (parse_stamp(s) for s in heading.groups()) if heading else (None, None)
+    closed = parse_stamp(heading.group(1)) if heading else None
+    opened = parse_stamp(heading.group(2)) if heading else None
     if closed is None or opened is None or opened > closed or not re.match(r"\d{4}-\d{2}-\d{2}-", name):
         return Window([], None, malformed)
     # stamps have no seconds: the closing minute belongs to the shift
@@ -311,7 +340,7 @@ def describe(shift_window, t):
     """The one line about a shift's numbers, for the state file and the command line."""
     note = label(shift_window)
     if None in t.values():
-        return ("shift_counts.py: unknown - no transcript of the shift, or neither events nor an opened and a closed stamp"
+        return ("shift_counts.py: unknown - no transcript of the shift, no events or stamps, or events that do not add up"
                 + (f" ({note})" if note else ""))
     clock = lambda ts: datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
     start, end = shift_window.stretches[0].start, shift_window.stretches[-1].end
@@ -322,12 +351,12 @@ def describe(shift_window, t):
 
 
 def main(argv):
-    if len(argv) == 2 and argv[0] == "--first":
-        print("no" if armed_before(argv[1]) else "yes")
+    if len(argv) == 2 and argv[0] == "--opening":
+        print(opening(argv[1]))
         return 0
     if len(argv) == 5 and argv[0] == "--armed":
         append_event(ev="armed", state=os.path.realpath(argv[1]), session=argv[2], epoch=int(argv[3]),
-                     max_hours=min(int(argv[4]), MAX_HOURS_LIMIT), first=not armed_before(argv[1]))
+                     max_hours=min(int(argv[4]), MAX_HOURS_LIMIT), open=opening(argv[1]))
         return 0
     if len(argv) == 4 and argv[0] == "--off":
         append_event(ev="off", state=argv[1] and os.path.realpath(argv[1]), session=argv[2], epoch=int(time.time()), how=argv[3])
@@ -350,4 +379,7 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except OSError as err:
+        sys.exit(f"shift_counts.py: {err}")

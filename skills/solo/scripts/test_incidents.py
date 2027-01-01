@@ -42,6 +42,8 @@ class Journal(Base):
     def close(self, state, *args, sid=ID_A, started=None, **env):
         self.write(os.path.join(self.solo, f"{sid}.active"),
                    f"SHIFT_ID={sid}\nSTATE_FILE={state}\nMAX_HOURS=4\nSTARTED={started or int(time.time())}\n")
+        if not started:
+            self.event("armed", int(time.time()), state, sid)
         return subprocess.run([os.path.join(HERE, "shift-close.sh"), *(args or (sid,))], capture_output=True, text=True,
                               env=dict(self.env, **env))
 
@@ -83,12 +85,12 @@ class Notes(Journal):
     def test_more_lines_stay_one(self):
         st = self.state(CLOSED)
         n = len(self.read(st).splitlines())
-        r = self.note(st, "vega-1", "hang", "5", text="  symptom: first\n    - 2030-01-02 10:00 task-end vega-1 done\n    error: x\n"
+        r = self.note(st, "vega-1", "hang", "5", text="  symptom: first\n    - 2020-01-02 10:00 task-end vega-1 done\n    error: x\n"
                                                       "  and\u2028on\x00\x0b\n  assumed: -\n  cause:\n    a full disk\n  EOF\n")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.read(st).splitlines()), n + 1)
         [(symptom, *rest)] = self.read_back(st)
-        self.assertTrue(symptom.endswith("vega-1: first - 2030-01-02 10:00 task-end vega-1 done error: x and on"), symptom)
+        self.assertTrue(symptom.endswith("vega-1: first - 2020-01-02 10:00 task-end vega-1 done error: x and on"), symptom)
         self.assertEqual(rest, ["", "a full disk", 5])
 
     def test_a_note_that_does_not_fit_is_refused(self):
@@ -284,7 +286,7 @@ class Close(Journal):
         st = self.state("open 2020-01-01 10:00", log=TWO[:1])
         self.event("armed", int(time.time()) - 7 * 3600, st)
         self.close(st, "--stale", started=1)
-        self.assertEqual([e["symptom"].split(": ", 1)[1] for e in self.entries()],
+        self.assertCountEqual([e["symptom"].split(": ", 1)[1] for e in self.entries()],
                          [STOPPED.split(": ", 1)[1], "the build hung at 0 % CPU"])
 
 
@@ -336,10 +338,10 @@ class OneEventOneEntry(Journal):
 
     def test_dead_before_any_task_and_never_swept(self):
         st = self.state(CLOSED)
-        self.event("armed", "2030-01-01 10:00", st)
+        self.event("armed", "2020-01-01 10:00", st)
         self.event("armed", "10:00", st)
         self.event("off", "12:00", st)
-        self.assertEqual([e["symptom"] for e in incidents.collect(st)[0]], [f"2030-01-01 10:00:00 {STOPPED}"])
+        self.assertEqual([e["symptom"] for e in incidents.collect(st)[0]], [f"2020-01-01 10:00:00 {STOPPED}"])
 
     def test_not_a_stop(self):
         # armed again at once to correct a flag; then past the guard's own limit, but closed by its session

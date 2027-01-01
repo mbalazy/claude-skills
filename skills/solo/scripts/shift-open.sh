@@ -7,7 +7,8 @@
 # --source: where the queue came from, one of solo-prep | conversation | pm | intake | mixed
 #           (state.py set-source explains them); only the first open of a state file writes
 #           it into the header, over whatever stands there, and without the flag it is "unknown";
-#           a resume needs no --source and cannot change it
+#           a resume needs no --source and cannot change it, and neither can the first event of a
+#           shift whose Log already holds lines
 # Every run adds an "armed" event to events.jsonl, next to the marker: shift_counts.py
 # builds the shift's window from these, never from the state file.
 # SOLO_DIR overrides the directory of the marker and of events.jsonl (tests).
@@ -37,8 +38,9 @@ done
 # tick.sh and the stale sweep do integer shell arithmetic on both.
 case "$MAX_HOURS$BUDGET" in *[!0-9]*) echo "--max-hours and --budget take whole numbers (got $MAX_HOURS, $BUDGET)" >&2; exit 1 ;; esac
 # Before the marker: a wrong value stops the open with no guard left behind.
-FIRST=$("$SCRIPT_DIR/shift_counts.py" --first "$STATE")
-if [ "$FIRST" = "yes" ]; then
+# The event log only serves counting, so nothing about it may stop the open.
+OPENING=$("$SCRIPT_DIR/shift_counts.py" --opening "$STATE") || OPENING=late
+if [ "$OPENING" = "first" ]; then
   [ -n "$SOURCE" ] || echo "WARNING: no --source - the state file and the run log will say 'unknown'" >&2
   if [ -n "$SOURCE" ] || [ -f "$STATE" ]; then
     "$SCRIPT_DIR/state.py" "$STATE" set-source "${SOURCE:-unknown}"

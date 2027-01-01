@@ -78,7 +78,9 @@ systems or message people unless the user tells YOU to in this conversation.
 5. **State file** from `templates/state.md` at
    `~/.claude/pm/<slug>/.shift/<YYYY-MM-DD>-<shift-id>.md`: every header
    line filled (`start:` = the branch and sha you stand on, `mode:` and
-   `window:` from launch-check, `workers: subagents`, `report-to: off`).
+   `window:` from launch-check, `workers: subagents`, `report-to: off`); its
+   `## Log` stays empty until step 6 ran: a shift with Log lines before its
+   first arming counts as one that began unrecorded.
 6. **Arm the guard:** `scripts/shift-open.sh --workers --project <slug>
    --shift <shift-id> --state <state-file> --source <solo-prep |
    conversation | pm | intake | mixed> [--push] [--pr] [--max-hours H]

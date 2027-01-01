@@ -75,7 +75,8 @@ skill's prompts get tuned from.
 Every closed shift is recorded in `~/.claude/solo/runs.jsonl`
 (`scripts/runlog.py --show`). Its compactions and guard blocks, and those
 `/solo-retro` prints, are counted by `scripts/shift_counts.py` over the time the
-guard was in force, which the scripts log in `~/.claude/solo/events.jsonl`. Tests:
+guard was in force, which the scripts log in `~/.claude/solo/events.jsonl`; when
+those events do not add up the numbers are unknown (`?`), never partial. Tests:
 `python3 scripts/test_guard.py`, `test_report_back.py`, `test_shift_counts.py`,
 `test_incidents.py`, and `test_docs.py`, which holds the markdown of the three
 solo skills to the files, options and sizes it names: run it after every edit of

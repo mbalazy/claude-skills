@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 RETRO = os.path.join(HERE, "..", "..", "solo-retro", "scripts", "retro.py")
 ID_A = "aaaaaaaa-0000-4000-8000-000000000001"
 ID_B = "bbbbbbbb-0000-4000-8000-000000000002"
-DAY = "2030-01-02"
+DAY = "2020-01-02"
 BLOCKED = "solo guard (shift x): BLOCKED - git push is off for this shift: `git push`. "
 REFUSED = "PreToolUse:Bash hook error: [[ -f guard.py ] || exit 0; python3 guard.py]: " + BLOCKED
 KEYS = ("compactions_coordinator", "compactions_agents", "guard_blocks_coordinator", "guard_blocks_agents")
@@ -30,7 +30,7 @@ def at(clock, day=DAY):
 
 
 def epoch_of(clock):
-    """Of "10:30", or of "2030-01-03 10:30"."""
+    """Of "10:30", or of "2020-01-03 10:30"."""
     return int(datetime.strptime(clock if "-" in clock else f"{DAY} {clock}", "%Y-%m-%d %H:%M").timestamp())
 
 
@@ -151,7 +151,7 @@ class Window(Base):
         self.event("off", "11:15", "/another/state.md", ID_B)
         self.event("off", "12:00", st)
         self.transcript([compaction("09:59:59"), compaction("10:00:00"), compaction("11:59:59"), compaction("12:00:00"),
-                         compaction("11:00", day="2030-01-03")])
+                         compaction("11:00", day="2020-01-03")])
         self.assertEqual(self.counts(st), (2, 0, 0, 0))
 
     def test_never_taken_off_ends_when_the_marker_is_stale(self):
@@ -217,14 +217,14 @@ class Window(Base):
         for sid in (ID_A, ID_B):
             with self.subTest(sid=sid):
                 self.write(os.path.join(self.solo, "events.jsonl"), "")
-                st = self.state(f"closed 2030-01-04 12:00 (opened {DAY} 10:00)")
+                st = self.state(f"closed 2020-01-04 12:00 (opened {DAY} 10:00)")
                 self.event("armed", "10:00", st)
                 self.event("off", "20:00", st, how="stale")
-                self.event("armed", "2030-01-04 10:00", st, sid)
-                self.event("off", "2030-01-04 12:00", st, sid)
-                self.transcript([compaction("10:30"), compaction("17:00"), compaction("10:00", "2030-01-03")]
-                                + ([compaction("11:00", "2030-01-04")] if sid == ID_A else []))
-                self.transcript([compaction("11:00", "2030-01-04", uuid="b")], sid=ID_B)
+                self.event("armed", "2020-01-04 10:00", st, sid)
+                self.event("off", "2020-01-04 12:00", st, sid)
+                self.transcript([compaction("10:30"), compaction("17:00"), compaction("10:00", "2020-01-03")]
+                                + ([compaction("11:00", "2020-01-04")] if sid == ID_A else []))
+                self.transcript([compaction("11:00", "2020-01-04", uuid="b")], sid=ID_B)
                 self.assertEqual(self.counts(st), (2, 0, 0, 0))
 
     def test_two_shifts_armed_in_one_minute(self):
@@ -247,6 +247,71 @@ class Window(Base):
         self.event("off", utc("10-31 01:30"), st)
         self.transcript([{**compaction("10:00", uuid=clock), "timestamp": f"2027-10-31T{clock}:00.000Z"} for clock in ("00:20", "00:50", "01:10", "01:40")])
         self.assertEqual(self.counts(st), (3, 0, 0, 0))
+
+    def unknown(self, st):
+        self.run_("runlog.py", st, ID_A)
+        self.assertEqual(self.everywhere(st), [(None,) * 4] * 3)
+        self.assertEqual(self.last_row()["shift_window"], None)
+        self.assertIn("\nshift window: unknown", self.run_(RETRO, "--state", st).stdout)
+
+    def test_the_order_of_the_lines_beats_a_clock_that_stepped_back(self):
+        st = self.state(CLOSED)
+        self.event("armed", "10:00", st)
+        self.event("off", epoch_of("11:00"), st, how="stale")
+        self.event("armed", epoch_of("11:00") - 1, st)
+        self.event("off", "12:00", st)
+        self.transcript([compaction("10:30"), compaction("11:30")])
+        self.assertEqual(self.counts(st), (2, 0, 0, 0))
+
+    def test_a_stretch_that_ends_before_it_starts_is_not_trusted(self):
+        for ev, sid in (("off", ID_A), ("armed", ID_B)):
+            with self.subTest(ev):
+                self.write(os.path.join(self.solo, "events.jsonl"), "")
+                st = self.state(CLOSED)
+                self.event("armed", "10:00", st)
+                self.event(ev, "09:00", st, sid)
+                self.transcript([compaction("10:30")])
+                self.transcript([], sid=ID_B)
+                self.unknown(st)
+
+    def test_an_off_without_its_armed_makes_the_shift_unknown(self):
+        other = "/another/state.md"
+        self.transcript([compaction("10:30")])
+        self.transcript([compaction("11:30"), compaction("11:40")], sid=ID_B)
+        for name, lines in {
+                "the resume's armed was not written": [("armed", "10:00", ID_A), ("off", "12:00", ID_B)],
+                "nothing was armed": [("off", "12:00", ID_A)],
+                "taken off twice": [("armed", "10:00", ID_A), ("off", "11:00", ID_A), ("off", "12:00", ID_A)],
+                "the marker was another shift's by then": [("armed", "10:00", ID_A), ("armed", "11:00", ID_A, other), ("off", "12:00", ID_A)]}.items():
+            with self.subTest(name):
+                self.write(os.path.join(self.solo, "events.jsonl"), "")
+                st = self.state(CLOSED)
+                for ev, clock, sid, *elsewhere in lines:
+                    self.event(ev, clock, elsewhere[0] if elsewhere else st, sid)
+                self.unknown(st)
+
+    def test_the_old_marker_of_a_resumed_shift_may_go_last(self):
+        st = self.state(CLOSED)
+        self.event("armed", "10:00", st)
+        self.event("armed", "11:00", st, ID_B)
+        self.event("off", "12:00", st, ID_B)
+        self.event("off", "12:00", st, ID_A)
+        self.transcript([compaction("10:30")])
+        self.transcript([compaction("11:30")], sid=ID_B)
+        self.assertEqual(self.counts(st), (2, 0, 0, 0))
+
+    def test_every_stretch_nobody_closed_can_be_told(self):
+        import shift_counts
+        st = self.state(CLOSED)
+        self.event("armed", "08:00", st)
+        self.event("armed", "09:00", st, ID_B)
+        self.event("off", "20:00", st, ID_B, how="stale")
+        self.event("armed", "21:00", st)
+        self.event("off", "22:00", st)
+        self.event("armed", "23:00", st, max_hours=0)
+        got = [(s.start, s.ended, s.expired) for s in shift_counts.window(st).stretches]
+        self.assertEqual(got, [(epoch_of("08:00"), "armed", False), (epoch_of("09:00"), "stale", True), (epoch_of("21:00"), "close", False),
+                               (epoch_of("23:00"), None, True)])
 
     def test_malformed_events_are_skipped_and_counted(self):
         st = self.state(CLOSED)
@@ -281,7 +346,7 @@ class Legacy(Base):
         self.state(f"open {DAY} 11:30", name=f"{ID_A}-2")
         self.transcript([compaction("09:30"), compaction("10:00"), compaction("11:45"), compaction("12:00:59"), compaction("12:01")])
         self.assertEqual(self.counts(st), (3, 0, 0, 0))
-        self.assertRegex(self.run_("shift_counts.py", st).stdout, r"to 2030-01-02 12:00, legacy window\)")
+        self.assertRegex(self.run_("shift_counts.py", st).stdout, r"to 2020-01-02 12:00, legacy window\)")
         self.assertEqual(json.loads(self.run_("shift_counts.py", st, "--json").stdout)["shift_window"], "legacy")
         self.assertIn("\nshift window: legacy window\n", self.run_(RETRO, "--state", st).stdout)
         self.assertEqual(json.loads(self.run_(RETRO, "--state", st, "--json").stdout)["shift_window"], "legacy")
@@ -290,8 +355,8 @@ class Legacy(Base):
         self.assertIn("compactions 3+0 (legacy window)", self.run_("runlog.py", "--show").stdout)
 
     def test_offsets_in_the_stamps(self):
-        st = self.state("closed 2030-01-02T12:00+0000 (opened 2030-01-02T10:00:00Z)")
-        self.transcript([{**compaction("10:00", uuid=c), "timestamp": f"2030-01-02T{c}:00Z"} for c in ("09:59", "10:01", "12:00", "12:01")])
+        st = self.state("closed 2020-01-02T12:00+0000 (opened 2020-01-02T10:00:00Z)")
+        self.transcript([{**compaction("10:00", uuid=c), "timestamp": f"2020-01-02T{c}:00Z"} for c in ("09:59", "10:01", "12:00", "12:01")])
         self.assertEqual(self.counts(st), (2, 0, 0, 0))
 
     def test_unknown_is_never_zero(self):
@@ -331,7 +396,7 @@ class Scripts(Base):
         self.sh("shift-close.sh", ID_A, "--force")
         armed, off = self.events()
         self.assertTrue(before <= armed.pop("epoch") <= off.pop("epoch") <= time.time())
-        self.assertEqual(armed, {"ev": "armed", "state": st, "session": ID_A, "max_hours": 7, "first": True})
+        self.assertEqual(armed, {"ev": "armed", "state": st, "session": ID_A, "max_hours": 7, "open": "late"})
         self.assertEqual(off, {"ev": "off", "state": st, "session": ID_A, "how": "force"})
         # a resume under a new id; the old marker goes by its own close, by the new one's close, or by the sweep
         ends = lambda: [(e["session"], e["how"]) for e in self.events()[2:]]
@@ -344,7 +409,7 @@ class Scripts(Base):
                     text = re.sub(r"STARTED=\d+", "STARTED=1", f.read())
                 self.write(marker, text)
                 self.open_(st, ID_B)
-                self.assertEqual([e["first"] for e in self.events()], [True, False])
+                self.assertEqual([e["open"] for e in self.events()], ["late", "resume"])
                 self.sh("shift-close.sh", *close)
                 self.assertEqual(ends(), want)
                 if os.path.exists(os.path.join(self.solo, f"{ID_B}.active")):
@@ -353,6 +418,42 @@ class Scripts(Base):
         self.write(os.path.join(self.solo, f"{ID_A}.active"), f"SHIFT_ID={ID_A}\nSTATE_FILE=/gone.md\nMAX_HOURS=4\nSTARTED=1\n")
         self.sh("shift-close.sh", ID_A)
         self.assertEqual((self.events()[-1]["state"], self.events()[-1]["how"]), ("/gone.md", "close"))
+
+    def test_armed_by_the_scripts_from_before_the_events(self):
+        now = datetime.now()
+        st = self.state(f"open {DAY} 10:00", header=["source: intake"], log=["10:00 task-start vega-1 epoch=1", "11:00 task-end vega-1 done ok"])
+        self.transcript([compaction("10:30")])
+        self.transcript([compaction(now.strftime("%H:%M:%S"), now.strftime("%Y-%m-%d"))], sid=ID_B)
+        r = self.open_(st, ID_B)
+        self.assertEqual((r.returncode, "no --source" in r.stderr), (0, False))
+        self.open_(st, ID_B, "--source", "pm")
+        time.sleep(1.1)
+        self.assertEqual(self.sh("shift-close.sh", ID_B).returncode, 0)
+        self.assertEqual(self.everywhere(st), [(None,) * 4] * 3)
+        self.assertEqual((self.last_row()["source"], self.last_row()["shift_window"]), ("intake", None))
+
+    def test_nothing_about_the_events_stops_the_guard(self):
+        path, marker = os.path.join(self.solo, "events.jsonl"), os.path.join(self.solo, f"{ID_A}.active")
+        good = json.dumps({"ev": "armed", "state": "/x.md", "session": ID_B, "epoch": 1, "max_hours": 4}) + "\n"
+        for how in ("no permission", "read only", "a directory"):
+            with self.subTest(how):
+                st = self.state(f"open {DAY} 10:00")
+                self.transcript([])
+                if how == "a directory":
+                    os.mkdir(path)
+                else:
+                    self.write(path, good)
+                    os.chmod(path, 0 if how == "no permission" else 0o400)
+                r = self.open_(st, ID_A, "--source", "intake")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertTrue(os.path.exists(marker))
+                self.assertIn("WARNING: no event written", r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+                os.rmdir(path) if how == "a directory" else os.chmod(path, 0o600)
+                self.assertEqual(self.sh("shift-close.sh", ID_A).returncode, 0)
+                self.assertEqual(self.everywhere(st), [(None,) * 4] * 3)
+                self.assertEqual(self.last_row()["source"], "intake")
+                os.remove(path)
 
     def test_events_say_nothing_in_the_state_file(self):
         st = self.state(f"open {DAY} 10:00")
@@ -378,10 +479,10 @@ class Scripts(Base):
             with self.subTest(project):
                 st = self.state(f"open {DAY} 10:00")
                 bad = self.state(f"open {DAY} 10:00", name=name, project=project)
+                self.open_(st)
                 with open(bad, "a", encoding="utf-8") as f:
                     f.write(f"- {DAY} 24:05 resume: {ID_A} picked up the shift\n- {DAY} 24:05 task-start vega-1 epoch=5\n- {DAY} 24:06 task-end vega-1 parked no answer\n")
                 self.transcript([])
-                self.open_(st)
                 r = self.sh("shift-close.sh", ID_A)
                 self.assertIn("run recorded", r.stdout, r.stderr)
                 self.assertEqual(self.everywhere(st), [(0, 0, 0, 0)] * 3)
@@ -597,7 +698,7 @@ class Source(Base):
 class RunLogAndRetro(Base):
     def test_close_log_and_retro_agree(self):
         st = self.state(f"open {DAY} 10:00", header=["source: pm", "flags: --max-hours 9"],
-                        log=["10:00 task-start vega-1 epoch=" + str(int(datetime(2030, 1, 2, 10).timestamp())),
+                        log=["10:00 task-start vega-1 epoch=" + str(int(datetime(2020, 1, 2, 10).timestamp())),
                              "11:00 task-end vega-1 done ok"])
         self.transcript([compaction("09:00"), compaction("10:30"), result("10:31", REFUSED)])
         self.transcript([compaction("10:40"), compaction("10:50"), result("10:41", REFUSED), result("10:42", REFUSED),

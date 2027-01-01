@@ -40,7 +40,9 @@ For a shift with workers (`/solo launch`) this is the wrong file: read
    and `shots:` lines are the flag, else the line in the tracker's Spec (an id
    list: the first id's parent), else the default of SKILL.md "Invocation"
    (`scripts/report_to.py line <session-name or id>` turns the flag's value
-   into the `<id> <name>` value the state file keeps). Only then arm
+   into the `<id> <name>` value the state file keeps). Its `## Log` stays empty
+   until the guard is armed: a shift with Log lines before its first arming
+   counts as one that began unrecorded. Only then arm
    the guard: `scripts/shift-open.sh --project <slug> --shift <shift-id>
    --state <state-file> --source <pm | intake | mixed> [--push] [--pr]
    [--max-hours H] --base <base> [--budget MIN]` (the guard uses `--base` to
