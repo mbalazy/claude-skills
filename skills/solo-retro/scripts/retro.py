@@ -11,9 +11,10 @@ solo journal, then prints:
 
   - per task: minutes (from note.sh task-start / task-end stamps), API calls,
     tokens, estimated cost, compactions that fell INSIDE the task
-  - the shift: calls, tokens, cost, wall clock (from the state file's open and
-    close stamps; the transcript only as a marked fallback - a resumed session
-    makes it lie), compactions with their position relative to the tasks,
+  - the shift: calls, tokens, cost, wall clock (from the shift's window, the
+    guard's events; the state file's open and close stamps only for a shift from
+    before the events, a "legacy" window; the transcript only as a marked
+    fallback - a resumed session makes it lie), compactions with their position relative to the tasks,
     guard blocks, over-budget ticks, journal entries
     (compactions and guard blocks come from solo's shift_counts.py, the
     module the run log takes them from, as coordinator + agents; so do the calls
@@ -151,11 +152,26 @@ def shown(n, unit=1, digits=0, suffix=""):
 
 
 def window_of(ts, tasks):
+    """The stretch of work that holds a time."""
     for i, t in enumerate(tasks):
-        end = t["end"] or (tasks[i + 1]["start"] if i + 1 < len(tasks) else float("inf"))
-        if t["start"] <= ts < end:
+        end = t["off"] or (tasks[i + 1]["starts"][0] if i + 1 < len(tasks) else float("inf"))
+        if t["starts"][0] <= ts < end:
             return t
     return None
+
+
+def stretch_of(ts, tag, tasks):
+    """The same for a worker's record, which names its task: of that task's stretches
+    the one that holds the time, else the one before it."""
+    own = [t for t in tasks if t["id"] == tag]
+    if not own:
+        return window_of(ts, tasks)
+    return window_of(ts, own) or next((t for t in reversed(own) if t["starts"][0] <= ts), own[0])
+
+
+def minute_of(ts, task):
+    """How far into the task, from the task-start this time follows."""
+    return round((ts - max([s for s in task["starts"] if s <= ts] or task["starts"][:1])) / 60)
 
 
 def read_journal(project, state_path, first, last):
@@ -216,9 +232,7 @@ def main():
     report = state_path[:-3] + "-report.md"
 
     def task_at(e):
-        """The task a compaction fell in: a worker's by its name, else by time."""
-        tag = shift_counts.task_of_transcript(e["path"]) if e["by"] == "agents" else None
-        return next((t for t in tasks if t["id"] == tag), None) or window_of(e["ts"], tasks)
+        return stretch_of(e["ts"], shift_counts.task_of_transcript(e["path"]) if e["by"] == "agents" else None, tasks)
 
     out = {"shift": shift_id, "project": project, "state_file": state_path, "report": report if os.path.exists(report) else None,
            "transcript": transcript, "status": state["status"], "header": state["header"], "tasks": [], "shift_totals": {},
@@ -226,25 +240,22 @@ def main():
            "procedure": {}, "journal": read_journal(project, state_path, tr and tr["first"], tr and tr["last"])}
 
     # per task
-    per = {}
-    if tr:
-        ids = {t["id"] for t in tasks}
-        for ts, cr, cw, inp, o, tag in tr["calls"]:
-            t = window_of(ts, tasks)
-            key = tag if tag in ids else (t["id"] if t else "(outside tasks)")
-            p = per.setdefault(key, [0, 0, 0, 0, 0])
-            p[0] += 1; p[1] += cr; p[2] += cw; p[3] += inp; p[4] += o
-    for t in tasks:
-        p = per.get(t["id"], [0, 0, 0, 0, 0]) if tr else None
+    per = [[0] * 5 for _ in tasks]
+    outside = [0] * 5
+    for ts, cr, cw, inp, o, tag in tr["calls"] if tr else []:
+        t = stretch_of(ts, tag, tasks)
+        p = next(p for p, own in zip(per, tasks) if own is t) if t else outside
+        p[0] += 1; p[1] += cr; p[2] += cw; p[3] += inp; p[4] += o
+    for t, p in zip(tasks, per):
         # no task-end yet: the transcript says how long it has been
         minutes = t["minutes"] if t["end"] else round((tr["last"] - t["start"]) / 60) if tr and tr["last"] else None
         inside = [e["ts"] for e in compactions if task_at(e) is t]
         out["tasks"].append({"id": t["id"], "minutes": minutes, "outcome": t["outcome"] or "(no task-end line)",
-                             "detail": t["detail"], **spent(p),
-                             "compactions_inside": [round((c - t["start"]) / 60) for c in inside] if tr else None})
-    if "(outside tasks)" in per:
+                             "detail": t["detail"], **spent(p if tr else None),
+                             "compactions_inside": [minute_of(c, t) for c in inside] if tr else None})
+    if outside[0]:
         out["tasks"].append({"id": "(outside tasks: step 0 / close)", "minutes": None, "outcome": "", "detail": "",
-                             **spent(per["(outside tasks)"]), "compactions_inside": []})
+                             **spent(outside), "compactions_inside": []})
     # The close journals through a script, so no tool call shows it.
     left = incidents.numbers(state_path, window, places)
     out["procedure"] = {"tasks_started": len(tasks), "tasks_with_end_line": sum(1 for t in tasks if t["end"]), **left, "state_status": state["status"],
@@ -261,7 +272,7 @@ def main():
         for e in compactions:
             c, t = e["ts"], task_at(e)
             out["compactions"].append({"at": datetime.fromtimestamp(c).strftime("%H:%M"), "by": e["by"],
-                                       "where": f"inside {t['id']} at +{round((c - t['start']) / 60)} min" if t else "between tasks / outside"})
+                                       "where": f"inside {t['id']} at +{minute_of(c, t)} min" if t else "between tasks / outside"})
         out["procedure"].update({"reviewer_spawns": tr["reviewer_spawns"], "brief_updates": tr["brief_updates"],
                                  "journal_writes": left["incidents_written"] + tr["journal_writes"],
                                  "over_budget_ticks": tr["over_budget"],

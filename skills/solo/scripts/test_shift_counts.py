@@ -99,7 +99,7 @@ class Base(unittest.TestCase):
         body = ["# solo x", "", f"## Status: {status}", "project: vega · repo: /x · base: main@1", "workers: subagents",
                 *header, "mode: auto", "", "## Queue", *(f"{q} · a title · todo" for q in queue), "", *(["## Message", *message, ""] if message else []),
                 "## Progress", "",
-                "## Compactions noticed", "", "## Log", *(f"- {DAY} {line}" for line in log)]
+                "## Compactions noticed", "", "## Log", *(f"- {line}" if line[:1] == "2" and "-" in line[:5] else f"- {DAY} {line}" for line in log)]
         return self.write(os.path.join(self.pm, project, ".shift", f"{DAY}-{name}.md"), "\n".join(body) + "\n")
 
     def run_(self, script, *args, **env):
@@ -444,6 +444,9 @@ class Scripts(Base):
         for close, want in (([ID_A], [(ID_A, "close")]), ([ID_B], [(ID_B, "close"), (ID_A, "close")]), (["--stale"], [(ID_A, "stale")])):
             with self.subTest(close):
                 os.remove(os.path.join(self.solo, "events.jsonl"))
+                with open(st, encoding="utf-8") as f:
+                    text = f.read()
+                self.write(st, re.sub(r"(?m)^## Status: closed.*$", f"## Status: open {DAY} 10:00", text))
                 self.open_(st, ID_A)
                 marker = os.path.join(self.solo, f"{ID_A}.active")
                 with open(marker, encoding="utf-8") as f:
@@ -787,6 +790,61 @@ class Tokens(Base):
                                   [start("10:00"), "10:10 task-end vega-1 parked x", start("11:00"), "11:05 task-end vega-1 done ok"])
         self.assertEqual((row, retro), ([("vega-1", 15)], [("vega-1", 10), ("vega-1", 5)]))
 
+    def test_a_pause_is_not_work(self):
+        self.transcript([])
+        start = lambda stamp: f"{stamp} task-start vega-1 epoch={epoch_of(stamp) + 30}"
+        row, retro = self.minutes(["vega-1 · done"], [start(f"{DAY} 23:00"), start("2020-01-03 08:00"), "2020-01-03 08:20 task-end vega-1 done ok"])
+        self.assertEqual((row, retro), ([("vega-1", 20)],) * 2)
+
+    def test_a_sweep_ends_the_work_where_the_log_does(self):
+        self.transcript([])
+        begun = f"10:00 task-start vega-1 epoch={epoch_of('10:00') + 30}"
+        swept = "22:00 task-end vega-1 parked shift-close --force"
+        for name, between, want in (("a gate", ["10:25 gate vega-1 exit 0 12 tests"], 25), ("a proof names no task", ["10:25 gate vega-1 exit 0", "10:31 gate-proof 1 app jest"], 31),
+                                    ("a line that begins with it", ["10:20 vega-1: shots taken"], 20), ("only the start", [], 0), ("not its own", ["10:10 gate vega-1 exit 0", "10:40 gate vega-10 exit 0", "11:00 resume: x picked up the shift"], 10)):
+            with self.subTest(name):
+                row, retro = self.minutes(["vega-1 · parked: x"], [begun, *between, swept])
+                self.assertEqual((row, retro), ([("vega-1", want)],) * 2)
+        again = [f"12:00 task-start vega-1 epoch={epoch_of('12:00') + 30}", "12:05 task-end vega-1 done ok"]
+        row, _ = self.minutes(["vega-1 · done"], [begun, "10:25 gate vega-1 exit 0", swept.replace("22:00", "11:55"), *again])
+        self.assertEqual(row, [("vega-1", 30)])
+
+    def test_the_clock_starts_where_the_minutes_do(self):
+        import runlog
+        now = int(time.time())
+        st = self.state(f"open {DAY} 10:00", log=[f"10:00 task-start vega-1 epoch={now - 9000}", f"10:00 task-start vega-1 epoch={now - 605}"])
+        self.assertIn("task vega-1: 10 min of", self.sh("tick.sh", st).stdout)
+        with open(st, encoding="utf-8") as f:
+            self.assertEqual(runlog.task_times(f.read())[0]["start"], now - 605)
+
+    def test_each_stretch_has_its_own_numbers(self):
+        start = lambda clock: f"{clock} task-start vega-1 epoch={epoch_of(clock)}"
+        st = self.state(f"closed {DAY} 15:00 (opened {DAY} 09:00)", log=[start("10:00"), "10:10 task-end vega-1 parked x", start("11:00"), start("12:00"), "12:20 task-end vega-1 done ok"])
+        self.event("armed", "09:00", st)
+        self.event("off", "15:00", st)
+        self.transcript([call("10:05", "a", 1), call("11:05", "b", 2), call("12:05", "c", 4), call("13:00", "d", 100)])
+        prompt = {"type": "user", "timestamp": at("10:00"), "message": {"role": "user", "content": "Task: vega-1\nState file: x"}}
+        file = self.transcript([prompt, call("10:06", "e", 8), call("10:40", "f", 16), call("12:06", "g", 32), call("13:30", "h", 64),
+                                compaction("10:07"), compaction("11:10"), compaction("12:15")], agent="aw-vega-1-x")
+        self.write(file[:-len(".jsonl")] + ".meta.json", json.dumps({"agentType": "solo-worker"}))
+        out = json.loads(self.run_(RETRO, "--state", st, "--json").stdout)
+        # a worker's call outside every stretch goes to the one before it
+        self.assertEqual([(t["id"][:8], t["calls"], t["compactions_inside"]) for t in out["tasks"]],
+                         [("vega-1", 3, [7]), ("vega-1", 4, [10, 15]), ("(outside", 1, [])])
+        self.assertEqual([c["where"] for c in out["compactions"]], ["inside vega-1 at +7 min", "inside vega-1 at +10 min", "inside vega-1 at +15 min"])
+        for key in ("calls", "cache_read", "cache_write", "output"):
+            self.assertEqual(sum(t[key] for t in out["tasks"]), out["shift_totals"][key], key)
+
+    def test_how_a_task_ended_is_a_word(self):
+        words = {"worker_lost": "WORKER-LOST", "review_missing": "REVIEW-MISSING", "user_stop": "USER-STOP"}
+        for key, word in words.items():
+            for said, n in ((f"{word} no answer", 1), (f"{word}: no answer", 1), (f"{word}, no answer", 1), (f"({word})", 1), (f"green;{word}.", 1),
+                            (f"NOT-{word}", 0), (f"{word}S", 0), ("ok", 0)):
+                with self.subTest(said):
+                    st = self.state(CLOSED, log=["10:00 task-start vega-1 epoch=1", f"11:00 task-end vega-1 parked {said}", f"11:01 gate vega-1 {word}: no end"])
+                    self.run_("runlog.py", st, ID_A)
+                    self.assertEqual({k: self.last_row()[k] for k in words}, {**dict.fromkeys(words, 0), key: n})
+
     def test_minutes_nobody_stamped_are_unknown(self):
         row, _ = self.minutes(["vega-1 · done · 9 min", "vega-2 · untouched: removed · 3 min", "vega-3 · done · 4 min"],
                               ["10:00 task-start vega-1 epoch=1", f"10:00 task-start vega-3 epoch={epoch_of('10:00') + 30}", "10:00 task-end vega-3 done ok"])
@@ -942,7 +1000,7 @@ class Source(Base):
         for value in ("solo-prep", "conversation", "pm", "intake", "mixed"):
             with self.subTest(value):
                 self.fresh()
-                st = self.state(CLOSED, header=["source: <solo-prep | conversation | pm | intake | mixed>   (a note)"])
+                st = self.state(f"open {DAY} 10:00", header=["source: <solo-prep | conversation | pm | intake | mixed>   (a note)"])
                 self.assertEqual(self.recorded(st), "unknown")      # the template's placeholder is no value
                 r = self.open_(st, "--source", value)
                 self.assertEqual(r.returncode, 0, r.stderr)
@@ -953,7 +1011,7 @@ class Source(Base):
         for header in ([], ["source: mixed"], ["source: mixed", "source: pm"]):
             with self.subTest(header):
                 self.fresh()
-                st = self.state(CLOSED, header=header)
+                st = self.state(f"open {DAY} 10:00", header=header)
                 r = self.open_(st)
                 self.assertEqual(r.returncode, 0)
                 self.assertIn("no --source", r.stderr)
@@ -962,7 +1020,7 @@ class Source(Base):
                 self.assertEqual(self.recorded(st), "unknown")
 
     def test_a_resume_keeps_it(self):
-        st = self.state(CLOSED)
+        st = self.state(f"open {DAY} 10:00")
         self.open_(st, "--source", "intake")
         self.assertEqual(self.open_(st, "--source", "pm").returncode, 0)
         self.assertEqual(self.open_(st).stderr.count("no --source"), 0)
@@ -974,7 +1032,7 @@ class Source(Base):
             for flag, want in (("pm", "solo-prep"), ("intake", "intake")):
                 with self.subTest(filled=filled, flag=flag):
                     self.fresh()
-                    st = self.state(CLOSED, header=[filled])
+                    st = self.state(f"open {DAY} 10:00", header=[filled])
                     self.open_(st, "--source", flag)
                     self.assertEqual(self.line(st), [f"source: {want}"])
                     self.assertEqual(self.recorded(st), want)
@@ -992,19 +1050,19 @@ class Source(Base):
         self.assertEqual(self.recorded(st), "solo-prep")
 
     def test_wrong_value_opens_nothing(self):
-        r = self.open_(self.state(CLOSED), "--source", "slack")
+        r = self.open_(self.state(f"open {DAY} 10:00"), "--source", "slack")
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(os.listdir(self.solo), [])
 
     def test_solo_prep_tracker_is_recognised(self):
         self.task("vega-1", MARK)
         self.task("vega-1-1")                                       # its name starts with vega-1 too
-        st = self.state(CLOSED)
+        st = self.state(f"open {DAY} 10:00")
         self.open_(st, "--source", "pm")
         self.assertEqual(self.line(st), ["source: solo-prep"])
         for queue in (("vega-1", "vega-1-1"), ("vega-1-1",)):       # one unprepared task is enough
             self.fresh()
-            st = self.state(CLOSED, queue=queue)
+            st = self.state(f"open {DAY} 10:00", queue=queue)
             self.open_(st, "--source", "pm")
             self.assertEqual(self.line(st), ["source: pm"])
 

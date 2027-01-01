@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""runlog.py <state-file> <shift-id>          append one line about a closed shift to ~/.claude/solo/runs.jsonl
+"""runlog.py <state-file> <shift-id>          append one line about a shift to ~/.claude/solo/runs.jsonl
 runlog.py --close <state-file> <shift-id>  the same after the rest of the close: the shift's numbers
                                            into the state file, its incidents into the journal
 runlog.py --show [N]                       print the last N lines as a table
@@ -15,7 +15,8 @@ be computed is null, and the line is written all the same.
 
 --show prints both numbers as <coordinator>+<agents> and "?" for what is not
 known or was not recorded yet when the line was written. Lines are only ever
-appended. SOLO_DIR overrides ~/.claude/solo."""
+appended, one at every close and one when the sweep takes a dead shift, so a shift
+resumed after a sweep has two and --show prints both. SOLO_DIR overrides ~/.claude/solo."""
 import json, os, re, subprocess, sys, time
 
 import incidents
@@ -51,19 +52,33 @@ def attempt(what, otherwise, do, *args):
         return otherwise
 
 
+# The detail of a task-end shift-close.sh wrote for a task nobody had ended.
+FORCED = "shift-close --force"
+
+
 def task_times(text):
-    """Every stretch of work on a task, in order: {id, start, end, minutes, outcome, detail}, from
-    the stamps note.sh wrote into the Log. end and minutes are None without a task-end. The only
-    source of a task's minutes, here and in solo-retro: what a Progress line says was typed."""
-    tasks = []
+    """Every stretch of work on a task, in order: {id, start, end, minutes, outcome, detail, starts,
+    off}, from the stamps note.sh wrote into the Log. end and minutes are None without a task-end.
+    The only source of a task's minutes, here and in solo-retro: what a Progress line says was typed.
+
+    minutes run from `start`, the last task-start before the task-end, where tick.sh starts too: a
+    task is stamped again after a pause. They run to `end`: the task-end, or the task's last Log line
+    when a sweep or --force wrote the task-end, long after the work stopped. Whose a call is, is
+    another question: everything from starts[0] to `off`, the task-end's own time, is the task's."""
+    tasks, seen = [], {}            # seen: the time of each task's last line
     for e in state_file.log_entries(text):
         ms = e.word == "task-start" and re.match(r"(\S+) epoch=(\d+)", e.rest)
         if ms:
+            start = seen[ms.group(1)] = int(ms.group(2))
             # A second task-start with no task-end between is the same task
             # picked up after a resume, not a second task.
-            if any(t["id"] == ms.group(1) and t["end"] is None for t in tasks):
-                continue
-            tasks.append({"id": ms.group(1), "start": int(ms.group(2)), "end": None, "minutes": None, "outcome": None, "detail": ""})
+            again = next((t for t in tasks if t["id"] == ms.group(1) and t["end"] is None), None)
+            if again:
+                again["start"] = start
+                again["starts"].append(start)
+            else:
+                tasks.append({"id": ms.group(1), "start": start, "end": None, "minutes": None, "outcome": None, "detail": "",
+                              "starts": [start], "off": None})
             continue
         me = e.word == "task-end" and re.match(r"(\S+)\s*(\S*)\s*(.*)", e.rest)
         if me:
@@ -73,9 +88,15 @@ def task_times(text):
             epoch += 30                 # the stamp has no seconds: take mid-minute
             for t in reversed(tasks):
                 if t["id"] == me.group(1) and t["end"] is None:
-                    t["end"], t["outcome"], t["detail"] = epoch, me.group(2), me.group(3)
-                    t["minutes"] = round((epoch - t["start"]) / 60)
+                    t["off"], t["outcome"], t["detail"] = epoch, me.group(2), me.group(3)
+                    t["end"] = max(t["start"], seen[t["id"]]) if me.group(3) == FORCED else epoch
+                    t["minutes"] = round((t["end"] - t["start"]) / 60)
                     break
+            continue
+        # a gate-proof names no task: only the one at work writes it
+        for task in [t["id"] for t in tasks if t["end"] is None]:
+            if e.word == "gate-proof" or re.search(rf"(?<![\w-]){re.escape(task)}(?![\w-])", f"{e.word} {e.rest}"):
+                seen[task] = (shift_counts.parse_stamp(e.stamp) or seen[task] - 30) + 30
     return tasks
 
 
@@ -99,7 +120,7 @@ def from_state(state):
     tasks = list(final.values())
     log = state_file.log_entries(text)
     workers = [e.rest for e in log if e.word == "worker"] or section(text, "Workers")
-    ended = lambda how: sum(e.word == "task-end" and how in e.rest.split() for e in log)
+    ended = lambda how: sum(e.word == "task-end" and bool(re.search(rf"(?<![\w-]){how}(?![\w-])", e.rest)) for e in log)
     return {
         "project": first("project"), "repo": first("repo"),
         "runtime": first("runtime"), "mode": (field("mode").split() or [""])[0], "window": field("window"),
