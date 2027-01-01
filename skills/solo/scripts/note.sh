@@ -6,6 +6,11 @@
 # usage: note.sh <state-file> <text...>
 #        note.sh <state-file> task-start <task-id>
 #        note.sh <state-file> task-end <task-id> <done|parked> <detail...>
+#        note.sh <state-file> incident <task-id> <kind> <minutes lost> '<symptom>' ['<false conclusion>'] ['<cause>']
+#
+# An incident is written the moment it happens; the close turns these lines
+# into journal entries. incidents.py holds the format and the kinds, and a call
+# that does not fit is refused here, while its author can still fix it.
 #
 # task-start / task-end and their arguments are SEPARATE shell arguments:
 #   note.sh "$ST" task-start vega-1            <- right
@@ -16,12 +21,17 @@ set -euo pipefail
 STATE="$1"; shift
 [ -f "$STATE" ] || { echo "no state file: $STATE" >&2; exit 1; }
 case "${1:-}" in
-  "task-start "*|"task-end "*)
+  "task-start "*|"task-end "*|"incident "*)
     echo "note.sh: '$1' is ONE argument - split it:" >&2
     echo "  note.sh \"\$ST\" ${1%% *} ${1#* }" >&2
     echo "  (as one argument the epoch stamp is not written and tick.sh has no clock)" >&2
     exit 1 ;;
 esac
+if [ "${1:-}" = "incident" ]; then
+  shift
+  LINE=$("$(dirname "$0")/incidents.py" --format "$@") || exit 1
+  set -- "$LINE"
+fi
 TS=$(date '+%Y-%m-%d %H:%M')
 # state.py rewrites the whole file; without this lock an append that lands
 # between its read and its replace is lost (two writers: the session that runs

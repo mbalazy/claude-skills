@@ -7,13 +7,16 @@ from what a model remembers, so the record of how the coordinator + workers shap
 behaves accumulates without anyone writing it. Compactions and guard blocks are
 shift_counts.py's numbers, null when they cannot be known, and the token totals
 cover the same window and sessions; `source` is the header line shift-open.sh
-wrote. shift-close.sh calls it; a failure here never fails the close.
+wrote; incidents_found / incidents_written are incidents.py's (found, and of
+those in the project's journal). shift-close.sh calls it after the journaling;
+a failure here never fails the close.
 
 --show prints both numbers as <coordinator>+<agents>. Lines are only ever
 appended: one written before a field existed shows "?" there. SOLO_DIR
 overrides ~/.claude/solo."""
 import json, os, re, sys, time
 
+import incidents
 import shift_counts
 import state as state_file
 
@@ -29,6 +32,14 @@ def usage(calls):
 def section(text, name):
     m = re.search(rf"(?ms)^## {re.escape(name)}[^\n]*\n(.*?)(?=^## |\Z)", text)
     return [l.strip() for l in (m.group(1) if m else "").splitlines() if l.strip().startswith("-")]
+
+
+def incident_numbers(state, shift):
+    try:
+        return incidents.numbers(state, shift)
+    except Exception as e:              # a bad incident must not cost the shift its whole line
+        print(f"incidents not counted: {e!r}", file=sys.stderr)
+        return {"incidents_found": None, "incidents_written": None}
 
 
 def record(state, shift):
@@ -66,7 +77,7 @@ def record(state, shift):
         "review_missing": sum("task-end" in l and "REVIEW-MISSING" in l for l in log),
         "user_stop": sum("task-end" in l and "USER-STOP" in l for l in log),
         "recoveries": sum("recover" in l.lower() for l in section(text, "Decisions")),
-        **shift_counts.totals(shift_counts.events(places)),
+        **shift_counts.totals(shift_counts.events(places)), **incident_numbers(state, shift),
         "first_log": log[0][2:18] if log else "", "last_log": log[-1][2:18] if log else "",
         "state": state,
     }
@@ -95,11 +106,14 @@ def show(n):
         a, b = (r.get(f"{name}_{by}") for by in ("coordinator", "agents"))
         return "?" if a is None or b is None else f"{a}+{b}"
 
+    def known(r, name):
+        return "?" if r.get(name) is None else r[name]
+
     for l in lines:
         r = json.loads(l)
         m = r.get("coordinator") or r.get("mother") or {}
         print(f"{r['ts'][:16]} {r['project'][:18]:18} {r['mode'][:6]:6} {r.get('source', '?'):12} done {r['done']} parked {r['parked']} untouched {r['untouched']}"
-              f" | lost {r['worker_lost']} resumes {r.get('resumes', r.get('workers_resumed', '?'))} no-review {r['review_missing']} blocks {pair(r, 'guard_blocks')} compactions {pair(r, 'compactions')} recoveries {r.get('recoveries', '?')}"
+              f" | lost {r['worker_lost']} resumes {r.get('resumes', r.get('workers_resumed', '?'))} no-review {r['review_missing']} blocks {pair(r, 'guard_blocks')} compactions {pair(r, 'compactions')} incidents {known(r, 'incidents_found')} journaled {known(r, 'incidents_written')} recoveries {r.get('recoveries', '?')}"
               f" | coordinator {m.get('weighted_k', '?')}k peak {m.get('peak_ctx_k', '?')}k workers {r.get('workers_weighted_k', '?')}k others {r.get('other_agents_weighted_k', '?')}k"
               f" | {r['shift'][:8]}")
     return 0

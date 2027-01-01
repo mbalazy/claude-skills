@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Tests for incidents.py, `note.sh incident` and the close. Run: python3 test_incidents.py"""
+import json
+import os
+import subprocess
+import time
+import unittest
+
+import incidents
+from test_shift_counts import CLOSED, DAY, HERE, ID_A, ID_B, REFUSED, Base, result
+
+
+class Journal(Base):
+    def setUp(self):
+        super().setUp()
+        self.declare()
+        self.transcript([])
+
+    def declare(self, project="vega"):
+        self.write(os.path.join(self.pm, project, "declares-solo"), "")
+
+    def entries(self, project="vega"):
+        try:
+            with open(os.path.join(self.pm, project, ".journal", "solo.jsonl"), encoding="utf-8") as f:
+                return [json.loads(l) for l in f]
+        except FileNotFoundError:
+            return []
+
+    def note(self, state, *args):
+        return subprocess.run([os.path.join(HERE, "note.sh"), state, "incident", *args], capture_output=True, text=True, env=self.env)
+
+    def close(self, state, *args, sid=ID_A, started=None, **env):
+        self.write(os.path.join(self.solo, f"{sid}.active"),
+                   f"SHIFT_ID={sid}\nSTATE_FILE={state}\nMAX_HOURS=4\nSTARTED={started or int(time.time())}\n")
+        return subprocess.run([os.path.join(HERE, "shift-close.sh"), *(args or (sid,))], capture_output=True, text=True,
+                              env=dict(self.env, **env))
+
+    def row(self):
+        with open(os.path.join(self.solo, "runs.jsonl"), encoding="utf-8") as f:
+            return json.loads(f.readlines()[-1])
+
+
+TWO = ["10:30 incident vega-1 hang 20 min | the build hung at 0 % CPU | the code loops | a full disk",
+       "11:30 incident vega-2 false-pass 5 min | the screen was blank | - | -"]
+
+
+class Notes(Journal):
+    def test_note_and_read_back(self):
+        st = self.state(CLOSED)
+        r = self.note(st, "vega-1", "hang", "20", "the `build` hung |\n at 0 %", "", "a full disk")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout, r"incident vega-1 hang 20 min \| the `build` hung / at 0 % \| - \| a full disk\n$")
+        found, bad, _ = incidents.collect(st, None, [])
+        self.assertEqual((len(found), bad), (1, []))
+        self.assertEqual((found[0]["cost_min"], found[0]["false_conclusion"], found[0]["cause"]), (20, "", "a full disk"))
+
+    def test_a_note_that_does_not_fit_is_refused(self):
+        st = self.state(CLOSED)
+        with open(st, encoding="utf-8") as f:
+            before = f.read()
+        for args in (("vega-1", "slow", "5", "x"), ("vega-1", "hang", "ten", "x"), ("vega-1", "hang", "5", " "),
+                     ("vega-1", "hang", "5"), ("vega-1", "guard-block", "5", "x"), ("vega 1", "hang", "5", "x")):
+            r = self.note(st, *args)
+            self.assertEqual(r.returncode, 1, args)
+            self.assertIn("incident: ", r.stderr)
+        r = subprocess.run([os.path.join(HERE, "note.sh"), st, "incident vega-1 hang 5 x"], capture_output=True, env=self.env)
+        self.assertEqual(r.returncode, 1)               # one quoted argument
+        with open(st, encoding="utf-8") as f:
+            self.assertEqual(f.read(), before)
+
+
+class Write(Journal):
+    def test_two_tasks_written_once(self):
+        st = self.state(CLOSED, log=TWO)
+        dry = self.run_("incidents.py", st)
+        self.assertIn("2 found, 0 malformed, 0 already in the journal, 2 to write", dry.stdout)
+        self.assertEqual(self.entries(), [])
+        r = self.run_("incidents.py", st, ID_A, "--write")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(self.entries(), [
+            {"symptom": f"{DAY} 10:30 vega-1: the build hung at 0 % CPU", "tag": "hang", "session": ID_A,
+             "false": "the code loops", "cause": "a full disk", "cost": "20"},
+            {"symptom": f"{DAY} 11:30 vega-2: the screen was blank", "tag": "false-pass", "session": ID_A, "cost": "5"}])
+        again = self.run_("incidents.py", st, ID_A, "--write")
+        self.assertIn("2 already in the journal, 0 written", again.stdout)
+        self.assertEqual(len(self.entries()), 2)
+
+    def test_a_failed_entry_is_retried(self):
+        st = self.state(CLOSED, log=TWO)
+        r = self.run_("incidents.py", st, "--write", FAKE_PM="refuses-hang")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("NOT journaled: " + DAY + " 10:30 vega-1", r.stdout)
+        self.assertIn("1 written", r.stdout)
+        self.run_("incidents.py", st, "--write")
+        self.assertEqual(sorted(e["tag"] for e in self.entries()), ["false-pass", "hang"])
+
+    def test_malformed_is_reported_with_its_line(self):
+        st = self.state(CLOSED, log=TWO[:1] + ["10:40 incident: the sim died", "10:41 incident vega-1 oops 3 min | x | - | -",
+                                               "10:42 an incident mentioned in passing"])
+        r = self.run_("incidents.py", st, "--write")
+        with open(st, encoding="utf-8") as f:
+            n = next(i for i, l in enumerate(f, 1) if "the sim died" in l)
+        self.assertIn(f"{st}:{n}: malformed incident", r.stdout)
+        self.assertIn(f"{st}:{n + 1}: malformed incident (unknown kind 'oops')", r.stdout)
+        self.assertIn("3 found, 2 malformed", r.stdout)
+        self.assertEqual((r.returncode, len(self.entries())), (1, 1))
+
+    def test_no_journal_declared(self):
+        st = self.state(CLOSED, log=TWO, project="lyra")
+        r = self.run_("incidents.py", st, "--write")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("project lyra declares no `solo` journal: 2 incident(s) found, nothing written", r.stdout)
+        self.assertEqual(self.entries("lyra"), [])
+
+
+class Derived(Journal):
+    def found(self, state):
+        return [(e["kind"], e["symptom"][len(DAY) + 1:]) for e in incidents.collect(state, None, [])[0]]
+
+    def test_guard_block_names_the_class_not_the_command(self):
+        secret = REFUSED.replace("`git push`", "`TOKEN=abc git push https://x.example/private`")
+        st = self.state(CLOSED, log=["10:00 task-start vega-1 epoch=1", "10:20 task-end vega-1 done ok"])
+        self.transcript([result("10:10:07", secret), result("10:30", secret)])
+        worker = self.transcript([result("11:00", secret)], agent="aw-vega-2-x")
+        self.write(worker[:-len(".jsonl")] + ".meta.json", json.dumps({"name": "w-vega-2"}))
+        self.run_("incidents.py", st, "--write")
+        rule = "the guard refused `git push`: git push is off for this shift"
+        self.assertEqual([e["symptom"] for e in self.entries()], [
+            f"{DAY} 10:10:07 vega-1: {rule}", f"{DAY} 10:30:00 shift: {rule}", f"{DAY} 11:00:00 vega-2: {rule}"])
+        self.assertEqual({e["tag"] for e in self.entries()}, {"guard-block"})
+
+    def test_command_classes(self):
+        for reason, want in (("gh pr merge is the user's call, never the shift's: `gh -R o/r pr merge 1`", "gh pr merge"),
+                             ("mcp__x__send_message: first verb in the name is a write verb ('send')", "mcp__x__send_message"),
+                             ("pm_add_task is off during a shift - a finding goes to record.md", "pm_add_task"),
+                             ("git clean discards work: `git -C /x clean -fd`. Do not reach the same effect another way", "git clean")):
+            self.assertEqual(incidents.refused(reason)[0], want)
+
+    def test_budget(self):
+        log = ["10:00 task-start vega-1 epoch=1", "12:05 task-end vega-1 parked gate still red",
+               "12:05 task-start vega-2 epoch=1", "12:10 task-end vega-2 parked no credentials"]
+        st = self.state(CLOSED, log=log)
+        self.assertEqual(self.found(st), [("budget", "12:05 vega-1: parked after 125 min of a 120 min budget: gate still red")])
+        st = self.state(CLOSED, log=log + ["11:59 incident vega-1 budget 60 min | two cold builds | - | -"])
+        self.assertEqual(self.found(st), [("budget", "11:59 vega-1: two cold builds")])     # the note says more
+
+    def test_lost_recovered_resumed(self):
+        st = self.state(CLOSED, queue=("vega-1", "vega-2"), log=[
+            "10:00 task-start vega-1 epoch=1", "10:40 task-end vega-1 parked WORKER-LOST no answer",
+            f"11:00 resume: {ID_A} picked up the shift"])
+        with open(st, encoding="utf-8") as f:
+            text = f.read()
+        self.write(st, text.replace("## Log", "## Decisions\n- recovery: vega-1 nudged once\n- vega-2: recovery: nudged, came back\n"
+                                              "- recovery: session killed, resumed\n\n## Log"))
+        self.assertEqual(self.found(st), [
+            ("stall", "10:00 vega-2: worker recovered: nudged, came back"),
+            ("stall", "10:40 vega-1: the worker did not finish, its task was parked: WORKER-LOST no answer"),
+            ("stall", "11:00 shift: the shift had stopped and was picked up again")])
+
+
+class Close(Journal):
+    def test_close_journals_then_records(self):
+        now = time.strftime("%Y-%m-%d %H:%M")
+        st = self.state(f"open {now}", log=TWO)
+        r = self.close(st)
+        self.assertIn("2 found, 0 malformed, 0 already in the journal, 2 written", r.stdout, r.stderr)
+        self.assertEqual((self.row()["incidents_found"], self.row()["incidents_written"]), (2, 2))
+        self.assertIn("incidents 2 journaled 2", self.run_("runlog.py", "--show").stdout)
+        self.close(st)
+        self.assertEqual(len(self.entries()), 2)
+
+    def test_resumed_shift_closed_by_the_new_session(self):
+        now = time.strftime("%Y-%m-%d %H:%M")
+        st = self.state(f"open {now}", log=TWO)
+        self.close(st)
+        with open(st, "a", encoding="utf-8") as f:
+            f.write(f"- {now} resume: {ID_B} picked up the shift\n")
+        self.transcript([], sid=ID_B)
+        self.close(st, sid=ID_B)
+        self.assertEqual([e["tag"] for e in self.entries()], ["hang", "false-pass", "stall"])
+        self.assertEqual({e["session"] for e in self.entries()}, {ID_A})
+
+    def test_truly_none_is_zero_and_unknown_is_null(self):
+        now = time.strftime("%Y-%m-%d %H:%M")
+        self.close(self.state(f"open {now}"))
+        self.assertEqual((self.row()["incidents_found"], self.row()["incidents_written"]), (0, 0))
+        os.remove(os.path.join(self.home, ".claude", "projects", "-x", f"{ID_A}.jsonl"))
+        self.close(self.state(f"open {now}", log=TWO))
+        self.assertEqual((self.row()["incidents_found"], self.row()["incidents_written"]), (None, 2))
+        self.assertIn("incidents ? journaled 2", self.run_("runlog.py", "--show").stdout)
+
+    def test_the_shift_closes_when_the_journal_cannot_be_written(self):
+        now = time.strftime("%Y-%m-%d %H:%M")
+        nowhere = os.path.dirname(subprocess.run(["which", "python3"], capture_output=True, text=True).stdout)
+        for env in ({"FAKE_PM": "broken"}, {"PATH": f"{nowhere}:/usr/bin:/bin"}):
+            st = self.state(f"open {now}", log=TWO)
+            r = self.close(st, **env)
+            self.assertEqual(r.returncode, 0)
+            self.assertIn("pm could not be used", r.stdout)
+            self.assertIn("solo run closed", r.stdout)
+            self.assertFalse(os.path.exists(os.path.join(self.solo, f"{ID_A}.active")))
+            self.assertEqual((self.row()["incidents_found"], self.row()["incidents_written"]), (2, 0))
+
+    def test_a_dead_shift_swept_later(self):
+        st = self.state("open 2020-01-01 10:00", log=TWO[:1])
+        self.close(st, "--stale", started=1)
+        self.assertEqual([e["symptom"].split(": ", 1)[1] for e in self.entries()],
+                         ["the shift died: nobody closed it before its marker went stale", "the build hung at 0 % CPU"])
+
+
+if __name__ == "__main__":
+    unittest.main()

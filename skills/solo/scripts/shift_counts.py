@@ -7,7 +7,7 @@ Prints compactions and guard blocks, each for the coordinator (the session
 itself) and for its agents (every transcript under <session>/subagents/:
 workers, reviewers). Exit 2 when they cannot be known: no transcript, no open
 stamp in the state file, or a <shift-id> the state file does not name.
-runlog.py, shift-close.sh and solo-retro's retro.py read the
+runlog.py, incidents.py, shift-close.sh and solo-retro's retro.py read the
 transcripts only through this module, token totals included, so the run log and
 the retro cannot disagree.
 

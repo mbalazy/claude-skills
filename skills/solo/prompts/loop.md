@@ -152,8 +152,9 @@ correction to it.
    or detached at that sha - because the user was working there before the
    shift and is back in this session after it. Every queued task with a
    final `## Progress` line (never started: `<id> · untouched: <reason>`),
-   the tracker's Log line. Section 1b when the project declares a `solo`
-   journal.
+   the tracker's Log line. Then section 1b: run `scripts/incidents.py
+   <state>`, read its list, note what is missing. A worker's incidents are
+   already in the state file; step 4 writes the journal.
 2. **Acceptance.** `prompts/acceptance.md`. Its findings go into each task's
    `record.md`; a fix goes onto the task's branch.
 3. **The report and details files.** `prompts/report.md` sections 2-3, built
@@ -162,13 +163,14 @@ correction to it.
    `record.md` files.
 4. **`scripts/shift-close.sh <shift-id>`.** It refuses while a task has
    `task-start` and no `task-end`: write the missing line (D.2), do not reach
-   for `--force`. It records the run in `~/.claude/solo/runs.jsonl`.
+   for `--force`. It journals the incidents and records the run in
+   `~/.claude/solo/runs.jsonl`.
 5. **One chat answer.** `prompts/report.md` section 4 (the digest), printed
    now, once. Nothing else is printed about the shift before it.
 
 ## What you write in the state file
 
-The `worker` and `resume` Log lines, `## Decisions` lines for recoveries and
+The `worker`, `resume` and your own `incident` Log lines, `## Decisions` lines for recoveries and
 for what the user asked mid-shift, `## Cleanup` lines of section E, and at
 the close the `untouched` Progress lines of tasks never started. Everything
 else about a task is its worker's, except for a lost or stopped worker (D).

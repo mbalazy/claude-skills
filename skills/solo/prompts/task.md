@@ -50,7 +50,7 @@ header, step 11 does not apply, and after step 10 you take the next id.
    criteria. Ten minutes of certainty beat an hour of guessing; a night lost
    to a question nobody can answer is worse than either.
 
-**Two rules about the tools, for the whole task:**
+**Three rules about the tools, for the whole task:**
 
 - **The state file is written ONLY by `scripts/state.py` (the sections) and
   `scripts/note.sh` (the Log).** No `sed -i`, no `python3 -c`, no Edit, no
@@ -60,6 +60,17 @@ header, step 11 does not apply, and after step 10 you take the next id.
   nothing - when the section or the task id is not there.
 - **This session's Bash tool is zsh, not your fish shell.** `set X`, `and`,
   `or`, `string ...` fail here. Write POSIX: `VAR=value`, `&&`, `||`, `$(...)`.
+- **An incident is noted the moment it happens**, never at the end:
+  `scripts/note.sh <state> incident <id> <kind> <minutes lost> '<symptom, as it
+  looked before you knew the cause>' '<what you wrongly concluded, or empty>'
+  '<cause, only when verified, else empty>'` (single quotes: backticks in double
+  ones run). Kinds: `hang` (a command hung or hit its timeout), `false-pass` (a
+  reading you took as evidence and later refuted), `bad-call` (a decision you
+  reversed), `compaction` (a step redone or skipped after one), `budget`
+  (`tick.sh` says over: what ate the time), `denied` (the permission mode
+  refused a call), `stall`. The close makes journal entries of these lines and
+  finds the guard's blocks by itself. A rig that lied goes to the rig journal
+  only (`prompts/runtime.md`).
 
 ## 2. Branch
 

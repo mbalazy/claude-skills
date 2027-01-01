@@ -27,33 +27,31 @@
   LAST command of the shift, after the report is written and printed (only the
   message of section 5 follows it; a launch shift follows the order of
   `prompts/loop.md` section H instead). It
-  appends the compactions and guard blocks counted in the transcripts to
+  writes the shift's incidents to the `solo` journal (section 1b) and appends
+  the compactions and guard blocks counted in the transcripts to
   `## Compactions noticed` on its way out, so that section is never empty - the
   retro reads it against the ones the shift itself noticed.
 
 ## 1b. Journal the shift's incidents
 
-Walk the state file (`## Progress`, `## Decisions`, `## Compactions
-noticed`) and write one `pm_journal_add` entry on the project's
-`solo` journal per incident of these kinds - events, not metrics
-(cost and time per task belong in report section 4, not here):
+Incidents were noted when they happened (`scripts/note.sh <state> incident
+...`, `prompts/task.md` step 1). `scripts/shift-close.sh` turns them into
+entries of the project's `solo` journal, together with what needs no note:
+guard blocks, tasks parked on the budget, lost or recovered workers, a shift
+that died or was resumed. So here, before the report:
 
-| kind | tag | example symptom |
-|---|---|---|
-| a step redone or skipped after a compaction, or a resume that landed in the wrong place | `compaction` | "after the summary the branch was created twice" |
-| a task parked on the time budget | `budget` | "task X at 120 min still red on the gate" |
-| a command that hung or timed out | `hang` | "sim-ui.sh source hung 120 s twice" |
-| a reading first taken as evidence and later refuted | `false-pass` | "CONFIRMED on a screenshot before the negative control" |
-| a decision that turned out wrong without a human to stop it | `bad-call` | "chose to skip the migration, the gate failed on it" |
-| the shift ended early (window wall, crash, dirty tree) | `stall` | "session stalled at 02:10 on the usage limit" |
+1. Run `scripts/incidents.py <state-file>` and read its output: it prints what
+   the close will write, and writes nothing. A `malformed` line names its file
+   and line: note the incident again in the right format; the bad line stays
+   and keeps being reported.
+2. An incident you know of that is not in the list: note it now, with `shift`
+   as the task id when it belongs to none. `note.sh` names the kinds. Events
+   only: cost and time per task belong in report section 4. Rig incidents go
+   to the rig journal (`prompts/runtime.md`), never here.
 
-Fields: `symptom` (as it looked before the cause was known), `false_conclusion`
-when there was one, `cause` (verified only), `cost_min` (rough), `tags` (reuse
-the ones `pm_journal_list` returns), `session` = the shift id, `fix` EMPTY -
-the fix is a later change to this skill, recorded by a later entry that
-`resolves` this one. Rig incidents go to the rig journal (`sim-rig` /
-`android-rig` / `web-rig`) as `prompts/runtime.md` says, never here. No `solo` journal
-declared for the project: one line in the report, nothing invented.
+Write no entry by hand. "declares no `solo` journal" = one line in the report.
+`fix` stays empty: it is a later change to this skill, recorded by a later
+entry that `resolves` this one.
 
 ## 2. The report file
 

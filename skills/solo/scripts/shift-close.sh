@@ -1,7 +1,8 @@
 #!/bin/bash
 # Close a solo run: refuse while a task is still open, set the state file's
 # heading to `## Status: closed <ts>`, record the shift's compactions and guard
-# blocks (shift_counts.py), then remove the run's per-session marker and print
+# blocks (shift_counts.py), write its incidents to the project's solo journal
+# (incidents.py), then remove the run's per-session marker and print
 # how long it ran. (--stale leaves the
 # heading `open`: a dead run is still one `/solo resume` continues.)
 #
@@ -94,6 +95,8 @@ PY
     # heading: the closing stamp is the end of the window they are taken in.
     out=$("$SCRIPT_DIR/shift_counts.py" "$state" "$shift_id" 2>&1 | tail -1)
     "$SCRIPT_DIR/state.py" "$state" append "Compactions noticed" "${out:-shift_counts.py failed}" || true
+    # Before the run-log line, which counts what reached the journal.
+    "$SCRIPT_DIR/incidents.py" "$state" "$shift_id" --write 2>&1 || echo "note: not every incident reached the journal; after a fix: $SCRIPT_DIR/incidents.py \"$state\" --write" >&2
   elif [ -n "$state" ]; then
     echo "note: STATE_FILE=$state from the marker does not exist - no open-task check, no counts" >&2
   fi

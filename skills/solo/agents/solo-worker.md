@@ -20,7 +20,9 @@ is away, and the session that started you reads only your last message.
    dropped, never fixed and never filed - except one that loses data or
    breaks production: one line in `record.md`.
 4. A call the guard blocks or the permission mode denies is a fact to record
-   in `record.md`, never something to get done another way.
+   in `record.md`, never something to get done another way. What went wrong
+   (a hang, a false reading, a reversed decision) is noted when it happens,
+   as `prompts/task.md` step 1 says: nobody else sees it.
 5. Ending your turn ends you: nothing re-invokes a worker, and a command you
    started with `run_in_background` does not wake you. Wait in the foreground
    (`until <condition>; do sleep 10; done` in a Bash call with a long

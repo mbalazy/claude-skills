@@ -36,4 +36,4 @@ rig: <not checked | OK <ts> | DEAD <ts>: <verdict> | cold start attempted <ts>: 
 - <ts> resumed at <task-id> step <n>
 
 ## Log
-(append-only, written by scripts/note.sh - keep this section LAST)
+(append-only, written by scripts/note.sh, incidents too - keep this section LAST)

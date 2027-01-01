@@ -29,11 +29,11 @@ The rules that matter are not left to memory. **Mechanics** (all in
 | script | what it enforces |
 |---|---|
 | `shift-open.sh` / `shift-close.sh` | writes / removes the per-session marker `~/.claude/solo/<shift-id>.active`. While it exists the PreToolUse hook `guard.py` (matcher `Bash\|Monitor\|mcp__.*` in settings.json) blocks pushes without `--push`, PRs without `--pr`, every other write to the forge, merges on the base branch, destructive git, restores over more than 3 uncommitted lines, pm `done`/`archived`/add/delete and external MCP writes - in bypass mode too. The full list is the docstring of `guard.py`; `guard.py --explain <tool> [command]` answers for one call; `test_guard.py` tests it. A marker is matched against the `session_id` Claude Code hands the hook, so a shift never blocks the user's other sessions; with `--workers` only the calls of the session's subagents are checked. A marker older than `MAX_HOURS + 2h` is stale: the session's own calls pass with a warning |
-| `note.sh <state> <text>` | appends one timestamped line to the state file's `## Log`; `note.sh <state> task-start <id>` stamps the clock |
+| `note.sh <state> <text>` | appends one timestamped line to the state file's `## Log`; `note.sh <state> task-start <id>` stamps the clock, `note.sh <state> incident ...` records what went wrong; at the close `incidents.py` makes journal entries of those |
 | `tick.sh <state> [budget]` | prints minutes on the current task and on the shift, exit 1 when over budget - you have no clock, this is it. The budget comes from the marker (`shift-open.sh --budget`), default 120 |
 | `launch-check.sh [repo] [--workers]` | preflight, exit 1 = stop or relaunch: the auto-compact window this session really runs with (`window.sh`), the permission mode (bypass, or auto: by flag, by the config dir's `defaultMode`, or because the config dir's managed `remote-settings.json` disables bypass), the guard hook registered in the config dir's settings.json (with `--workers` also the `solo-worker` agent installed), and the repo's shared `.claude/settings.json` `ask` rules - **an `ask` rule prompts in every mode, bypass included**, so such a repo needs `--setting-sources user,local` with the shared DENY list mirrored in `.claude/settings.local.json`. The model cannot see its own launch flags; this can |
 | `report_to.py` | finds the session that does the acceptance: `resolve <state>` prints `send: <its current name>` or `skip: <reason>`; `line` prints the `report-to:` line solo-prep puts in the tracker |
-| `runlog.py` | called by `shift-close.sh`: one line per closed shift in `~/.claude/solo/runs.jsonl` (outcomes, lost workers, missing reviews, the queue's source, tokens, and the compactions and guard blocks `shift_counts.py` finds inside the shift's window), derived from the state file and the transcripts; `runlog.py --show` prints the table |
+| `runlog.py` | called by `shift-close.sh`: one line per closed shift in `~/.claude/solo/runs.jsonl` (outcomes, lost workers, missing reviews, the queue's source, tokens, incidents found and journaled, and the compactions and guard blocks `shift_counts.py` finds inside the shift's window), derived from the state file and the transcripts; `runlog.py --show` prints the table |
 | `shot.sh` | copies a screenshot into the folder the user looks through in the morning, under one naming scheme; `--dir` prints the default folder, `--count` the number of files |
 
 A blocked call is a fact to record (brief, state file), never something to
@@ -284,7 +284,7 @@ makes this mode cheaper than a batch.
 ## Step Z: Close the shift
 
 Read `prompts/report.md` and follow it: leave the runtime and the checkout in
-a known state, journal every incident of the shift (`solo` journal:
+a known state, check the list of the shift's incidents (`solo` journal:
 what went wrong without a human, with its cost), write the report file next
 to the state file, append the closing lines to the tracker's Log, produce
 the end-of-work answer with the `session-digest` procedure (`--digest`, always
