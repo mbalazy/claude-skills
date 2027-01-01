@@ -5,6 +5,7 @@ Run: python3 test_docs.py
 A file that moved or an option a script does not take costs a run at the moment the
 session trusts the text most, right after a compaction. `problems(root)` returns what is
 wrong in a `skills` directory; each rule is also run on a copy broken on purpose."""
+import json
 import os
 import re
 import shutil
@@ -20,12 +21,21 @@ import run_numbers
 
 SKILLS = ("orchestrating", "reviewing-runs")
 SCRIPTS = {"recorder.py": "orchestrating", "review_numbers.py": "reviewing-runs", "open_entries.py": "reviewing-runs"}
-PATH = re.compile(r"((?:<[^<>\n]+>/|\.\./)*)((?:[\w-]+/)?(?:scripts|templates|modes|reference)/[\w.-]+\.(?:md|py|sh))\b")
+PATH = re.compile(r"((?:<[^<>\n]+>/|\.\./)*)((?:[\w-]+/)?(?:scripts|templates|modes|reference)/[\w.-]+\.(?:md|py|sh)|(?<![\w./-])recorder\.md)\b")
 # orchestrating/SKILL.md comes back after a compaction cut to about 12,500 characters: what
 # a session needs then must not move down, and the whole must not grow. In characters.
-LIMITS = {"orchestrating/SKILL.md": 16736, "reviewing-runs/SKILL.md": 9000}
-BEFORE_THE_CUT = ("recorder.py ledger", "templates/report.md", "--resume", "## Boundaries", "## The run ledger", "## Step 2", "## Step 3", "Never send a reminder")
+LIMITS = {"orchestrating/SKILL.md": 16764, "reviewing-runs/SKILL.md": 9000}
+BEFORE_THE_CUT = ("`recorder.md`", "| every brief |", "| every step report, drop-in answer and the final report |",
+                  "recorder.py ledger", "templates/report.md", "--resume", "## Boundaries", "## The run ledger", "## Step 2", "## Step 3", "Never send a reminder")
 CUT = 12000
+# Sentences whose loss once changed what a session did. Line breaks do not count.
+RULES = ("where worktrees, evidence and temp files go follows the user's or the project's own rules",
+         "has no record: open a new run folder of its own (a bare `open`), read the old state the user points at (ledger, branch, review files), "
+         "and note the takeover as the first `decision`",
+         "`recorder.py open` and notes (they write only into the run's own folder and the skill's state folder)",
+         "a further request of the same run is recorded as before and ended by another `close`; the same session needs no `--resume`",
+         "never write into a run folder this session did not create, unless it is taking that run over")
+JOURNAL_CALL = re.compile(r"(?m)^ *(pm journal add .*)$")
 
 
 def read(root, rel):
@@ -83,6 +93,11 @@ def sizes(root):
     return out + [f"cut: {part!r} is not in the first {CUT} characters of orchestrating/SKILL.md" for part in BEFORE_THE_CUT if part not in top]
 
 
+def lost_rules(root):
+    text = " ".join(read(root, "orchestrating/SKILL.md").split()).lower()
+    return [f"rule: orchestrating/SKILL.md no longer says: {rule}" for rule in RULES if rule.lower() not in text]
+
+
 def kinds(root):
     """The kinds SKILL.md lists are the recorder's."""
     shown = re.search(r"`recorder\.py note <kind>[^`]*`(.*?)\n- ", read(root, "orchestrating/SKILL.md"), re.S)
@@ -91,7 +106,7 @@ def kinds(root):
 
 
 def problems(root):
-    return missing_paths(root) + unknown_options(root) + sizes(root) + kinds(root)
+    return missing_paths(root) + unknown_options(root) + sizes(root) + kinds(root) + lost_rules(root)
 
 
 class Docs(unittest.TestCase):
@@ -119,14 +134,17 @@ class Docs(unittest.TestCase):
         self.assertEqual({s for s, _ in shown}, set(SCRIPTS))
         self.assertEqual({a.split()[0] for s, a in shown if s == "recorder.py" and a.strip()}, {"open", "note", "ledger", "close", "show"})
         self.assertGreater(sum(len(PATH.findall(read(ROOT, rel))) for rel in files(ROOT)), 15)
+        self.assertIn(("", "recorder.md"), PATH.findall(read(ROOT, "orchestrating/SKILL.md")))
 
     def test_each_rule_on_a_broken_copy(self):
         for rel, old, new, says in (
                 ("orchestrating/SKILL.md", "templates/brief.md", "templates/briefs.md", "path:"),
                 ("reviewing-runs/SKILL.md", "modes/session.md", "modes/plain.md", "path:"),
                 ("reviewing-runs/modes/orchestrated.md", "<orchestrating>/scripts", "<orch>/scripts", "path:"),
-                ("orchestrating/SKILL.md", "--topic <words>", "--title <words>", "option:"),
-                ("orchestrating/SKILL.md", "`recorder.py open <run folder>\n--resume`", "`recorder.py open <run folder>\n--continue`", "option:"),
+                ("orchestrating/recorder.md", "--topic <words>", "--title <words>", "option:"),
+                ("orchestrating/SKILL.md", "--resume`", "--continue`", "option:"),
+                ("orchestrating/SKILL.md", "and temp files", "and files", "rule:"),
+                ("orchestrating/SKILL.md", "Read `recorder.md` first.", "`recorder.md` `modes/x.md`", "path:"),
                 ("reviewing-runs/SKILL.md", "[--project <slug>]\n```", "[--slug <slug>]\n```", "option:"),
                 ("reviewing-runs/modes/orchestrated.md", "recorder.py show 10", "recorder.py print 10", "command:"),
                 ("orchestrating/SKILL.md", "`promise`", "`promised`", "kind:"),
@@ -137,6 +155,25 @@ class Docs(unittest.TestCase):
                 self.assertTrue(all(f.startswith(says) for f in found), found)
         found = self.broken("orchestrating/SKILL.md", "## The run ledger", "x" * 9000 + "\n## The run ledger")
         self.assertEqual({f.split(":")[0] for f in found}, {"size", "cut"})
+
+    @unittest.skipUnless(shutil.which("pm"), "pm is not installed")
+    def test_the_journal_calls_of_a_review_work_as_written(self):
+        shown = JOURNAL_CALL.findall(read(ROOT, "reviewing-runs/modes/orchestrated.md"))
+        self.assertEqual(len(shown), 2)
+        with tempfile.TemporaryDirectory() as data:
+            os.mkdir(os.path.join(data, "orbit"))
+            with open(os.path.join(data, "orbit", "project.yaml"), "w", encoding="utf-8") as f:
+                f.write("name: orbit\njournals:\n  - name: method\n    subject: how runs go\n")
+            path, entries = os.path.join(data, "orbit", ".journal", "method.jsonl"), []
+            for line in shown:
+                line = line.replace("<journal>", "method").replace("<project>", "orbit").replace("<id>", entries[0]["id"] if entries else "")
+                r = subprocess.run(["bash", "-c", line], capture_output=True, text=True, cwd=data, env=dict(os.environ, PM_DATA_DIR=data))
+                self.assertEqual(r.returncode, 0, line + "\n" + r.stdout + r.stderr)
+                with open(path, encoding="utf-8") as f:
+                    entries = [json.loads(x) for x in f]
+        self.assertEqual([e["tags"] for e in entries], [["late-reminder"], ["review"]])
+        self.assertEqual(entries[1]["resolves"], [entries[0]["id"]])
+        self.assertTrue(all(entries[1][k] for k in ("symptom", "cause", "fix")))
 
     def test_the_names_and_the_last_line_of_a_review_are_what_the_numbers_read(self):
         brief = read(ROOT, "orchestrating/templates/brief.md")

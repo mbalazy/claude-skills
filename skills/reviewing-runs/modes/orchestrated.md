@@ -6,14 +6,16 @@ against: read it before the questions.
 
 ## Before the questions
 
-- "never closed" in the output: the session did not run
-  `recorder.py close`. That is the first finding. With the user's ack run
-  `python3 <orchestrating>/scripts/recorder.py close --run <run folder>`; it
-  counts until now, so do it only when the session did nothing else since.
-- "reopened and never closed": the same finding for its last part, which is
-  in no number. The same command closes it.
-- "an open event could not be read": the record is damaged and nobody knows
-  how long the run was. Report the notes, and no number.
+- "open since its last event" in the output: the session did not run
+  `recorder.py close` after it. That is the first finding; the numbers reach to
+  that event. With the user's ack run
+  `python3 <orchestrating>/scripts/recorder.py close --run <run folder>`. The
+  close is an event too and moves the end of the run to now, so do it only
+  when the session did nothing else since.
+- "includes idle time": the run has gaps over 6 hours, or was closed more than
+  once. Say it next to every time and token number you quote.
+- "run.json does not say when the run was opened": the record is damaged and
+  nobody knows how long the run was. Report the notes, and no number.
 - "not recorded": the run is from before the recorder, or the session skipped
   it. The questions below are then answered from transcript numbers alone, and
   each says which half is missing.
@@ -67,13 +69,19 @@ asks for care.
    The journal and its project are in `config.json` of the recorder's folder
    (`$ORCHESTRATING_DIR`, else `~/.claude/orchestrating`). None set: say so and
    stop here, the review stays in the chat.
-3. Real late reminders, if the user wants them kept: one
-   `pm journal add <journal> -p <project>` with tag `late-reminder` for all of
-   them, naming the run.
-4. Record the review as ONE entry of that journal, tag `review`: what was
-   found as `cause`, what landed and where as `fix`, and `resolves` = the
-   entries whose fix landed AND was verified just now. Everything else stays
-   open. No fix landed: leave `resolves` out.
+3. Real late reminders, if the user wants them kept, one entry for all of them:
+
+   ```
+   pm journal add <journal> -p <project> --symptom "<run topic, date>: <n> late reminder(s)" --tag late-reminder --cause "<which messages>"
+   ```
+
+4. The review as ONE entry of that journal. `--resolves` = the entries whose
+   fix landed AND was verified just now, repeated per id; everything else stays
+   open. No fix landed: leave `--fix` and `--resolves` out.
+
+   ```
+   pm journal add <journal> -p <project> --symptom "<run topic, date>: review" --tag review --cause "<what was found>" --fix "<what landed and where>" --resolves <id>
+   ```
 
 Many open entries of several runs are a job for the skill `journal-review`: it
 clusters them by cause. Do not cluster here.

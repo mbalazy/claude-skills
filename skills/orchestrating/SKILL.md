@@ -19,8 +19,11 @@ action. `<skill>` is this skill's own directory.
 
 **Joining a run that is already under way** (a takeover, a resume, "plan was
 agreed, you have my go"): Step 1 is replaced by `recorder.py open <run folder>
---resume` and cheap lookups of the state the user points at. Every other rule
-holds from the first action: nothing done inline, own checks, review limits.
+--resume` and cheap lookups of the state the user points at. A run that has no
+record: open a new run folder of its own (a bare `open`), read the old state
+the user points at (ledger, branch, review files), and note the takeover as the
+first `decision`. Every other rule holds from the first action: nothing done
+inline, own checks, review limits.
 
 A request that already says "delegate this" or names the agent to use is still
 a request for this mode's start: plan, questions, wait for "go". So is a
@@ -77,28 +80,25 @@ one wording, copied.
 What a transcript does not say is noted when it happens, with
 `<skill>/scripts/recorder.py`, and the state of the run is read back from it.
 
-- `recorder.py open <run folder> --topic <words> [--project <slug>] [--task <id>]`
-  is the first action of Step 1. It prints every kind of note with its form.
-  A resume or a takeover: the run's own folder with `--resume`.
-- A new run takes a new folder with a unique name, where the user's or the
-  project's rule puts evidence: `mktemp -d "<place>/<topic>-XXXXXX"`. No such
-  rule: in the session scratchpad, which a reboot clears. The agents' report
-  files go there too. Never write into a run folder this session did not
-  create, unless it is taking that run over.
-- `recorder.py note <kind> ... <<'EOF'` at once: `piece` (planned, started,
-  under test), `check`, `round`, `redesign`, `refuted`, `inline`, `decision`
-  (the start answers too), `gate`, `gate-lifted`, `dropin`, `dropin-done`,
-  `promise`, `veto` (verbatim), `incident`.
+- `recorder.py open` is the first action of Step 1. Read `recorder.md` first.
+- Never write into a run folder this session did not create, unless it is
+  taking that run over.
+- `recorder.py note <kind> ... <<'EOF'` at once: `piece`, `check`, `round`,
+  `redesign`, `refuted`, `inline`, `decision`, `gate`, `gate-lifted`,
+  `dropin`, `dropin-done`, `promise`, `veto` (verbatim), `incident`.
 - `recorder.py close` is the last action before the final report is printed,
-  and runs again when a hook sends that report back.
-- Never type a time into a record: the script stamps it.
+  and runs again when a hook sends that report back. After it a further
+  request of the same run is recorded as before and ended by another `close`;
+  the same session needs no `--resume`.
 
 ## Step 1: Before any work - split, probe, ask, wait
 
 No file is changed and no writing agent is started before the user's "go".
-Allowed before it: reading, lookups of one or two commands each, and, when
-the split cannot be decided without a wide search (an unfamiliar repo, which
-files the pieces share), one read-only scout agent with a single report file.
+Allowed before it: `recorder.py open` and notes (they write only into the run's
+own folder and the skill's state folder), reading, lookups of one or two
+commands each, and, when the split cannot be decided without a wide search (an
+unfamiliar repo, which files the pieces share), one read-only scout agent with
+a single report file.
 
 1. **Cut the task into pieces.** One piece = one agent = one checkout or one
    set of files = one bounded step with an end state that can be checked. Cut
@@ -278,3 +278,5 @@ The rules behind the shapes of `templates/report.md`:
   the user's language. The user's own rules for reports apply on top.
 - Optional companions, used when installed: a `diff-reviewer` agent and a
   `collecting-decisions` skill; what replaces them is said above.
+- Where worktrees, evidence and temp files go follows the user's or the
+  project's own rules.
