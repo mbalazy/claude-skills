@@ -162,7 +162,9 @@ class StartHere(Base):
 
     # The synthetic tracker itself has two warnings.
     def test_a_line_of_another_form_is_named_and_does_not_count(self):
-        for line in (self.WITHDRAWN, self.HEAD, "- DECIDED: runtime `--web`, user, 2026-01-01", "- DECIDED: runtime --web", "see DECIDED: base gone, x, 2026-01-01"):
+        for line in (self.WITHDRAWN, self.HEAD, "- DECIDED: runtime `--web`, user, 2026-01-01", "- DECIDED: runtime --web", "see DECIDED: base gone, x, 2026-01-01",
+                     "- DECIDED: base: gone, user, 2026-01-02", "- **DECIDED:** base gone, user, 2026-01-02", "- Decided: base gone, user, 2026-01-02",
+                     "- DECIDED: runtime: --web, user, 2026-01-02", "We decided the Runtime and the base on a call"):
             for context in (f"{line}\n{DECIDED}", f"{DECIDED}\n{line}"):
                 with self.subTest(context):
                     self.parent(context=context)

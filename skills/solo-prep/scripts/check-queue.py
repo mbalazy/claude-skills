@@ -125,21 +125,30 @@ def report_to_check(rep, where, spec):
         rep.ok(where, f"report-to {out.strip()}")
 
 
-# The line solo takes the runtime or the base from, in the one form that counts (its
-# SKILL.md, "Invocation"). Everything near it is named, because a reader could take it.
-def decided(rep, where, context, what, form, value):
-    holds = None
+# The lines solo takes the runtime and the base from, in the one form that counts (its
+# SKILL.md, "Invocation"). Whatever else names a decision about either is quoted, because
+# a reader could take it and the run does not.
+DECIDED = {"runtime": ("<--web|--sim|--no-runtime>", "--(?:web|sim|no-runtime)"), "base": ("<branch>", r"[^\s,`]+")}
+
+
+def decided(rep, where, context):
+    """(runtime, base) the tracker settles, None for what it does not."""
+    holds = {}
     for line in context.split("\n"):
-        if not re.search(rf"DECIDED:\s*{what}(?=\s|$)", line):
-            continue
-        m = re.match(rf"\s*(?:[-*]\s+)?DECIDED: {what} ({value}), \S.*, \d{{4}}-\d{{2}}-\d{{2}}\.?\s*$", line)
-        if not m:
-            rep.warn(where, f"does not count as 'DECIDED: {what} {form}, <who>, <date>' alone on its line: {line.strip()[:160]}")
-            continue
-        if holds:
-            rep.warn(where, f"a second 'DECIDED: {what}' line, the last one holds - remove: {holds[1]}")
-        holds = m.group(1), line.strip()[:160]
-    return holds and holds[0]
+        quoted = line.strip()[:160]
+        for what, (form, value) in DECIDED.items():
+            m = re.match(rf"\s*(?:[-*]\s+)?DECIDED: {what} ({value}), \S.*, \d{{4}}-\d{{2}}-\d{{2}}\.?\s*$", line)
+            if m:
+                if what in holds:
+                    rep.warn(where, f"a second 'DECIDED: {what}' line, the last one holds - remove: {holds[what][1]}")
+                holds[what] = m.group(1), quoted
+                break
+        else:
+            named = [w for w in DECIDED if re.search(rf"(?<![\w-]){w}(?![\w-])", line, re.I)]
+            if named and re.search(r"\bdecided\b", line, re.I):
+                forms = " or ".join(f"'DECIDED: {w} {DECIDED[w][0]}, <who>, <date>'" for w in named)
+                rep.warn(where, f"does not count as {forms} alone on its line: {quoted}")
+    return tuple(holds[w][0] if w in holds else None for w in DECIDED)
 
 
 def wda_sim_script():
@@ -440,8 +449,7 @@ def main():
     # ---- how the run starts -----------------------------------------------------
     runtime_flag = base = None
     if args.start_here:
-        runtime_flag = decided(rep, P, context, "runtime", "<--web|--sim|--no-runtime>", "--(?:web|sim|no-runtime)")
-        base = decided(rep, P, context, "base", "<branch>", r"[^\s,`]+")
+        runtime_flag, base = decided(rep, P, context)
     else:
         report_to_check(rep, P, parent["spec"])
         launch, flags = None, []
@@ -620,7 +628,7 @@ def main():
             overridden = re.search(rf"^depends_on override:\s*{re.escape(dep)}\b", by_id[W]["spec"] or "", re.M)
             if dstatus not in LANDED and not overridden and str(by_id[W]["fm"].get("status")) != "waiting":
                 dbranch = raw_field(path, "branch")
-                hint = (f"the run starts this sub only if branch {dbranch} exists with a green brief"
+                hint = (f"the run starts this sub only if branch {dbranch} is in the base, or exists with a green brief"
                         if dbranch else "that task names no branch, so the run leaves this sub untouched")
                 rep.warn(W, f"depends on {dep} outside the queue with status {dstatus}: {hint}"
                             " (a `depends_on override: <id> counts as satisfied (user, <date>)` line in this sub's Spec overrides)")
