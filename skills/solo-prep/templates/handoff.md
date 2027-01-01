@@ -42,7 +42,7 @@ cd <code-repo>
 ```
 ===== PROMPT END =====
 
-A shift already open for the project continues with `/solo resume`.
+A shift already open for this checkout continues with `/solo resume`.
 
 ## In Codex
 

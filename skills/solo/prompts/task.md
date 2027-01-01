@@ -26,7 +26,10 @@ header, step 11 does not apply, and after step 10 you take the next id.
    screen or how a control reacts = runtime pass required; everything else =
    gate only. Write it in the state file line for this task. With `Runtime:
    off` in your prompt there is no pass: step 6 is skipped, every such claim
-   is reported UNVERIFIED (runtime off) and the brief's `Sprawdzone:` says so.
+   is reported UNVERIFIED (runtime off) and the brief's `Sprawdzone:` says so;
+   the task still finishes. **A dead rig parks**: when the state file's `rig:`
+   line says `DEAD`, the claims are UNVERIFIED too, with its verdict, but a task
+   with a criterion about a screen ends parked (step 9).
 3. **The dependency rule of step 2 comes first.** A dependency that is not
    satisfied = write the `untouched` Progress line it describes and go
    straight to step 11 (without workers: to the next id): no `doing`, no `sessions`, no `task-start`, no branch.
@@ -91,8 +94,8 @@ by what you worked on last:
   this task is not started (below). Satisfied = ANY of:
   - its `## Progress` line in the state file says `done` with a green gate
     in THIS shift;
-  - its status is `done`/`merged` and its branch is in the base (`git
-    merge-base --is-ancestor origin/<dep-branch> origin/<base>`);
+  - its branch is in the base, whatever its status in pm says: `git merge-base
+    --is-ancestor <tip of dep-branch, local or origin> origin/<base>`;
   - a dependency from an EARLIER shift: its branch (the task's `branch`
     field) exists - locally or on origin, either is a foundation - with
     commits beyond `origin/<base>`, and its last recorded outcome was
@@ -104,7 +107,7 @@ by what you worked on last:
     above: `depends_on override: <dep-id> counts as satisfied (user,
     YYYY-MM-DD)`, optionally ` - <reason>`. The user's decision is the
     proof; fork from the dependency's branch wherever it lives.
-  A dependency whose last outcome was parked or red (brief `Stan:
+  A dependency that is not in the base and whose last outcome was parked or red (brief `Stan:
   częściowo` / `nie naprawione` / `nie zrobione`, or a `parked` task-end in
   its Log) is NOT satisfied without the override line.
   The parent is the dependency's branch (`pm_get_task` -> `branch`):
@@ -124,9 +127,9 @@ by what you worked on last:
   on it - `git switch <branch>`, never fork again, never rebuild what its
   brief says is done; the dependency rule above still decides whether it
   starts at all. Record `parent: <dep-branch> (continued from <sha>)`.
-- **A dependency parked, red, untouched or unresolvable** (a cycle, an id
-  that is neither in the queue nor in the base nor on any branch, local or
-  origin): do not move the task to `doing`, do not branch, do not stamp `task-start`. State file `## Progress`: `<id> ·
+- **A dependency that is not satisfied** (parked, red, untouched, or
+  unresolvable: a cycle, an id that is neither in the queue nor in the base nor
+  on any branch, local or origin): do not move the task to `doing`, do not branch, do not stamp `task-start`. State file `## Progress`: `<id> ·
   untouched: waits for <dep-id> (<parked|red|untouched|unknown>)`, and the
   report says "nie ruszone, bo czeka na X" (untouched, waiting for X). Never work around it by forking
   from the base - the code would be built against a foundation that is not
@@ -307,7 +310,7 @@ round buys nothing.
 - Parked (budget, scope, red gate, rig down with a visual AC): commit what is
   green, brief says `Stan: częściowo`/`nie naprawione` with the reason and
   the exact next step; status stays `doing`; nothing pushed unless `--push`
-  and the branch is at least green.
+  and the branch is at least green, and never one a dead rig parked.
 - Never `done`, never `waiting` (the user decides who is waited on).
 
 ## 10. Leave the checkout ready for the next task

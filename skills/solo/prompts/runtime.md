@@ -74,7 +74,9 @@ what reports down, install the newer build `rig-check` points at before any
 rebuild). If the rig is still dead after that: runtime OFF for the rest of
 the shift, every visual claim of every remaining task recorded UNVERIFIED
 with the verdict text as the reason, the fact in the state file and the
-report. The sim-rig journal says an incident averages 24 minutes with a human
+report. **A dead rig parks** every task that has a criterion about a screen
+(`prompts/task.md` step 9), so nothing is built on a screen nobody checked; a
+runtime that is off by choice (`Runtime: off`) parks nothing. The sim-rig journal says an incident averages 24 minutes with a human
 present; unattended, a second attempt is how a night disappears.
 
 ## Timeouts

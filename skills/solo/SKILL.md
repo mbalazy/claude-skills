@@ -70,9 +70,9 @@ within the task's scope and AC, keep everything local. Explicitly:
                         # no queue = the plan agreed in this conversation
 ```
 
-- **Queue**: a tracker id = its subs in `order` (todo first, then waiting
-  tasks whose `waiting_for` is empty); explicit ids = that order; one id is
-  a queue of one. Skip anything not `todo`/`doing` and say so in the report.
+- **Queue**: a tracker id = its subs in `order`; explicit ids = that order; one
+  id is a queue of one. What runs: status `todo` or `doing`, and `waiting` with
+  an empty `waiting_for`. Every other status is skipped and named in the report.
   **`depends_on` makes a stack**: a sub is placed after every id it names
   (ties by `order`) and forks from the head of its dependency's branch; no
   `depends_on` = independent, from the base. What satisfies a dependency and

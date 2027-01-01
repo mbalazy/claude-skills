@@ -4,7 +4,10 @@ Run: python3 test_docs.py
 
 A prompt that names a file that moved, or an option a script does not take, costs a shift
 at the moment nobody is there to fix it. `problems(root)` returns what is wrong in a
-`skills` directory; each rule is also run on a copy broken on purpose."""
+`skills` directory; each rule is also run on a copy broken on purpose.
+
+Not checked: section letters and step numbers ("loop.md section G", "step 9"), and a file
+named without its folder, except a skill's own SKILL.md."""
 import os
 import re
 import shutil
@@ -21,8 +24,24 @@ OWN = ("", "<skill>", "<this skill>", "<Skill directory>", "<absolute path of th
 OUTSIDE = ("<config dir>", "~/.claude")
 PATH = re.compile(r"((?:(?:<[^<>\n]+>|[\w.~-]+)/)*)((?:scripts|prompts|templates|checklists|agents|reference)/[\w.-]+\.(?:md|py|sh))\b")
 
+# Any file under a placeholder or a relative path that leads to a skill, and every SKILL.md.
+LINKED = re.compile(r"((?:<[^<>\n]+>|\.\.)/(?:[\w.-]+/)*|(?<![\w./>-]))(SKILL\.md|(?<=/)[\w-]+\.(?:md|py|sh))\b")
+
 OPTION_SCRIPTS = {"shift-open.sh": "solo", "shift-close.sh": "solo", "launch-check.sh": "solo", "runlog.py": "solo",
-                  "incidents.py": "solo", "check-queue.py": "solo-prep", "retro.py": "solo-retro"}
+                  "incidents.py": "solo", "check-queue.py": "solo-prep", "retro.py": "solo-retro",
+                  "state.py": "solo", "report_to.py": "solo", "note.sh": "solo", "shot.sh": "solo", "shift_counts.py": "solo"}
+
+# How many arguments stand before the subcommand, and where the script's code names its
+# subcommands. shot.sh and shift_counts.py have options only, so no bare word is right.
+SUBCOMMANDS = {
+    "state.py": (1, r'"([a-z-]+)": cmd_'),
+    "report_to.py": (0, r'"([a-z-]+)": cmd_'),
+    "note.sh": (1, r'"([a-z-]+) "\*|^  ([a-z-]+)\)'),
+    "shot.sh": (0, None),
+    "shift_counts.py": (0, None),
+}
+# note.sh takes any text. These first words have a reader: the run log, a later worker, the user.
+NOTED = {"worker", "resume:", "gate", "gate-proof", "report-back"}
 
 # After a compaction a skill comes back cut to 5,000 tokens, about 12,750 characters of this
 # text; a Bash output over 30,000 characters comes back as a 2,000-character preview.
@@ -83,6 +102,20 @@ def missing_paths(root):
     return out
 
 
+def missing_links(root):
+    out = []
+    for rel in files(root, ".md"):
+        for prefix, name in LINKED.findall(read(root, rel)):
+            first = prefix.split("/")[0]
+            if first and first != ".." and first not in NAMED and first not in OWN:
+                continue                    # a folder of the shift, not of a skill
+            skill = NAMED.get(first, rel.split(os.sep)[0])
+            base = os.path.join(root, os.path.dirname(rel)) if first == ".." else os.path.join(root, skill)
+            if not os.path.isfile(os.path.join(base, prefix[len(first) + 1:] if first != ".." else prefix, name)):
+                out.append(f"path: {rel} names {prefix}{name}, which is not there")
+    return out
+
+
 def accepted(root, script):
     """The options a script takes, from the code that handles them: argparse declarations,
     `case` labels and tests of $1 in shell, comparisons with argv in python."""
@@ -129,6 +162,25 @@ def unknown_options(root):
     return out
 
 
+def subcommands(root, script):
+    where = SUBCOMMANDS[script][1]
+    found = re.findall(where, read(root, f"{OPTION_SCRIPTS[script]}/scripts/{script}"), re.M) if where else []
+    return {w for m in found for w in ([m] if isinstance(m, str) else m) if w} | (NOTED if script == "note.sh" else set())
+
+
+def unknown_subcommands(root):
+    known = {script: subcommands(root, script) for script in SUBCOMMANDS}
+    out = []
+    for rel in files(root, ".md"):
+        for script, args in calls(read(root, rel)):
+            if script not in SUBCOMMANDS:
+                continue
+            words = re.sub(r"<[^<>]*>", "<>", args.replace('"', " ").replace("$(", " ")).split()[SUBCOMMANDS[script][0]:]
+            if words and re.match(r"[\w]", words[0]) and words[0] not in known[script]:
+                out.append(f"subcommand: {rel} shows {script} {words[0]}, which the script does not know")
+    return out
+
+
 def too_long(root):
     out = []
     for limit, names in LIMITS:
@@ -148,8 +200,8 @@ def installed_paths(root):
 
 
 # Rules one file states and another relies on. They are compared with their line breaks removed.
-FIRST_SHIFT = ("**First shift on a project: `--no-runtime`, two tasks** - prove the loop, the state file and the report hold "
-               "before adding the runtime.")
+FIRST_SHIFT = ("**First shift on a project** (no state file in its `.shift/` says `## Status: closed`) when neither the command "
+               "nor a `DECIDED:` line names the runtime: `--no-runtime`, and stop after two tasks unless `--max-tasks` says otherwise.")
 OPEN_SHIFT = "the newest `~/.claude/pm/<slug>/.shift/*.md` with `## Status: open` whose `repo:` is this checkout"
 LINE_RUNTIME = "`DECIDED: runtime <--web|--sim|--no-runtime>, <who>, <date>`"
 LINE_BASE = "`DECIDED: base <branch>, <who>, <date>`"
@@ -167,7 +219,9 @@ RULES = [
     (LINE_BASE, ["solo/SKILL.md", "solo/prompts/queue-contract.md", "solo-prep/SKILL.md", "solo-prep/templates/tasks.md"]),
     # The worker's side and what the queue's author is told about it.
     ("Parked (budget, scope, red gate, rig down with a visual AC)", ["solo/prompts/task.md"]),
-    ("**A dead rig parks.**", ["solo/prompts/queue-contract.md"]),
+    ("A dead rig parks", ["solo/prompts/queue-contract.md", "solo/prompts/runtime.md", "solo/prompts/task.md"]),
+    ("the verdict text as the reason", ["solo/prompts/runtime.md"]),
+    ("a task with a criterion about a screen ends", ["solo/prompts/queue-contract.md", "solo/prompts/task.md"]),
 ]
 
 
@@ -177,7 +231,8 @@ def missing_rules(root):
 
 
 def problems(root):
-    return missing_paths(root) + unknown_options(root) + too_long(root) + installed_paths(root) + missing_rules(root)
+    found = dict.fromkeys(missing_paths(root) + missing_links(root))       # a path both look at is one problem
+    return list(found) + unknown_options(root) + unknown_subcommands(root) + too_long(root) + installed_paths(root) + missing_rules(root)
 
 
 class Docs(unittest.TestCase):
@@ -213,9 +268,16 @@ class Docs(unittest.TestCase):
         shown = [(s, o) for rel in files(ROOT, ".md") for s, args in calls(read(ROOT, rel))
                  for o in re.findall(r"--[a-z][\w-]*", args)]
         self.assertGreater(len(paths), 100)
-        self.assertEqual({s for s, _ in shown}, set(OPTION_SCRIPTS))
-        for script in OPTION_SCRIPTS:
+        self.assertEqual({s for s, _ in shown}, set(OPTION_SCRIPTS) - {"state.py", "note.sh", "shift_counts.py"})    # shown without options
+        for script in set(OPTION_SCRIPTS) - {"state.py", "note.sh"}:
             self.assertTrue(accepted(ROOT, script), script)
+        called = {s for rel in files(ROOT, ".md") for s, args in calls(read(ROOT, rel)) if args.strip()}
+        self.assertLessEqual(set(SUBCOMMANDS), called)
+        self.assertEqual(subcommands(ROOT, "state.py"), {"append", "set-queue", "set-header", "set-source", "sections"})
+        self.assertEqual(subcommands(ROOT, "report_to.py"), {"line", "resolve"})
+        self.assertEqual(subcommands(ROOT, "note.sh") - NOTED, {"task-start", "task-end", "incident", "dead-sessions"})
+        links = [m for rel in files(ROOT, ".md") for m in LINKED.findall(read(ROOT, rel))]
+        self.assertGreater(len(links), 30)
 
     def test_a_prompt_that_moved(self):
         self.one(self.broken("solo/SKILL.md", "prompts/launch.md", "prompts/lunch.md"), "path:", "prompts/lunch.md")
@@ -227,6 +289,24 @@ class Docs(unittest.TestCase):
     def test_a_path_under_a_name_nobody_defined(self):
         self.one(self.broken("solo-prep/SKILL.md", "<solo>/prompts/queue-contract.md", "<runner>/prompts/queue-contract.md"),
                  "path:", "<runner>")
+
+    def test_a_skill_file_that_moved(self):
+        for rel, old, new in (
+                ("solo-prep/SKILL.md", "<solo>/SKILL.md", "<solo>/SKIL.md"),
+                ("solo/prompts/session.md", "../../session-digest/SKILL.md", "../session-digest/SKILL.md"),
+                ("solo-prep/SKILL.md", "`<solo>/SKILL.md` and `<solo>/prompts/launch.md`", "`../runner/SKILL.md` and `<solo>/prompts/launch.md`")):
+            with self.subTest(new):
+                self.one(self.broken(rel, old, new), "path:", new.split("`")[1] if "`" in new else new)
+
+    def test_a_subcommand_no_script_has(self):
+        for rel, old, new, said in (
+                ("solo/prompts/report.md", "report_to.py resolve", "report_to.py find", "report_to.py find"),
+                ("solo/prompts/runtime.md", "state.py <state> set-header", "state.py <state> put-header", "state.py put-header"),
+                ("solo/prompts/task.md", "note.sh <state-file> task-start", "note.sh <state-file> task-begin", "note.sh task-begin"),
+                ("solo/prompts/report.md", "shot.sh --count", "shot.sh count", "shot.sh count"),
+                ("solo/prompts/report.md", "shift_counts.py <state-file>", "shift_counts.py count <state-file>", "shift_counts.py count")):
+            with self.subTest(said):
+                self.one(self.broken(rel, old, new), "subcommand:", said)
 
     def test_an_option_in_a_call_over_several_lines(self):
         self.one(self.broken("solo/prompts/launch.md", "[--max-hours H]\n   --base <base>", "[--max-hours H]\n   --onto <base>"),
@@ -261,8 +341,10 @@ class Docs(unittest.TestCase):
 
     def test_a_rule_that_went_missing(self):
         for rel, old, new in (
-                ("solo/prompts/launch.md", "two\n   tasks**", "a few\n   tasks**"),
+                ("solo/prompts/launch.md", "stop after two tasks", "stop after a few tasks"),
                 ("solo/prompts/session.md", "First shift on a project", "First shift"),
+                ("solo/prompts/runtime.md", "A dead rig parks", "A dead rig leaves UNVERIFIED"),
+                ("solo/prompts/task.md", "A dead rig parks", "A dead rig is no runtime"),
                 ("solo-prep/SKILL.md", "whose\n   `repo:` is this checkout", "of\n   this project"),
                 ("solo/prompts/queue-contract.md", "A dead rig parks", "A dead rig is UNVERIFIED"),
                 ("solo/prompts/task.md", "red gate, rig down with a visual AC", "red gate"),

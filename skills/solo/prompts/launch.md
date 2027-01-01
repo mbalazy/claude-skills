@@ -27,8 +27,7 @@ systems or message people unless the user tells YOU to in this conversation.
 ## What differs from SKILL.md "Invocation"
 
 - Queue, `depends_on`, `--push` / `--pr`, `--max-*`, `--base`, `--shots`: as
-  written there. `--model <m>`: the workers' model. No `--report-to`: you
-  are the session that gets the result and does the acceptance.
+  written there. `--model <m>`: the workers' model.
 - **Two defaults are settled and are never a question to the user.** The
   live check follows SKILL.md "Invocation" (the user's word in this
   conversation counts as the flag); each worker decides per task whether there
@@ -63,10 +62,11 @@ systems or message people unless the user tells YOU to in this conversation.
    the worker's reading. Runtime and base: SKILL.md "Invocation" has the order.
 4. **The queue.** `pm_get_task` per id (title, status, `depends_on`,
    `model`); links and text through `prompts/intake.md`; no argument = write
-   the plan as tasks (above). **First shift on a project: `--no-runtime`, two
-   tasks** - prove the loop, the state file and the report hold before adding
-   the runtime. Then ONE message to the user: id, title and
-   one line of scope per task, the runtime kind, the flags. After `solo-prep`
+   the plan as tasks (above). **First shift on a project** (no state file in
+   its `.shift/` says `## Status: closed`) when neither the command nor a `DECIDED:` line names the
+   runtime: `--no-runtime`, and stop after two tasks unless `--max-tasks` says
+   otherwise. Say so in the queue message. Then ONE message to the user: id, title and one line of scope per task, the
+   runtime kind, the workers' model, the flags. After `solo-prep`
    here, also: who chose the runtime mode, order and dependencies, blocked subs
    and what they wait for, the delivery shape (branches, and who opens which
    PR), the pinned sources with their stamps, the checker's summary line with
@@ -93,7 +93,5 @@ systems or message people unless the user tells YOU to in this conversation.
    <ts>, queue: <ids>, runtime: <sim|web|off>, workers: subagents`.
 
 Then read `prompts/loop.md` and follow it: sections A-C per task, D-F when
-something happens, H to close. After a compaction of your context: `cat` the
-state file, then read `prompts/loop.md` again (and SKILL.md, when you came here
-from `solo-prep`: Claude Code puts back only skills that were invoked). One
-worker at a time - two in one checkout would switch branches under each other.
+something happens, H to close. One worker at a time -
+two in one checkout would switch branches under each other.

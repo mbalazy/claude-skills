@@ -37,8 +37,10 @@ For a shift with workers (`/solo launch`) this is the wrong file: read
 4. Resolve the queue: pm ids via `pm_get_task` (a missing id is reported,
    never waited on); anything else via `prompts/intake.md`, which creates
    the tasks NOW - this is the one moment `pm_add_task` is legal.
-   **First shift on a project: `--no-runtime`, two tasks** - prove the loop, the
-   state file and the report hold before adding the runtime. Write the
+   **First shift on a project** (no state file in its `.shift/` says
+   `## Status: closed`) when neither the command nor a `DECIDED:` line names the
+   runtime: `--no-runtime`, and stop after two tasks unless `--max-tasks` says
+   otherwise. Say so in the report. Write the
    state file from `templates/state.md` to
    `~/.claude/pm/<slug>/.shift/<YYYY-MM-DD>-<shift-id>.md` (that name is taken by an earlier shift of this session today: `...-<shift-id>-2.md`, then `-3`; the report and details files follow the state file's name, the marker and every script still take the bare `<shift-id>`) (`workers: none`); its `report-to:`
    and `shots:` lines are the flag, else the line in the tracker's Spec (an id

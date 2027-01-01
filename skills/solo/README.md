@@ -63,8 +63,9 @@ the result): `/solo launch [<tracker-or-task-ids>] [flags]`. It needs the
 worker agent linked into the config dir (`install.sh` does it):
 `<config dir>/agents/solo-worker.md -> skills/solo/agents/solo-worker.md`.
 
-**First shift on a project: `--no-runtime`, two tasks** - prove the loop, the
-state file and the report hold before adding the runtime.
+The first shift on a project runs with `--no-runtime` and stops after two tasks
+when nobody chose the runtime: that proves the loop, the state file and the
+report before the runtime is added. Name `--web` / `--sim` to run it at once.
 
 `/solo resume` continues a shift that a session left open. The morning after,
 `/solo-retro` (its own skill) reads the state file, the report, the transcript

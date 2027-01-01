@@ -14,14 +14,14 @@ renamed, merged or demoted heading reads as missing.
 | `## Description`, `## Context` | the worker's cold start |
 | `## Bug as the user sees it` | the task's heading in the report and the `Bug:` line of its brief: one plain sentence |
 | `## Reporter's scenario` | the positive control of the runtime pass; `Sprawdzone:` says whether it was this scenario or a stand-in |
-| `## Decided approach` | the worker builds it as written; an approval the repo demands must stand here |
+| `## Decided approach` | read with the whole Spec; an approval the repo demands belongs here |
 | `## Acceptance Criteria` | the scope, the decision whether a runtime pass is needed, the reviewer's yardstick |
 | `## Verification recipe` | the gate proof (the PACKAGES the gate must touch, by name) and both controls of each screen claim |
-| `## Open Questions` | `Przed PR-em:`, next to the assumptions the worker makes |
-| `## Next Steps` | the worker's plan |
+| `## Open Questions` | read with the whole Spec; what it leaves open is "Decided without you" below |
+| `## Next Steps` | read with the whole Spec |
 
-- **Fields:** `status` (only `todo` / `doing` run; `waiting` runs once its
-  `waiting_for` is empty), `order`, `depends_on`, `branch`, `links`, `model` (a
+- **Fields:** `status` (`todo` and `doing` run, `waiting` once its `waiting_for` is
+  empty; a sub in any other is skipped and named in the report), `order`, `depends_on`, `branch`, `links`, `model` (a
   worker of `/solo launch` runs on it, else on `--model`, else on opus; `/solo
   <queue>` runs on the session's own).
   The title starts with the ticket key: the report names the task by it.
@@ -40,14 +40,13 @@ renamed, merged or demoted heading reads as missing.
 
 ## Order and branches
 
-- Subs run one at a time by `order` (`todo` first, then the `waiting` ones that
-  can run), each after every id its `depends_on` names. `depends_on`, not `order`, decides the branch: the sub forks from the
+- Subs run one at a time by `order`, each after every id its `depends_on` names. `depends_on`, not `order`, decides the branch: the sub forks from the
   head of its dependency's branch, a sub without it from `origin/<base>`.
   Several dependencies: from the first one in queue order, the others merged in.
 - A dependency that ends parked, red or untouched leaves its dependents
-  untouched, so a false one costs real work. Outside the queue it counts when it is
-  `done` / `merged` and in the base, or when its branch exists with a green
-  outcome in its brief or Log;
+  untouched, so a false one costs real work. Outside the queue it counts when its
+  branch is in the base, whatever its status, or when its branch exists with a
+  green outcome in its brief or Log;
   `depends_on override: <id> counts as satisfied (user, <date>)` at the start
   of a line in the sub's Spec counts regardless. A cycle or an unknown id
   leaves the sub untouched.
@@ -66,8 +65,10 @@ that fits. A QA round or a list of remarks = one task per remark.
 
 ## Runtime
 
-- On when the project declares a runtime skill, off with `--no-runtime`. The
-  worker needs a pass only for a claim about what a screen shows or how a
+- On when the project declares a runtime skill, off with `--no-runtime`, and in
+  `/solo <queue>` also when `pm executor doctor` fails on the handoff block. A
+  project's first shift for which nobody chose it runs with it off and stops
+  after two tasks. The worker needs a pass only for a claim about what a screen shows or how a
   control reacts.
 - A claim is CONFIRMED only with a positive AND a negative control read through
   a named channel (measured value, element tree, text; a screenshot only for
