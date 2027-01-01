@@ -174,8 +174,9 @@ class Open(Base):
         self.open_()
         self.note("veto", text="no push")
         before = self.events()
-        said = self.ok("open", self.folder, "--project", "vega", CLAUDE_CODE_SESSION_ID=ID_B)
-        self.assertIn("opened again: a topic", said)
+        said = self.ok("open", self.folder, "--resume", "--topic", "another", "--project", "vega", CLAUDE_CODE_SESSION_ID=ID_B)
+        self.assertIn("the topic stays: a topic", said)
+        self.assertIn("run resumed: a topic", said)
         self.assertIn("no push", said)
         self.assertEqual(self.events()[:-1], before)
         run = json.loads(self.read(os.path.join(self.folder, "run.json")))
@@ -198,6 +199,44 @@ class Open(Base):
                 self.assertIn(why, r.stderr)
         self.assertFalse(os.path.exists(self.folder))
         self.assertFalse(os.path.exists(self.state))
+
+    def test_one_folder_one_run(self):
+        self.open_()
+        self.note("veto", text="no push")
+        before = {n: self.read(os.path.join(self.folder, n)) for n in os.listdir(self.folder)}, self.read(os.path.join(self.state, "opened.jsonl"))
+        r = self.rec("open", self.folder, "--topic", "an unrelated run", CLAUDE_CODE_SESSION_ID=ID_B)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        for part in ("holds a run already: a topic", "--resume", "another folder"):
+            self.assertIn(part, r.stderr)
+        self.assertEqual(({n: self.read(os.path.join(self.folder, n)) for n in os.listdir(self.folder)}, self.read(os.path.join(self.state, "opened.jsonl"))), before)
+        r = self.rec("open", os.path.join(self.home, "nothing"), "--resume", "--topic", "x")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("holds no run to resume", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "nothing")))
+
+    def test_an_open_cut_off_anywhere_can_be_resumed(self):
+        files = ("run.json", "events.jsonl")
+        for left in (("run.json",), ("events.jsonl",), files):
+            with self.subTest(left):
+                self.open_("--project", "vega")
+                for name in set(files) - set(left):
+                    os.remove(os.path.join(self.folder, name))
+                # the registry is written last
+                os.remove(os.path.join(self.state, "opened.jsonl"))
+                self.ok("ledger", "--run", self.folder)
+                self.ok("open", self.folder, "--resume")
+                self.note("promise")
+                run = json.loads(self.read(os.path.join(self.folder, "run.json")))
+                self.assertEqual((run["topic"], run["project"], run["sessions"]), ("a topic", "vega", [ID_A]))
+                self.ok("close")
+                self.folder += "x"
+        # before run.json was whole there is no run yet: the same command again starts it
+        self.write(os.path.join(self.folder, "run.json.tmp"), '{"topic": "a')
+        self.open_()
+        self.assertEqual(sorted(os.listdir(self.folder)), ["events.jsonl", "run.json"])
+        # a run.json that is damaged later
+        self.write(os.path.join(self.folder, "run.json"), "{")
+        self.assertIn("# Run: a topic", self.ok("ledger"))
 
     def test_an_empty_folder_made_before(self):
         os.makedirs(self.folder)
@@ -331,8 +370,8 @@ class Ledger(Base):
 
 
 class Stretches(unittest.TestCase):
-    def held(self, *events, end=None):
-        return recorder.stretches([{"kind": k, "session": s, "epoch": t} for k, s, t in events], end)
+    def held(self, *events):
+        return recorder.stretches([{"kind": k, "session": s, "epoch": t} for k, s, t in events])
 
     def test_who_held_the_run(self):
         self.assertEqual(self.held(("open", "a", 1), ("open", "a", 5), ("close", "a", 9)), [("a", 1, 9)])
@@ -340,7 +379,10 @@ class Stretches(unittest.TestCase):
         # work went on after a close: the next opening starts a stretch of its own
         self.assertEqual(self.held(("open", "a", 1), ("close", "a", 3), ("open", "a", 7), ("close", "a", 9)), [("a", 1, 3), ("a", 7, 9)])
         # a close again without an opening takes what came in between
-        self.assertEqual(self.held(("open", "a", 1), ("close", "a", 3), end=6), [("a", 1, 6)])
+        self.assertEqual(self.held(("open", "a", 1), ("close", "a", 3), ("close", "a", 6)), [("a", 1, 6)])
+        # opened again and not closed: that part has no end yet
+        self.assertEqual(self.held(("open", "a", 1), ("close", "a", 3), ("open", "a", 7)), [("a", 1, 3)])
+        self.assertEqual(self.held(("open", "a", 1), ("close", "a", 3), ("open", "a", 7), ("open", "b", 8)), [("a", 1, 3)])
         self.assertEqual(self.held(("open", "a", 9), ("close", "a", 3)), [("a", 9, 9)])
 
 
@@ -376,6 +418,38 @@ class Close(Base):
             self.assertIn(part, text)
         self.assertIn("| vega | a topic |", self.ok("show"))
 
+    def test_an_opening_that_cannot_be_read_makes_the_window_unknown(self):
+        path = os.path.join(self.folder, "events.jsonl")
+        for cut in (0, 1):
+            with self.subTest(cut=cut):
+                self.transcript([says(0, "x", tokens=20000), says(5, "y", tokens=20000)])
+                self.transcript([says(6, "z", tokens=30000)], sid=ID_B)
+                self.open_("--project", "vega")
+                self.ok("open", self.folder, "--resume", CLAUDE_CODE_SESSION_ID=ID_B)
+                lines = self.read(path).splitlines()
+                lines[cut] = lines[cut][:60]
+                self.write(path, "\n".join(lines) + "\n")
+                self.ok("note", "inline", text="x", CLAUDE_CODE_SESSION_ID=ID_B)
+                self.assertIn("an open event could not be read", self.ok("close", CLAUDE_CODE_SESSION_ID=ID_B))
+                r = self.rows()[-1]
+                self.assertEqual({r[k] for k in recorder.FROM_TRANSCRIPTS + ("late_reminders", "reports_sent_back", "rounds", "incidents_found")}, {None})
+                self.assertIn("an open event could not be read", r["window_unknown"])
+                self.assertEqual((r["topic"], r["project"], r["sessions"], r["recorded"]["inline"]), ("a topic", "vega", [ID_A, ID_B], 1))
+                self.assertEqual(r["opened"], self.lines(os.path.join(self.state, "opened.jsonl"))[-2]["epoch"])
+                # without run.json the registry still knows
+                os.remove(os.path.join(self.folder, "run.json"))
+                meta = recorder.meta_of(self.folder, recorder.read_events(self.folder)[0])
+                self.assertEqual((meta["topic"], meta["project"], sorted(meta["sessions"]), meta["opened"]), ("a topic", "vega", [ID_A, ID_B], r["opened"]))
+                self.folder += "x"
+                path = os.path.join(self.folder, "events.jsonl")
+
+    def test_which_lost_lines_cost_the_window(self):
+        for line, lost in (('{"id": "x", "epo', True), ('{"kind": "open", "epoch": "x"}', True), ('{"kind": "close"', True), ('{"kind": "check", "pie', False),
+                           ('{"kind": "check", "te{"kind": "open"}', True), ('{"kind": "veto", "text": "\\"kind\\": \\"open\\"', False)):
+            with self.subTest(line):
+                self.assertEqual(bool(recorder.window_lost([(1, line)])), lost)
+        self.assertIsNone(recorder.window_lost([]))
+
     def test_noted_rounds_win_over_names(self):
         self.run_with()
         for name in ("reviewer-api-r1", "reviewer-web-r1", "reviewer-r1"):
@@ -393,8 +467,9 @@ class Close(Base):
         said = self.ok("close")
         self.assertIn("a transcript of the run is not on disk", said)
         [r] = self.rows()
-        for k in ("agents", "main_weighted_k", "messages", "reports_sent_back", "incidents_found"):
+        for k in ("agents", "main_weighted_k", "messages", "reports_sent_back", "incidents_found", "rounds"):
             self.assertIsNone(r[k], k)
+        self.assertIn("| ? (?) | ? | ?+? |", self.ok("show"))
         self.assertEqual((r["wall_min"], r["recorded"]["inline"], r["incidents_written"]), (0, 1, 1))
         self.assertIn("?", self.ok("show"))
 
@@ -466,7 +541,7 @@ class Close(Base):
     def test_a_session_that_took_over(self):
         self.run_with()
         self.transcript([says(1, "x", tokens=3000)], agent="builder-api")
-        self.ok("open", self.folder, CLAUDE_CODE_SESSION_ID=ID_B)
+        self.ok("open", self.folder, "--resume", CLAUDE_CODE_SESSION_ID=ID_B)
         path = os.path.join(self.folder, "events.jsonl")
         events = self.events()
         events[1]["epoch"] = T0 + 1000
@@ -496,6 +571,19 @@ class Messages(Base):
         self.assertEqual((n["messages"], n["messages_to_busy"], n["busy_wait_median_min"], n["busy_wait_max_min"]), (3, 2, 6.5, 6.7))
         [r] = n["late_reminders"]
         self.assertEqual((r["key"], r["ts"] - T0, r["first_ts"] - T0, r["delivered"] - T0), ("s2", 520, 100, 501))
+
+    def test_a_message_nobody_was_seen_to_read(self):
+        late = send(700, "builder-api", "and the logo", "s2")
+        for name, agent, busy in (("still at work", [given(501, "fix it"), says(600, "", ("t", "Bash", {}))], 2),
+                                  ("idle since", [given(501, "fix it"), says(600, "fixed", end=True)], 1)):
+            with self.subTest(name):
+                n = self.numbers([send(100, "builder-api", "fix it", "s1"), late], [given(0, "build"), says(500, "built", end=True), *agent])
+                self.assertEqual((n["messages_to_busy"], n["busy_wait_median_min"], n["busy_wait_max_min"], n["deliveries_not_seen"]), (busy, 6.7, 6.7, 1))
+                self.assertEqual(n["not_seen"], [{"ts": T0 + 700, "to": "builder-api", "busy": busy == 2}])
+                # read or not, the second message after the first one is a reminder
+                self.assertEqual(len(n["late_reminders"]), busy - 1)
+        n = self.numbers([late], [given(0, "build"), says(5, "", ("t", "Bash", {}))])
+        self.assertEqual((n["messages_to_busy"], n["busy_wait_median_min"]), (1, None))
 
     def test_what_is_not_a_reminder(self):
         for name, main, agent in (

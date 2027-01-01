@@ -12,7 +12,10 @@ How the approximate numbers are made:
   a turn of an agent   from the record that starts it to the assistant record
                        that ends it (stop_reason end_turn)
   a busy agent         the message waited more than BUSY_WAIT_S for delivery:
-                       it arrives when the turn that was running ends
+                       it arrives when the turn that was running ends.
+                       A message whose delivery is in no transcript (the agent
+                       never returned) counts when a turn was running at the
+                       send; it has no wait
   a late reminder      the next message to an agent after one that found it
                        busy, sent within REACTION_S of the moment the agent
                        read that one and before it returned again. The return
@@ -185,13 +188,15 @@ def deliver(sends, agents):
                 hit[2].add(head)
                 s.update(delivered=hit[0], wait_s=max(0, round(hit[0] - s["ts"])), busy=hit[0] - s["ts"] > BUSY_WAIT_S)
                 break
+            # A turn without an end was cut off by the window or a stop: it ran on after its last record.
+            s["busy"] = s["busy"] or any(start <= s["ts"] and (not done or s["ts"] < end) for start, end, done in a["turns"])
 
 
 def late_reminders(sends, agents):
     """[{key, ts, to, first_ts, delivered}] - see the top; the key is the second message's id."""
     out = {}
     for first in sends:
-        if not first["busy"]:
+        if not first["busy"] or first["delivered"] is None:
             continue
         read = first["delivered"]
         second = next((s for s in sends if s["agent"] == first["agent"] and s is not first and s["ts"] >= read), None)
@@ -238,7 +243,8 @@ def collect(stretches):
                  findings=findings(a["said"]) if a["reviewer"] else None)
     deliver(main["sends"], agents)
     spans = [(start, end) for a in agents for start, end, _ in a["turns"]]
-    busy = [s["wait_s"] for s in main["sends"] if s["busy"]]
+    waits = [s["wait_s"] for s in main["sends"] if s["busy"] and s["delivered"] is not None]
+    not_seen = [{"ts": s["ts"], "to": s["agent"], "busy": s["busy"]} for s in main["sends"] if s["agent"] and s["delivered"] is None]
     returns = sorted(end for a in agents if not a["reviewer"] for _, end, done in a["turns"] if done)
     own = runlog.usage([c for c in calls if c["by"] == "coordinator"])
     rounds, unnamed = review_rounds(agents)
@@ -251,9 +257,10 @@ def collect(stretches):
         "main_peak_ctx_k": own["peak_ctx_k"],
         "compactions_main": sum(e["kind"] == "compaction" and e["by"] == "coordinator" for e in events),
         "compactions_agents": sum(a["compactions"] for a in agents),
-        "messages": len(main["sends"]), "messages_to_busy": len(busy),
-        "busy_wait_median_min": round(statistics.median(busy) / 60, 1) if busy else None,
-        "busy_wait_max_min": round(max(busy) / 60, 1) if busy else None,
+        "messages": len(main["sends"]), "messages_to_busy": sum(s["busy"] for s in main["sends"]),
+        "busy_wait_median_min": round(statistics.median(waits) / 60, 1) if waits else None,
+        "busy_wait_max_min": round(max(waits) / 60, 1) if waits else None,
+        "deliveries_not_seen": len(not_seen), "not_seen": not_seen,
         "user_messages": len(main["users"]),
         "user_messages_agent_running": sum(any(a <= ts <= b for a, b in spans) for ts, _ in main["users"]),
         "returns": len(returns),

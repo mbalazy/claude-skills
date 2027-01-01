@@ -12,11 +12,15 @@ The mode holds for the whole session once invoked. After a compaction: run
 `<skill>/scripts/recorder.py ledger` and re-read this file before the next
 action. `<skill>` is this skill's own directory.
 
+| Before | Read |
+|---|---|
+| every brief | `templates/brief.md` |
+| every step report, drop-in answer and the final report | `templates/report.md` |
+
 **Joining a run that is already under way** (a takeover, a resume, "plan was
-agreed, you have my go"): Step 1 is replaced by opening the run's folder with
-the recorder and reading the state the user points at (branch, review files)
-with cheap lookups. Every other rule holds from the first action: nothing done
-inline, briefs from the template, own checks, review limits, report shapes.
+agreed, you have my go"): Step 1 is replaced by `recorder.py open <run folder>
+--resume` and cheap lookups of the state the user points at. Every other rule
+holds from the first action: nothing done inline, own checks, review limits.
 
 A request that already says "delegate this" or names the agent to use is still
 a request for this mode's start: plan, questions, wait for "go". So is a
@@ -74,11 +78,13 @@ What a transcript does not say is noted when it happens, with
 `<skill>/scripts/recorder.py`, and the state of the run is read back from it.
 
 - `recorder.py open <run folder> --topic <words> [--project <slug>] [--task <id>]`
-  is the first action of Step 1, and of a resume or a takeover (the same
-  folder). It prints every kind of note with its form.
-- The run folder is new, of this run only, where the user's or the project's
-  rule puts evidence; the agents' report files go there too. No such rule: the
-  session scratchpad, which a reboot clears.
+  is the first action of Step 1. It prints every kind of note with its form.
+  A resume or a takeover: the run's own folder with `--resume`.
+- A new run takes a new folder with a unique name, where the user's or the
+  project's rule puts evidence: `mktemp -d "<place>/<topic>-XXXXXX"`. No such
+  rule: in the session scratchpad, which a reboot clears. The agents' report
+  files go there too. Never write into a run folder this session did not
+  create, unless it is taking that run over.
 - `recorder.py note <kind> ... <<'EOF'` at once: `piece` (planned, started,
   under test), `check`, `round`, `redesign`, `refuted`, `inline`, `decision`
   (the start answers too), `gate`, `gate-lifted`, `dropin`, `dropin-done`,
@@ -121,9 +127,9 @@ files the pieces share), one read-only scout agent with a single report file.
    does not settle. For a known kind of setup list ALL its expected human
    steps now, not one per failed attempt. When a brief will hand an agent a
    skill, read that skill's gates first.
-4. **One message to the user**, then stop and wait. Read `templates/report.md`
-   first and use its shape 1; the message starts with the opening words
-   (Reporting, below) like every other message of this mode. It holds:
+4. **One message to the user**, then stop and wait. Read
+   `templates/report.md` first and use its shape 1; the message starts with
+   the opening words (Reporting, below). It holds:
    - the plan in a few lines: pieces, which run in parallel and which in
      sequence (with the reason), the check per piece, expected duration of
      any long piece and what dominates it;
@@ -142,9 +148,8 @@ plan rests on one, the first piece is a read-only check of it.
 
 ## Step 2: Brief and delegate
 
-- **Read `templates/brief.md` from disk and fill every slot** - before the
-  first brief of the run and again after a compaction. Never write a brief
-  from memory.
+- **Read `templates/brief.md` from disk and fill every slot**, again after a
+  compaction. Never write a brief from memory.
 - Agent tool with `model: "opus"`. Name agents by role and piece
   (`builder-api`): a named agent stays addressable.
 - Give the agent the raw evidence path, never your reading of it as fact. Your
@@ -229,7 +234,7 @@ human step and the resume command. When that comes back:
 
 ## Reporting
 
-Read `templates/report.md` and use its shapes. The rules behind them:
+The rules behind the shapes of `templates/report.md`:
 
 - A short report after every verified step; the user may be watching.
 - **First line: what the user has to do, or that there is nothing
@@ -268,10 +273,8 @@ Read `templates/report.md` and use its shapes. The rules behind them:
 
 ## Language and companions
 
-- The report shapes and the default boundaries sentence are written in
-  Polish, the author's working language. The shapes say what each line
-  carries, and that stays; the words follow the rules in Reporting (the user's
-  language, one set of opening words per run). Rules for reports in the
-  user's own instructions apply on top of the shapes.
+- The report shapes and the default boundaries sentence are in Polish, the
+  author's working language. A report keeps what each line says, in
+  the user's language. The user's own rules for reports apply on top.
 - Optional companions, used when installed: a `diff-reviewer` agent and a
   `collecting-decisions` skill; what replaces them is said above.

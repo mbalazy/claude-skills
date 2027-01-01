@@ -24,7 +24,7 @@ PATH = re.compile(r"((?:<[^<>\n]+>/|\.\./)*)((?:[\w-]+/)?(?:scripts|templates|mo
 # orchestrating/SKILL.md comes back after a compaction cut to about 12,500 characters: what
 # a session needs then must not move down, and the whole must not grow. In characters.
 LIMITS = {"orchestrating/SKILL.md": 16736, "reviewing-runs/SKILL.md": 9000}
-BEFORE_THE_CUT = ("recorder.py ledger", "## Boundaries", "## The run ledger", "## Step 2", "## Step 3", "Never send a reminder")
+BEFORE_THE_CUT = ("recorder.py ledger", "templates/report.md", "--resume", "## Boundaries", "## The run ledger", "## Step 2", "## Step 3", "Never send a reminder")
 CUT = 12000
 
 
@@ -126,6 +126,7 @@ class Docs(unittest.TestCase):
                 ("reviewing-runs/SKILL.md", "modes/session.md", "modes/plain.md", "path:"),
                 ("reviewing-runs/modes/orchestrated.md", "<orchestrating>/scripts", "<orch>/scripts", "path:"),
                 ("orchestrating/SKILL.md", "--topic <words>", "--title <words>", "option:"),
+                ("orchestrating/SKILL.md", "`recorder.py open <run folder>\n--resume`", "`recorder.py open <run folder>\n--continue`", "option:"),
                 ("reviewing-runs/SKILL.md", "[--project <slug>]\n```", "[--slug <slug>]\n```", "option:"),
                 ("reviewing-runs/modes/orchestrated.md", "recorder.py show 10", "recorder.py print 10", "command:"),
                 ("orchestrating/SKILL.md", "`promise`", "`promised`", "kind:"),
