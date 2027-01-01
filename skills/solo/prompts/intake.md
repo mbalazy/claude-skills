@@ -2,11 +2,11 @@
 
 Read this when the queue is not a list of pm task ids: a link, a ticket key,
 pasted text, or the plan agreed in the conversation. Intake is the
-coordinator's work, in Step 0, before any worker exists (a worker never
+coordinator's work (in `/solo <queue>`: yours, in Step 0), before any worker exists (a worker never
 creates tasks; the guard blocks it). A thin source produces a task with
-derived criteria, never a park. The one question allowed is the one SKILL.md
-describes for a plan from the conversation: an open point, asked in the
-message that shows the queue.
+derived criteria, never a park. The one question allowed is the one
+`prompts/launch.md` step 4 describes for a plan from the conversation: an open
+point, asked in the message that shows the queue.
 
 ## 1. Recognise each argument
 
@@ -39,7 +39,7 @@ exists but is `done`/`archived` is reported, not reopened.
 
 ## 3. Write the task (batch-prep Step 4 shape, derived where the source is thin)
 
-`pm_add_task` on the shift's project (SKILL.md Step 0.1 - in a worktree slot
+`pm_add_task` on the shift's project (SKILL.md "Where a shift runs" - in a worktree slot
 that is NOT what cwd detection gives), status `todo`, with:
 
 - **title**: `<KEY>: <plain-words title>` (the pm id is minted by pm).
@@ -121,11 +121,11 @@ HERE, at intake, not discovered an hour into the loop:
    report lists it as "nie ruszone, bo wymaga <X>" (untouched, needs <X>). Do not rewrite the task
    into something the guard would let through - the user decides that.
 
-## 4. Hand back to Step 0
+## 4. Hand back to the opening steps
 
 Return the resolved queue as pm ids in the order the arguments were given,
 with the source next to each, and write both into the state file's
 `## Queue` (`<task-id> · <title> · todo · runtime <yes|no> · from <url>`).
 A task made here has no `depends_on` (a link carries none); only a tracker's
-subs can form a stack, and Step 0 orders those by `depends_on` (SKILL.md,
-Queue). Then Step 0 continues: guard on, Log line, the loop.
+subs can form a stack, ordered by `depends_on` (SKILL.md,
+Queue). Then the opening continues: guard on, Log line, the loop.

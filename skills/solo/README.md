@@ -1,16 +1,19 @@
 # solo
 
-A queue of pm tasks worked unattended, in one of two shapes:
+A queue of pm tasks worked unattended. It replaces the chain `batch-prep ->
+pm run-epic -> pm finish / batch-finish-auto` with the part of it that
+delivered: a session with its hands on the runtime. Two shapes:
 
 - `/solo launch [queue]` - the session the user talks to coordinates and one
   background `solo-worker` subagent does each task (`prompts/launch.md`,
   `prompts/loop.md`, `agents/solo-worker.md`). No queue = the plan agreed in
   the conversation.
 - `/solo <queue>` - the session is the shift and does the tasks itself
-  (`SKILL.md`), for a session started only to run the queue.
+  (`prompts/session.md`), for a session started only to run the queue.
 
-Both share `prompts/task.md` (one task, start to finish), the state file
-(`templates/state.md`), the scripts in `scripts/` and the guard hook.
+`SKILL.md` holds what both share and says which file each follows. Both use `prompts/task.md` (one task, start to finish), the state file
+(`templates/state.md`), the scripts in `scripts/` (`scripts/README.md`:
+which enforces what) and the guard hook.
 
 ## Requires
 
@@ -30,8 +33,20 @@ Both share `prompts/task.md` (one task, start to finish), the state file
   The hook only acts in a session that carries a marker under
   `~/.claude/solo/<session-id>.active`; every other session passes through.
 - A launcher for unattended runs: `claude --dangerously-skip-permissions
-  --autocompact 400k` (bypass rather than `auto`, because the auto classifier
-  falls back to prompting after a few blocks and nobody is there to answer).
+  --autocompact 400k`, plus `--setting-sources user,local` in a repo whose
+  shared `.claude/settings.json` has `ask` rules (`scripts/launch-check.sh` says
+  which). Bypass, not `auto`: the auto classifier falls back to prompts after
+  three blocks in a row, and at 02:00 nobody answers - the guard hook and the
+  settings deny rules are what hold the line instead. Where the config dir's
+  managed settings disable bypass (an organization's Claude account pushes
+  `remote-settings.json`), the flag is ignored without an error and the session
+  runs in auto anyway: launch with `--permission-mode auto` instead (the pm
+  cockpit does it itself); `launch-check.sh` reports the mode the session really
+  runs in. One small task measured there (2026-12-21, `--no-runtime`, full gate,
+  reviewer and verifier) hit zero blocks and zero prompts; a long night is not
+  measured. The smaller compaction window is per launch (the interactive window
+  stays as configured), keeps every call cheaper and pushes the account's usage
+  ceiling out.
   Most people keep it behind a shell abbreviation and name it in their
   CLAUDE.md; `solo-prep` writes the launch block with that launcher.
 
@@ -48,8 +63,14 @@ the result): `/solo launch [<tracker-or-task-ids>] [flags]`. It needs the
 worker agent linked into the config dir (`install.sh` does it):
 `<config dir>/agents/solo-worker.md -> skills/solo/agents/solo-worker.md`.
 
+**First shift on a project: `--no-runtime`, two tasks** - prove the loop, the
+state file and the report hold before adding the runtime.
+
 `/solo resume` continues a shift that a session left open. The morning after,
-`/solo-retro` reads what the shift left behind.
+`/solo-retro` (its own skill) reads the state file, the report, the transcript
+and the journal and answers cost, time, where the compactions fell and whether
+the procedure left its marks - that is where the `--autocompact` window and this
+skill's prompts get tuned from.
 
 Every closed shift is recorded in `~/.claude/solo/runs.jsonl`
 (`scripts/runlog.py --show`). Its compactions and guard blocks, and those

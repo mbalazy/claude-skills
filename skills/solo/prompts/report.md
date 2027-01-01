@@ -66,7 +66,7 @@ entry that `resolves` this one.
 Write two files in `~/.claude/pm/<slug>/.shift/`:
 `<YYYY-MM-DD>-<shift-id>-report.md` (sections 1-3 and the TL;DR) and
 `<YYYY-MM-DD>-<shift-id>-details.md` (section 4). With `--digest` (always on
-for now, see SKILL.md) the chat gets neither: it gets the end-of-work answer
+for now, section 4) the chat gets neither: it gets the end-of-work answer
 of section 4 below. Without it, print the report in the chat, never the
 details. In Polish (the user's language). Fixed order; the
 reader launched this hours ago and does not remember what the tasks were
@@ -187,7 +187,9 @@ words - not footnoted.
 
 ## 4. The chat answer
 
-`--digest` only (always on for now). After the report and details files
+`--digest` only, and that is hardcoded ON for now: every shift behaves as if
+it was given (the user's decision, 2026-11-21; the flag exists so it can become
+selective later). After the report and details files
 exist, read `../../session-digest/SKILL.md` and follow it in this session,
 for this session (inline - never through the Skill tool, which runs it in the
 background). It writes `digest.md` and

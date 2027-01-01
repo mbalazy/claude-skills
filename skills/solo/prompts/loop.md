@@ -116,7 +116,7 @@ This session was resumed after a kill, a crash or the usage limit, or it is a
 new session in the same checkout. The shift is the newest `.shift/*.md` of
 the project with `## Status: open` and this checkout's `repo:`; its header
 says `workers: subagents` (without that line the shift has no workers and
-SKILL.md "Resume" applies instead).
+`prompts/session.md` "Resume" applies instead).
 
 1. `scripts/launch-check.sh <repo> --workers` again.
 2. A new session id: make sure the old session is not running (`ListAgents`;

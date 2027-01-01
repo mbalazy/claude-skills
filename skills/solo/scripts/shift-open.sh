@@ -11,7 +11,7 @@
 # Every run adds an "armed" event to events.jsonl, next to the marker: shift_counts.py
 # builds the shift's window from these, never from the state file.
 # SOLO_DIR overrides the directory of the marker and of events.jsonl (tests).
-# --budget: the per-task budget tick.sh enforces (default 120; a queue of one gets the shift's ceiling minus the close, see SKILL.md)
+# --budget: the per-task budget tick.sh enforces (default 120; a queue of one gets the ceiling of the shift minus the close)
 # The shift id MUST be this session's id (`pm session-id`): the guard matches
 # the marker against the session_id Claude Code passes to the hook.
 set -euo pipefail
