@@ -3,7 +3,7 @@
 
 usage: incidents.py <state-file> [<shift-id>]            print what the close would journal
        incidents.py <state-file> [<shift-id>] --write    journal it (shift-close.sh runs this)
-       incidents.py --format <task-id> <kind> <minutes> <symptom> [<false conclusion>] [<cause>]
+       incidents.py --format <task-id> <kind> <minutes> < the labelled lines
                                                          the Log line of one incident (for note.sh)
 
 Two sources:
@@ -27,8 +27,10 @@ PM_DATA_DIR overrides ~/.claude/pm, as in pm itself.
 import json
 import os
 import re
+import select
 import subprocess
 import sys
+import textwrap
 import time
 from datetime import datetime
 
@@ -49,30 +51,73 @@ KINDS = {
 DERIVED_ONLY = "guard-block"
 # The gh and glab commands that have subcommands of their own.
 FORGE_GROUPS = {"pr", "mr", "issue", "release", "repo", "run", "workflow", "secret", "variable", "label", "gist"}
-NOTE = re.compile(r"incident (\S+) (\S+) (\d+) min \| ([^|]*?) \| ([^|]*?) \| ([^|]*)$")
+NOTE = re.compile(r"incident (\S+) (\S+) (\d+) min (\{.*\})$")
+LABELS = ("symptom", "assumed", "cause")
+LABEL = re.compile(r"([A-Za-z]+(?:[ _-][A-Za-z]+)?):(?:\s+(.*))?$")
+FORM = """The form (the quoted 'EOF' keeps the shell out of your text):
+note.sh <state-file> incident <task-id> <kind> <minutes lost> <<'EOF'
+symptom: what it looked like before you knew the cause
+assumed: what you wrongly concluded (no such thing: leave the line out)
+cause: the verified cause (not verified: leave the line out)
+EOF"""
 
 
 def flat(text):
-    """One line, and no character that separates the fields of the note."""
-    return re.sub(r"\s+", " ", text.replace("|", "/")).strip()
+    """One line without control characters: a Log entry is a line, and pm takes no NUL."""
+    text = re.sub(r"[\s\x00-\x1f\x7f]+", " ", text).strip()
+    return "" if text == "-" else text
 
 
-def format_note(argv):
-    if not 4 <= len(argv) <= 6:
-        return None, "needs <task-id> <kind> <minutes> '<symptom>' ['<false conclusion>'] ['<cause>'], each ONE argument"
-    task, kind, minutes = argv[:3]
-    symptom, false, cause = (flat(a) for a in (argv[3:] + ["", ""])[:3])
+def read_fields(text):
+    """({label: text}, None) of the labelled lines, or (None, what is wrong)."""
+    lines = textwrap.dedent(text).strip("\n").splitlines()
+    # an indented terminator does not end a here-document and arrives as text
+    if lines and lines[-1].strip() == "EOF":
+        lines.pop()
+    fields, last = {}, None
+    for line in lines:
+        m = LABEL.match(line)
+        if m:
+            last = m.group(1).lower()
+            if last not in LABELS:
+                return None, (f"unknown label '{m.group(1)}:' - only {', '.join(l + ':' for l in LABELS)}; "
+                              "a line that continues the field above is indented")
+            if last in fields:
+                return None, f"'{last}:' stands there twice"
+            fields[last] = m.group(2) or ""
+        elif last:
+            fields[last] += "\n" + line
+        elif line.strip():
+            return None, "the first line has no label"
+    fields = {k: flat(v) for k, v in fields.items()}
+    if not fields.get("symptom"):
+        return None, "the symptom is missing"
+    return fields, None
+
+
+def stdin_text():
+    # Nothing attached, or a pipe nobody writes to, must not hang the shift.
+    if sys.stdin.isatty() or not select.select([sys.stdin], [], [], 5)[0]:
+        return ""
+    return sys.stdin.buffer.read().decode("utf-8", "replace")
+
+
+def format_note(argv, text):
+    if len(argv) != 3:
+        return None, "takes <task-id> <kind> <minutes>; the text comes on standard input, never as an argument"
+    task, kind, minutes = argv
     if kind == DERIVED_ONLY:
         return None, "a call the guard refused is taken from the transcript at the close - do not note it"
     if kind not in KINDS:
         return None, f"unknown kind '{kind}' - one of: {', '.join(KINDS)}"
-    if not re.fullmatch(r"\d+", minutes):
+    if not re.fullmatch(r"[0-9]+", minutes):
         return None, f"minutes lost must be a whole number, got '{minutes}'"
-    if not symptom:
-        return None, "the symptom is empty"
     if not re.fullmatch(r"\S+", task):
         return None, f"'{task}' is not a task id"
-    return f"incident {task} {kind} {minutes} min | {symptom} | {false or '-'} | {cause or '-'}", None
+    fields, why = read_fields(text)
+    if why:
+        return None, why
+    return f"incident {task} {kind} {minutes} min {json.dumps({k: v for k, v in fields.items() if v}, ensure_ascii=False)}", None
 
 
 def entry(at, task, kind, symptom, cost=0, false="", cause=""):
@@ -93,13 +138,17 @@ def noted(text, path):
         if not m:
             continue
         note = NOTE.match(m.group(2))
-        why = ("not the format note.sh writes" if not note else "the symptom is empty" if not note.group(4).strip()
-               else f"unknown kind '{note.group(2)}'" if note.group(2) not in KINDS else None)
+        try:
+            said = json.loads(note.group(4)) if note else {}
+        except ValueError:
+            note, said = None, {}
+        why = ("not the format note.sh writes" if not note else f"unknown kind '{note.group(2)}'" if note.group(2) not in KINDS
+               else "the symptom is missing" if not said.get("symptom") else None)
         if why:
             bad.append(f"{path}:{n}: malformed incident ({why}): {m.group(2)}")
             continue
-        task, kind, minutes, symptom, false, cause = (g.strip() for g in note.groups())
-        out.append(entry(m.group(1), task, kind, symptom, int(minutes), false.strip("-") and false, cause.strip("-") and cause))
+        out.append(entry(m.group(1), note.group(1), note.group(2), said["symptom"], int(note.group(3)),
+                         said.get("assumed", ""), said.get("cause", "")))
     return out, bad
 
 
@@ -289,9 +338,9 @@ def run(state_path, shift_id, write):
 
 def main(argv):
     if argv[:1] == ["--format"]:
-        line, why = format_note(argv[1:])
+        line, why = format_note(argv[1:], stdin_text())
         if why:
-            print(f"incident: {why}", file=sys.stderr)
+            print(f"incident: {why}\n{FORM}", file=sys.stderr)
             return 1
         print(line)
         return 0

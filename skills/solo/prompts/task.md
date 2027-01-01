@@ -60,17 +60,20 @@ header, step 11 does not apply, and after step 10 you take the next id.
   nothing - when the section or the task id is not there.
 - **This session's Bash tool is zsh, not your fish shell.** `set X`, `and`,
   `or`, `string ...` fail here. Write POSIX: `VAR=value`, `&&`, `||`, `$(...)`.
-- **An incident is noted the moment it happens**, never at the end:
-  `scripts/note.sh <state> incident <id> <kind> <minutes lost> '<symptom, as it
-  looked before you knew the cause>' '<what you wrongly concluded, or empty>'
-  '<cause, only when verified, else empty>'` (single quotes: backticks in double
-  ones run). Kinds: `hang` (a command hung or hit its timeout), `false-pass` (a
+- **An incident is noted the moment it happens**, never at the end, in the form
+  below. Kinds: `hang` (a command hung or hit its timeout), `false-pass` (a
   reading you took as evidence and later refuted), `bad-call` (a decision you
   reversed), `compaction` (a step redone or skipped after one), `budget`
   (`tick.sh` says over: what ate the time), `denied` (the permission mode
-  refused a call), `stall`. The close makes journal entries of these lines and
-  finds the guard's blocks by itself. A rig that lied goes to the rig journal
-  only (`prompts/runtime.md`).
+  refused a call), `stall`. The close journals these and finds the guard's
+  blocks itself. A rig that lied goes to the rig journal (`prompts/runtime.md`).
+```
+scripts/note.sh <state> incident <id> <kind> <minutes lost> <<'EOF'
+symptom: the app didn't start, `npm run dev` printed nothing
+assumed: the port was taken (leave out if you concluded nothing wrong)
+cause: a stale lock file (leave out unless verified)
+EOF
+```
 
 ## 2. Branch
 

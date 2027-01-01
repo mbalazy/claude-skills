@@ -153,7 +153,9 @@ correction to it.
    shift and is back in this session after it. Every queued task with a
    final `## Progress` line (never started: `<id> · untouched: <reason>`, `max-hours` when the clock ended the shift),
    the tracker's Log line. Then section 1b: run `scripts/incidents.py
-   <state>`, read its list, note what is missing. A worker's incidents are
+   <state>`, read its list, note what is missing (`scripts/note.sh <state> incident
+   <id> <kind> <minutes lost> <<'EOF'`, then `symptom:`, `assumed:`, `cause:`
+   lines and `EOF`). A worker's incidents are
    already in the state file; step 4 writes the journal.
 2. **Acceptance.** `prompts/acceptance.md`. Its findings go into each task's
    `record.md`; a fix goes onto the task's branch.

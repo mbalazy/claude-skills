@@ -35,18 +35,25 @@
 
 ## 1b. Journal the shift's incidents
 
-Incidents were noted when they happened (`scripts/note.sh <state> incident
-...`, `prompts/task.md` step 1). `scripts/shift-close.sh` turns them into
+Incidents were noted when they happened. `scripts/shift-close.sh` turns them into
 entries of the project's `solo` journal, together with what needs no note:
 guard blocks, tasks parked on the budget, lost or recovered workers, a shift
-that died or was resumed. So here, before the report:
+that stopped before its close. So here, before the report:
 
 1. Run `scripts/incidents.py <state-file>` and read its output: it prints what
    the close will write, and writes nothing. A `malformed` line names its file
    and line: note the incident again in the right format; the bad line stays
    and keeps being reported.
 2. An incident you know of that is not in the list: note it now, with `shift`
-   as the task id when it belongs to none. `note.sh` names the kinds. Events
+   as the task id when it belongs to none (kinds: `prompts/task.md` step 1):
+   ```
+   scripts/note.sh <state> incident <id> <kind> <minutes lost> <<'EOF'
+   symptom: <what it looked like before the cause was known>
+   assumed: <what was wrongly concluded; else no such line>
+   cause: <only when verified; else no such line>
+   EOF
+   ```
+   Events
    only: cost and time per task belong in report section 4. Rig incidents go
    to the rig journal (`prompts/runtime.md`), never here.
 

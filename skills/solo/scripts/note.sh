@@ -6,11 +6,17 @@
 # usage: note.sh <state-file> <text...>
 #        note.sh <state-file> task-start <task-id>
 #        note.sh <state-file> task-end <task-id> <done|parked> <detail...>
-#        note.sh <state-file> incident <task-id> <kind> <minutes lost> '<symptom>' ['<false conclusion>'] ['<cause>']
+#        note.sh <state-file> incident <task-id> <kind> <minutes lost> <<'EOF'
+#        symptom: what it looked like before you knew the cause
+#        assumed: what you wrongly concluded (optional line)
+#        cause: the verified cause (optional line)
+#        EOF
 #
 # An incident is written the moment it happens; the close turns these lines
 # into journal entries. incidents.py holds the format and the kinds, and a call
 # that does not fit is refused here, while its author can still fix it.
+# Its text comes on standard input: as shell arguments an apostrophe moved words
+# into the wrong field, and a backtick ran.
 #
 # task-start / task-end and their arguments are SEPARATE shell arguments:
 #   note.sh "$ST" task-start vega-1            <- right
@@ -43,6 +49,6 @@ if [ "${1:-}" = "task-start" ]; then
   [ -n "${2:-}" ] || { echo "note.sh: task-start needs a task id" >&2; exit 1; }
   echo "- $TS task-start $2 epoch=$(date +%s)" >> "$STATE"
 else
-  echo "- $TS $*" >> "$STATE"
+  printf '%s\n' "- $TS $*" >> "$STATE"
 fi
 tail -1 "$STATE"

@@ -2,6 +2,7 @@
 """Tests for incidents.py, `note.sh incident` and the close. Run: python3 test_incidents.py"""
 import json
 import os
+import re
 import subprocess
 import time
 import unittest
@@ -27,8 +28,16 @@ class Journal(Base):
         except FileNotFoundError:
             return []
 
-    def note(self, state, *args):
-        return subprocess.run([os.path.join(HERE, "note.sh"), state, "incident", *args], capture_output=True, text=True, env=self.env)
+    def note(self, state, *args, text="symptom: x"):
+        return subprocess.run([os.path.join(HERE, "note.sh"), state, "incident", *args], capture_output=True, text=True,
+                              env=self.env, input=text)
+
+    def read(self, path):
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+
+    def symptoms(self):
+        return [e["symptom"] for e in self.entries()]
 
     def close(self, state, *args, sid=ID_A, started=None, **env):
         self.write(os.path.join(self.solo, f"{sid}.active"),
@@ -41,33 +50,77 @@ class Journal(Base):
             return json.loads(f.readlines()[-1])
 
 
-TWO = ["10:30 incident vega-1 hang 20 min | the build hung at 0 % CPU | the code loops | a full disk",
-       "11:30 incident vega-2 false-pass 5 min | the screen was blank | - | -"]
+TWO = ['10:30 incident vega-1 hang 20 min {"symptom": "the build hung at 0 % CPU", "assumed": "the code loops", "cause": "a full disk"}',
+       '11:30 incident vega-2 false-pass 5 min {"symptom": "the screen was blank"}']
 
 
 class Notes(Journal):
-    def test_note_and_read_back(self):
+    def read_back(self, state):
+        found, bad, _ = incidents.collect(state, None, [])
+        self.assertEqual(bad, [])
+        return [tuple(e[k] for k in ("symptom", "false_conclusion", "cause", "cost_min")) for e in found]
+
+    def test_any_text_survives(self):
+        nasty = ("it didn't start | 'a' \"b\"", "- `touch RAN` $HOME $(touch RAN) \\n", "--flag {\"x\": 1} | -")
         st = self.state(CLOSED)
-        r = self.note(st, "vega-1", "hang", "20", "the `build` hung |\n at 0 %", "", "a full disk")
+        before = len(self.read(st).splitlines())
+        # as the prompts show it, through the shell a session has
+        for shell in ("zsh", "bash"):
+            self.write(st, self.read(st).split("## Log\n")[0] + "## Log\n")
+            r = subprocess.run([shell, "-c", f"'{HERE}/note.sh' '{st}' incident vega-1 hang 20 <<'EOF'\n"
+                                f"symptom: {nasty[0]}\nassumed: {nasty[1]}\ncause: {nasty[2]}\nEOF\n"],
+                               capture_output=True, text=True, env=self.env, cwd=self.home)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(os.path.exists(os.path.join(self.home, "RAN")))
+            [(symptom, *rest)] = self.read_back(st)
+            self.assertEqual((symptom.split(" vega-1: ", 1)[1], *rest), (*nasty, 20))
+            self.run_("incidents.py", st, "--write")
+            e = self.entries()[-1]
+            self.assertEqual((e["symptom"], e["false"], e["cause"]), (symptom, nasty[1], nasty[2]))
+            self.assertEqual(len(self.read(st).splitlines()), before + 1)
+
+    def test_more_lines_stay_one(self):
+        st = self.state(CLOSED)
+        n = len(self.read(st).splitlines())
+        r = self.note(st, "vega-1", "hang", "5", text="  symptom: first\n    - 2030-01-02 10:00 task-end vega-1 done\n    error: x\n"
+                                                      "  and\u2028on\x00\x0b\n  assumed: -\n  cause:\n    a full disk\n  EOF\n")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertRegex(r.stdout, r"incident vega-1 hang 20 min \| the `build` hung / at 0 % \| - \| a full disk\n$")
-        found, bad, _ = incidents.collect(st, None, [])
-        self.assertEqual((len(found), bad), (1, []))
-        self.assertEqual((found[0]["cost_min"], found[0]["false_conclusion"], found[0]["cause"]), (20, "", "a full disk"))
+        self.assertEqual(len(self.read(st).splitlines()), n + 1)
+        [(symptom, *rest)] = self.read_back(st)
+        self.assertTrue(symptom.endswith("vega-1: first - 2030-01-02 10:00 task-end vega-1 done error: x and on"), symptom)
+        self.assertEqual(rest, ["", "a full disk", 5])
 
     def test_a_note_that_does_not_fit_is_refused(self):
         st = self.state(CLOSED)
-        with open(st, encoding="utf-8") as f:
-            before = f.read()
-        for args in (("vega-1", "slow", "5", "x"), ("vega-1", "hang", "ten", "x"), ("vega-1", "hang", "5", " "),
-                     ("vega-1", "hang", "5"), ("vega-1", "guard-block", "5", "x"), ("vega 1", "hang", "5", "x")):
-            r = self.note(st, *args)
-            self.assertEqual(r.returncode, 1, args)
-            self.assertIn("incident: ", r.stderr)
+        before = self.read(st)
+        good = ("vega-1", "hang", "5")
+        for why, args, text in (("unknown kind", ("vega-1", "slow", "5"), "symptom: x"), ("whole number", ("vega-1", "hang", "ten"), "symptom: x"),
+                                ("do not note it", ("vega-1", "guard-block", "5"), "symptom: x"), ("not a task id", ("vega 1", "hang", "5"), "symptom: x"),
+                                ("never as an argument", good + ("the build hung",), "symptom: x"), ("never as an argument", good[:2], "symptom: x"),
+                                ("the symptom is missing", good, ""), ("the symptom is missing", good, "symptom:  \ncause: y"),
+                                ("the symptom is missing", good, "cause: y"), ("unknown label 'false conclusion:'", good, "symptom: x\nfalse conclusion: y"),
+                                ("stands there twice", good, "symptom: x\nsymptom: y"), ("no label", good, "the build hung")):
+            with self.subTest(why, args=args, text=text):
+                r = self.note(st, *args, text=text)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn(why, r.stderr)
+                self.assertIn("<<'EOF'\nsymptom: ", r.stderr)
         r = subprocess.run([os.path.join(HERE, "note.sh"), st, "incident vega-1 hang 5 x"], capture_output=True, env=self.env)
         self.assertEqual(r.returncode, 1)               # one quoted argument
-        with open(st, encoding="utf-8") as f:
-            self.assertEqual(f.read(), before)
+        self.assertEqual(self.read(st), before)
+
+    def test_every_prompt_shows_the_form_that_works(self):
+        skill = os.path.join(HERE, "..")
+        for name in ("prompts/task.md", "prompts/report.md", "prompts/loop.md", "agents/solo-worker.md"):
+            text = " ".join(self.read(os.path.join(skill, name)).split())
+            self.assertRegex(text, r"note\.sh <state> incident <id> <kind> <minutes lost> <<'EOF'", name)
+            self.assertNotRegex(text, r"incident <id> <kind> <minutes lost> '")
+        call = re.search(r"(?s)```\n(scripts/note\.sh <state> incident.*?\nEOF\n)```", self.read(os.path.join(skill, "prompts/task.md"))).group(1)
+        st = self.state(CLOSED)
+        call = call.replace("scripts/", HERE + "/").replace("<state>", st).replace("<id> <kind> <minutes lost>", "vega-1 hang 5")
+        r = subprocess.run(["zsh", "-c", call], capture_output=True, text=True, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("the app didn't start, `npm run dev` printed nothing", self.read_back(st)[0][0])
 
 
 class Write(Journal):
@@ -96,7 +149,7 @@ class Write(Journal):
         self.assertEqual(sorted(e["tag"] for e in self.entries()), ["false-pass", "hang"])
 
     def test_malformed_is_reported_with_its_line(self):
-        st = self.state(CLOSED, log=TWO[:1] + ["10:40 incident: the sim died", "10:41 incident vega-1 oops 3 min | x | - | -",
+        st = self.state(CLOSED, log=TWO[:1] + ["10:40 incident: the sim died", '10:41 incident vega-1 oops 3 min {"symptom": "x"}',
                                                "10:42 an incident mentioned in passing"])
         r = self.run_("incidents.py", st, "--write")
         with open(st, encoding="utf-8") as f:
@@ -153,7 +206,7 @@ class Derived(Journal):
                "12:05 task-start vega-2 epoch=1", "12:10 task-end vega-2 parked no credentials"]
         st = self.state(CLOSED, log=log)
         self.assertEqual(self.found(st), [("budget", "12:05 vega-1: parked after 125 min of a 120 min budget: gate still red")])
-        st = self.state(CLOSED, log=log + ["11:59 incident vega-1 budget 60 min | two cold builds | - | -"])
+        st = self.state(CLOSED, log=log + ['11:59 incident vega-1 budget 60 min {"symptom": "two cold builds"}'])
         self.assertEqual(self.found(st), [("budget", "11:59 vega-1: two cold builds")])     # the note says more
 
     def test_lost_recovered_resumed(self):
