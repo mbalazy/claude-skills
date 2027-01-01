@@ -54,6 +54,8 @@ KINDS = {
 }
 # Found in the transcripts: a note of it would be a second entry.
 GUARD_BLOCK = "guard-block"
+# The last word of a symptom run() wrote, whichever shift it was: mark_start() and a key.
+MARK = re.compile(r"\[\d{4}-\d{2}-\d{2}-[^\s:]+:\S+\]$")
 # The gh and glab commands that have subcommands of their own.
 FORGE_GROUPS = {"pr", "mr", "issue", "release", "repo", "run", "workflow", "secret", "variable", "label", "gist"}
 NOTE = re.compile(r"([0-9a-f]{8}) (\S+) (\S+) (\d+) min (\{.*\})$")

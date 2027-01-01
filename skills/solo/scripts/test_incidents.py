@@ -607,6 +607,26 @@ class Trace(Journal):
         self.assertEqual(r.returncode, 0, r.stderr)
         return re.search(r"journal writes .*", r.stdout).group(0)
 
+    def test_the_journal_block_knows_the_shift_by_its_mark(self):
+        first = self.state(CLOSED, log=TWO[:1])
+        again = self.state(CLOSED, name=f"{ID_A}-2", log=TWO[1:])
+        for st in (first, again):
+            self.run_("incidents.py", st, "--write")
+        with open(os.path.join(self.pm, "vega", ".journal", "solo.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"symptom": "written by hand, no mark", "session": ID_A, "ts": at("11:00")}) + "\n")
+            f.write(json.dumps({"symptom": "by hand, another day", "session": ID_A, "ts": "2020-03-01T10:00:00Z"}) + "\n")
+        def listed(st):
+            self.assertEqual(self.run_(RETRO, "--state", st).returncode, 0)
+            return [e["symptom"].split(" [")[0][-10:] for e in json.loads(self.run_(RETRO, "--state", st, "--json").stdout)["journal"]]
+        talk = {"type": "assistant", "message": {"id": "a", "content": []}}
+        file = self.transcript([{**talk, "timestamp": at("10:30")}, {**talk, "timestamp": at("11:30")}])
+        hang, blank, hand = "at 0 % CPU", " was blank", "nd, no mark"[-10:]
+        self.assertEqual((listed(first), listed(again)), ([hang, hand], [blank, hand]))
+        os.remove(file)
+        # no time left to go by: an unmarked entry is the shift's whose file name is the id it carries
+        other = "r another day"[-10:]
+        self.assertEqual((listed(first), listed(again)), ([hang, hand, other], [blank]))
+
     def test_the_retro_counts_what_the_close_wrote(self):
         self.state(CLOSED)
         self.assertEqual(self.trace(), "journal writes 0 (by the close 0 of 0 incidents, by hand 0)")

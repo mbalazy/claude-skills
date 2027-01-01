@@ -177,7 +177,13 @@ def window_of(ts, tasks):
     return None
 
 
-def read_journal(project, shift_id, first, last):
+def read_journal(project, state_path, first, last):
+    """The journal entries of this shift, None without a journal. The close marks
+    the ones it writes. One without any mark was written by hand, or before there
+    were marks: its time says where it belongs, and with no time to compare the
+    session in it does, which cannot tell two shifts of one session apart."""
+    mine = incidents.mark_start(state_path)
+    shift_id = re.sub(r"^\d{4}-\d{2}-\d{2}-", "", os.path.basename(state_path)[:-3])
     path = os.path.join(PM_ROOT, project, ".journal", "solo.jsonl")
     if not os.path.exists(path):
         return None
@@ -188,7 +194,9 @@ def read_journal(project, shift_id, first, last):
         except Exception:
             continue
         ts = parse_ts(d.get("ts", "") or "")
-        if d.get("session") == shift_id or (ts and first and last and first - 3600 <= ts <= last + 6 * 3600):
+        mark = (d.get("symptom") or "").split(" ")[-1]
+        near = ts and first - 3600 <= ts <= last + 6 * 3600 if first and last else d.get("session") == shift_id
+        if mark.startswith(mine) or (near and not incidents.MARK.match(mark)):
             rows.append(d)
     return rows
 
@@ -234,7 +242,7 @@ def main():
     out = {"shift": shift_id, "project": project, "state_file": state_path, "report": report if os.path.exists(report) else None,
            "transcript": transcript, "status": state["status"], "header": state["header"], "tasks": [], "shift_totals": {},
            "counts": counts, "shift_window": shift_counts.basis(window), "malformed_events": window.malformed, "compactions": [] if tr else None,
-           "procedure": {}, "journal": read_journal(project, shift_id, tr and tr["first"], tr and tr["last"])}
+           "procedure": {}, "journal": read_journal(project, state_path, tr and tr["first"], tr and tr["last"])}
 
     # per task
     per = {}
