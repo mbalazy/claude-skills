@@ -175,6 +175,12 @@ class Find(Helpers):
             self.assertEqual(found, [(find_run.PLAIN, ID_B)])
             self.assertIn("Read and follow modes/session.md.", said)
 
+    def test_latest_is_a_plain_session_only_without_another_run(self):
+        self.transcript([human(9000, "hi"), says(9005, "yes", end=True)], sid=ID_B)
+        self.assertEqual(self.find("latest")[0], [(find_run.PLAIN, ID_B)])
+        self.epic(start=50)
+        self.assertEqual(self.find("latest")[0], [(find_run.EXECUTOR, "orbit")])
+
     def test_two_kinds_in_one_session(self):
         self.transcript([{"type": "custom-title", "customTitle": "my run"}, LOADED, says(5000, "end", end=True)])
         self.shift(ID_A, start=100, sessions=[ID_A])

@@ -4,9 +4,10 @@
 usage: find_run.py [--project <slug>] [latest | <target>]
 
 target: a solo state file or shift id, an executor task or run id, the folder of
-a recorded run, or a session id or /rename name. `latest` is the run that
-started last. No target, or a target nothing is found for: the newest run of
-each kind, one line each, to choose from.
+a recorded run, or a session id or /rename name. No target, or a target
+nothing is found for: the newest run of each kind, one line each, to choose
+from. `latest` is the one of these that started last; a plain session only when
+there is no run of another kind, however new it is.
 
 A line is: start | kind | topic | file to follow | argument to pass on. The
 kinds, each told by what is on disk:
