@@ -21,7 +21,9 @@ renamed, merged or demoted heading reads as missing.
 | `## Next Steps` | the worker's plan |
 
 - **Fields:** `status` (only `todo` / `doing` run; `waiting` runs once its
-  `waiting_for` is empty), `order`, `depends_on`, `branch`, `model`, `links`.
+  `waiting_for` is empty), `order`, `depends_on`, `branch`, `links`, `model` (a
+  worker of `/solo launch` runs on it, else on opus; `/solo <queue>` runs on the
+  session's own).
   The title starts with the ticket key: the report names the task by it.
 - **Links:** the worker reads a live ticket (Linear, Jira) with its comments,
   and it beats every local copy. Any other live page is read only where the sub

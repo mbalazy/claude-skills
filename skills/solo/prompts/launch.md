@@ -45,6 +45,10 @@ systems or message people unless the user tells YOU to in this conversation.
   verbatim, the acceptance criteria and how to verify them, `depends_on`
   where one builds on another. Only what was said or read in this session: a
   detail nobody settled goes under Open Questions, never invented.
+- **`solo-prep` prepared the queue in this session** ("create and start"): it
+  wrote no report and no launch block for the user, so the queue message of
+  step 4 is the only place they learn what was prepared. What it read back
+  with `pm_get_task` a moment ago needs no second read.
 - The session may be in bypass or in auto permission mode; workers inherit
   it. Default mode would stop every worker at its first prompt.
 
@@ -64,27 +68,32 @@ systems or message people unless the user tells YOU to in this conversation.
 4. **The queue.** `pm_get_task` per id (title, status, `depends_on`,
    `model`); links and text through `prompts/intake.md`; no argument = write
    the plan as tasks (above). Then ONE message to the user: id, title and
-   one line of scope per task, the runtime kind, the flags. A point of the
-   plan that is still open is asked in that message and you wait; otherwise
-   continue in the same turn - the user said "run it", the list is
-   information, not a gate.
+   one line of scope per task, the runtime kind, the flags. After `solo-prep`
+   here, also: who chose the runtime mode, order and dependencies, blocked subs
+   and what they wait for, the delivery shape (branches, and who opens which
+   PR), the pinned sources with their stamps, the checker's summary line with
+   every WARN left. A point of the plan that is still open is asked in that
+   message and you wait; otherwise continue in the same turn - the user said
+   "run it", the list is information, not a gate.
 5. **State file** from `templates/state.md` at
    `~/.claude/pm/<slug>/.shift/<YYYY-MM-DD>-<shift-id>.md`: every header
    line filled (`start:` = the branch and sha you stand on, `mode:` and
    `window:` from launch-check, `workers: subagents`, `report-to: off`).
 6. **Arm the guard:** `scripts/shift-open.sh --workers --project <slug>
-   --shift <shift-id> --state <state-file> --source <conversation | pm |
-   intake | mixed> [--push] [--pr] [--max-hours H] --base <base>
-   [--budget MIN]` (queue of one: `--budget $((H * 60 - 30))`). `--source` is
+   --shift <shift-id> --state <state-file> --source <solo-prep |
+   conversation | pm | intake | mixed> [--push] [--pr] [--max-hours H]
+   --base <base> [--budget MIN]` (queue of one: `--budget $((H * 60 - 30))`). `--source` is
    where the queue came from, and only the script writes it into the state
-   file: `conversation` = the plan you wrote down in step 4, `pm` = a tracker
-   or pm ids (the script recognises one solo-prep prepared), `intake` =
-   links, keys or text, `mixed` = more than one.
+   file: `solo-prep` = it prepared the queue in this session, `conversation` =
+   the plan you wrote down in step 4, `pm` = a tracker or pm ids (the script
+   recognises one `solo-prep` prepared earlier), `intake` = links, keys or
+   text, `mixed` = more than one.
 7. Attach this session to the tracker (or each task): `pm_update_task` with
    `sessions: ["<shift-id>"]` and one Log line `solo <shift-id> started
    <ts>, queue: <ids>, runtime: <sim|web|off>, workers: subagents`.
 
 Then read `prompts/loop.md` and follow it: sections A-C per task, D-F when
 something happens, H to close. After a compaction of your context: `cat` the
-state file, then read `prompts/loop.md` again. One worker at a time - two in
-one checkout would switch branches under each other.
+state file, then read `prompts/loop.md` again (and SKILL.md, when you came here
+from `solo-prep`: Claude Code puts back only skills that were invoked). One
+worker at a time - two in one checkout would switch branches under each other.

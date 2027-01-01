@@ -89,7 +89,7 @@ feat/ACME-230-screen-data (depends_on).
 - Position updates - channel: debt value text. Positive: value A before
   refresh, B after. Negative: refresh on a pos-risk-fails- id leaves the debt
   value unchanged.
-- Evidence: e2e report; runtime pass per solo prompts/runtime.md with
+- Evidence: e2e report; runtime pass with
   screenshots under ~/.claude/pm/vega/.shift/evidence/<task-id>/.
 
 ## Open Questions

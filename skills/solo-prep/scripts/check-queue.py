@@ -8,6 +8,14 @@ Usage:
 launch block and no `report-to:` line (both are ignored when present); the runtime mode
 and the base come from the `DECIDED: runtime ...` and `DECIDED: base ...` lines of its
 '## Context', which is also what a later start by hand reads. Every other check is the same.
+
+Checks: the heading contract, the shared block identical everywhere, branches, order,
+dependencies and cycles, statuses and blockers, local paths, one dated copy per pinned
+source, a launch line with the launcher and `/solo <tracker>`, the `report-to:` line and
+whether its session is running, the runtime flag against the profile and its config, the
+driver of the device a --sim run uses, the deny-list mirror in repos with `ask` rules,
+and - once queue branches exist - pm ids in commit messages and added lines.
+
 PM_DATA_DIR overrides ~/.claude/pm, as in pm itself.
 Read-only: never writes pm files, never fetches, never switches branches.
 Frontmatter is parsed with the system ruby's YAML (no Python dependency).

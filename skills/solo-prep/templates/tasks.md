@@ -5,37 +5,37 @@ complete sub; `scripts/check-queue.py` enforces everything marked "checked".
 
 ## Heading contract (checked)
 
-pm finds a section by its exact `## ` heading (case-insensitive), and the
-runner's prompts look for these names. Use them verbatim, at level two, in this
+pm finds a section by its exact `## ` heading, and the runner looks for these
+names (who reads which: solo's `prompts/queue-contract.md`). Use them verbatim, at level two, in this
 order. Extra `## ` sections may follow (`## Sources`, `## Gate`), but a contract
 heading is never renamed, merged or demoted: `## Shared context` is not
 `## Context`, and `#### Context` is not either.
 
 ### Sub
 
-| Heading | Read by | Content |
-|---|---|---|
-| `## Description` | solo `prompts/task.md` cold start | one reviewable result and how it serves the parent |
-| `## Bug as the user sees it` | solo `prompts/report.md`, the `Bug:` line | one sentence, no code words; a feature: what the user cannot do today; purely technical: say so plainly |
-| `## Reporter's scenario` | `prompts/runtime.md`, positive control | device, account, data, steps from the source; "not given" when absent; synthetic data named as a stand-in |
-| `## Context` | `prompts/task.md` | parent id, repo, entry branch, then the shared block verbatim |
-| `## Decided approach` | `prompts/task.md`, the reviewer | DECIDED / ASSUMPTION / INVESTIGATE / BLOCKED lines for this sub only, with provenance; approvals from SKILL.md Step 5 |
-| `## Acceptance Criteria` | `prompts/task.md`, reviewer, report | checkboxes, each observable, with source ids (AC-21); error, empty and retry states when in scope |
-| `## Verification recipe` | `prompts/runtime.md` | per material behavior: entry point, data and how it is selected, action, channel, positive control, negative control, command, evidence path |
-| `## Open Questions` | report, `Przed PR-em:` | unresolved items with their consequence, or "none" |
-| `## Next Steps` | `prompts/task.md` plan | checkpoint checkboxes; no count prescribed |
+| Heading | Content |
+|---|---|
+| `## Description` | one reviewable result and how it serves the parent |
+| `## Bug as the user sees it` | one sentence, no code words; a feature: what the user cannot do today; purely technical: say so plainly |
+| `## Reporter's scenario` | device, account, data, steps from the source; "not given" when absent; synthetic data named as a stand-in |
+| `## Context` | parent id, repo, entry branch, then the shared block verbatim |
+| `## Decided approach` | DECIDED / ASSUMPTION / INVESTIGATE / BLOCKED lines for this sub only, with provenance; approvals from SKILL.md Step 5 |
+| `## Acceptance Criteria` | checkboxes, each observable, with source ids (AC-21); error, empty and retry states when in scope |
+| `## Verification recipe` | the packages the gate must touch, by name; per material behavior: entry point, data and how it is selected, action, channel, positive control, negative control, command, evidence path |
+| `## Open Questions` | unresolved items with their consequence, or "none" |
+| `## Next Steps` | checkpoint checkboxes; no count prescribed |
 
 ### Parent
 
 | Heading | Content |
 |---|---|
 | `## Description` | the result, who it is for, why |
-| `## Context` | sources with dates, base head, DECIDED lines (runtime mode, approvals, overrides of older sources with who/when/why), rejected alternatives with reasons |
+| `## Context` | sources with dates, base head, DECIDED lines (`DECIDED: runtime <flag>, ...` and `DECIDED: base <branch>, ...` in this form, the runner reads them; approvals, overrides of older sources with who/when/why), rejected alternatives with reasons |
 | `## Pinned sources` | table: source, stable id or URL, version stamp, fetched at, local copy path |
 | `## Queue and delivery` | per sub: result, order, depends_on, branch; stacked or independent; final MR/PR shape; blocked follow-ups |
 | `## Shared constraints` | the canonical shared block |
 | `## Acceptance Criteria` | every source criterion, mapped to its sub(s) |
-| `## Verification and launch` | literal commands (gate, e2e, others), automated vs runtime, profile discrepancies, the launch block, the `report-to:` line (SKILL.md Step 7.5) |
+| `## Verification and launch` | literal commands (gate, e2e, others), automated vs runtime, profile discrepancies; for a handoff also the launch block and the `report-to:` line (`templates/handoff.md`) |
 | `## Open Questions` | genuine blockers with owner and artifact |
 | `## Next Steps` | not-yet-done steps ending at delivery |
 

@@ -6,37 +6,80 @@ description: Prepares or audits a pm parent + subtask queue that one unattended 
 
 # Solo Prep
 
-Output: a queue in pm that a `/solo` session picks up with no memory of this
-conversation, plus a launch block for the user. The runner
-(`~/.claude/skills/solo`) runs only in Claude Code; this preparation runs in
-either host.
+Output: a queue in pm that solo runs with no memory of this conversation.
+solo, the runner, works only in Claude Code; this preparation runs in either
+host.
 
-Why each step exists - a real queue prepared on 2026-09-14 needed five hand
-fixes after handoff: subs written around a browser check the user wanted but
-the project lacked, a live contract page edited the same day while every sub
-pointed at the older copy, a dependency change the repo reserves for the
-owner's approval with no approval recorded, no rule keeping internal pm ids out
-of the repo, and one shared paragraph patched by hand in seven subs.
+**Paths.** `<prep>` is this skill's own directory (the "Base directory for
+this skill" line it was loaded with, else the directory of this file) and
+`<solo>` is the directory `solo` next to it: `<prep>/../solo`. Write both out as
+absolute paths in commands.
+
+## Where the run starts - settle it first
+
+It decides what Steps 7 and 8 write. No `--push` or `--pr` in either case
+without the user's explicit word.
+
+### Here: the user asked for the run to start
+
+"create and start", "i odpal", "prep and run" - only in Claude Code, and only
+when this session sits in `<code-repo>` (the pm worktree slot when the queue is
+for one). Asked up front = no second confirmation: the questions of Steps 2
+and 5 are the user's say. This session then runs the queue itself, with a
+subagent worker per task.
+
+1. Before Step 1: `<solo>/scripts/launch-check.sh <code-repo> --workers`. Exit 1
+   = this session cannot start the run: tell the user now, with the script's
+   lines, and prepare a handoff instead.
+2. The tracker gets no launch block and no `report-to:` line (Step 7), and the
+   checker runs with `--start-here` (Step 8).
+3. The checker exited 0 and `checklists/ready.md` holds: go on in the same
+   turn, with no handoff report and no launch block in the chat. Read
+   `<solo>/SKILL.md` and `<solo>/prompts/launch.md` and follow them as
+   `/solo launch <tracker-id> <--web|--sim|--no-runtime> --base <base>` plus
+   every other `/solo` flag the user gave (`--max-hours`, `--max-tasks`). The
+   ONE queue message of its step 4 also carries what you owe the user from
+   here. Not ready and not fixable: start nothing and say what is missing.
+4. From then on you are the coordinator: the session stays usable for the
+   user, does the acceptance at the close and gives the one answer. **After a
+   compaction this file comes back and solo's do not**: `cat` the state file
+   (the newest `~/.claude/pm/<slug>/.shift/*.md` with `## Status: open`), then
+   read `<solo>/SKILL.md` and `<solo>/prompts/loop.md` again.
+
+### Handoff: everything else
+
+Not asked, Codex, or another directory = do not start anything: the launch
+block is the result. Follow `templates/handoff.md` at Step 7 (two things the
+tracker then carries) and at the end (the report and the block). The user reads
+it and says "start it" in this session: points 1, 3 and 4 above; the launch
+block and the `report-to:` line stay in the tracker and are not used.
+
+**When the shift reports back.** A shift the user started from the block in a
+session of its own sends its closing message to this session; do not poll for
+it. Read `<solo>/prompts/acceptance.md` and do the acceptance it describes.
 
 ## Step 1 - Scope and runner
 
 1. Name the mode. **Create/update**: the user asked for tasks in pm; that
    covers task writes only - no code, no profile or config edits, no
-   messages, and no launch unless the user asked for one ("i odpal", "prep
-   and run" - Step 9). **Review only**: write nothing, report proposed changes.
-2. Read in full: `~/.claude/skills/solo/SKILL.md` and its `prompts/task.md`,
-   `prompts/runtime.md`, `prompts/report.md`; the output of `pm docs authoring`;
-   the code repo's `AGENTS.md` / `CLAUDE.md` / rules files. The runner decides
-   queue order, branch ancestry, budget and runtime semantics. Where it and
-   this skill disagree, follow the runner and say so in the handoff.
+   messages, and no start of the run unless the user asked for one (above).
+   **Review only**: write nothing, report proposed changes.
+2. Read in full: `<solo>/prompts/queue-contract.md` (what the runner reads and
+   decides; no other solo file is needed to prepare), the output of
+   `pm docs authoring`, and the code repo's `AGENTS.md` / `CLAUDE.md` / rules
+   files. The runner decides queue order, branch ancestry, budget and runtime
+   semantics. Where it and this skill disagree, follow the runner and say so to
+   the user.
 3. Resolve the code repo, pm project slug and id prefix (`project.yaml`), base
-   branch and hosting (GitHub or GitLab). Leave the checkout alone: a shift
-   may be running in it.
+   branch and hosting (GitHub or GitLab). The base goes into the parent
+   `## Context` as `DECIDED: base <branch>, <who or where>, <date>`. Leave the
+   checkout alone: a shift may be running in it.
 
 ## Step 2 - Runtime mode, decided with the user before any sub is written
 
 1. From the plan's criteria, decide whether any sub claims something about a
-   screen (appears, reacts, reads). None: code-only, no question needed.
+   screen (appears, reacts, reads). None: code-only, no question needed
+   (record it all the same, point 6).
 2. Otherwise read `pm executor show <slug>`: the `runtime` phase skill, the
    `handoff` playbook, and whether the skill's per-repo config exists
    (`<repo>/.web-verify/config.md`, `<repo>/.simulator-verify/config.md`).
@@ -47,21 +90,8 @@ of the repo, and one shared paragraph patched by hand in seven subs.
    `/onboarding-projects` (audit mode) for this project. This skill does not
    edit `project.yaml` or runtime config. Continue at Step 3 once
    `pm executor show` declares the skill and its config file exists.
-5. `--sim`: settle the ONE simulator the run drives (`SIM_UDID`) and a WDA port
-   no other simulator holds (`WDA_PORT`), then run
-   `<simulator-verify>/scripts/wda-sim.sh ensure <SIM_UDID> --port <WDA_PORT>`
-   and require `WDA READY` - for a simulator created for this run above all,
-   which has no WebDriverAgent runner at all. `RIG OK` from `rig-check.sh`
-   proves the app, not WDA; both are needed. `WDA NOT READY` stops here with
-   its printed recovery step (install source, `wda-sim.sh build`, a free
-   port). Never uninstall or restart WDA on another session's simulator to
-   make this pass. `scripts/check-queue.py` re-proves it with
-   `--sim-udid/--wda-port` (or `SIM_UDID`/`WDA_PORT` in the environment) and
-   reports NOT READY without it. **Android** (an RN queue on an emulator or
-   phone, or a native app whose config's `artifact` is an `.apk`): settle
-   `ANDROID_SERIAL` instead, run `ANDROID_SERIAL=<serial>
-   <simulator-verify>/scripts/uia2-server.sh ensure` and require `READY`;
-   `check-queue.py` re-proves it with `--android-serial/--u2-port`.
+5. `--sim`: the run drives ONE device, settled and proved ready now. Do
+   `checklists/sim-target.md` before you go on.
 6. Record it in the parent `## Context`:
    `DECIDED: runtime <--web|--sim|--no-runtime>, <who>, <date>`. Code-only:
    visual criteria stay in the AC, their recipes say UNVERIFIED, automated
@@ -99,7 +129,7 @@ frame, a ticket description, a draft spec on someone's branch.
    per source across the queue (the checker enforces it).
 3. The shared block says: read the pinned copy, not the live page; a change
    noticed mid-queue goes into `record.md` and is not re-pinned mid-queue.
-4. Just before handoff, read the version stamp again. Changed: re-pin now,
+4. Just before the end, read the version stamp again. Changed: re-pin now,
    update every reference, and log what changed for the queue in the parent.
 
 ## Step 5 - Record the approvals the repo requires
@@ -121,17 +151,16 @@ code). For every sub that performs one:
   than one new screen or route; more than 10 acceptance checkboxes; changes in
   more than two layers that the result does not need together; a part that
   needs an artifact that does not exist yet (that part becomes a `waiting`
-  sub with `waiting_for`). The runner gives each task a fixed budget
-  (`solo/SKILL.md`, per-task budget) and parks what overruns. Size by these
-  signals; write no time estimates.
+  sub with `waiting_for`). The runner gives each task a fixed budget and parks
+  what overruns. Size by these signals; write no time estimates.
 - `order` 10, 20, 30. `depends_on` holds real prerequisites only - it decides
   branch ancestry, order does not. Every sub gets an explicit, unique `branch`
   in the repo's convention.
 - Delivery shape: one accumulated branch and one final MR/PR for a coherent
   feature, or one branch per independent task. `--pr` opens one PR per task,
   so it never goes with a promise of a single MR.
-- Model: the user's choice. Set it as `model` and pass it at launch; the field
-  alone does not switch a session's model.
+- Model: the user's choice. Set it as `model`, and in a handoff pass it at
+  launch too: the field alone does not switch a session's model.
 
 ## Step 7 - Write the tasks
 
@@ -149,20 +178,12 @@ Read `templates/tasks.md` (heading contract, shared block, parent sections) and
    (`<prefix>-<n>`), sub numbers, tracker names and the word "solo" never enter
    repo content, test names, commit messages, MR/PR text, tickets or messages
    to people; the repo gets the ticket key and plain words.
-4. The parent's `## Verification and launch` carries the launch block from
-   Step 9.
-5. The same section carries **who does the acceptance**, one line at the start
-   of a line, outside any code fence. Default, without asking: THIS session -
-   the output of `python3 ~/.claude/skills/solo/scripts/report_to.py line`.
-   The user named another session: `report_to.py line <its name>` (it must be
-   running). The user wants none, or the host is Codex and the user named no
-   Claude Code session: `report-to: off`. The shift messages that session when
-   it ends. The line holds the id and the name, so neither a later /rename nor
-   a resume breaks it.
-6. Screenshots need no line: the shift picks the folder itself
-   (`solo/SKILL.md`, `--shots`). Only when the user named another folder or
-   wants none: `shots: <absolute dir>` (create it) or `shots: off`, next to
-   the `report-to:` line.
+4. Handoff only: the launch block and the `report-to:` line, by
+   `templates/handoff.md`. A run that starts here gets neither.
+5. Screenshots need no line: the shift picks the folder itself. Only when
+   the user named another folder or wants none: `shots: <absolute dir>` (create
+   it) or `shots: off`, at the start of a line in the parent's
+   `## Verification and launch`.
 
 A write that fails: keep what exists, report exact ids and what is missing,
 and do not call the queue ready. A field pm drops is reported; task files are
@@ -171,85 +192,19 @@ never patched by hand.
 ## Step 8 - Prove readiness
 
 ```
-python3 ~/.claude/skills/solo-prep/scripts/check-queue.py <tracker-id>
-# --sim run: python3 ... check-queue.py <tracker-id> --sim-udid <SIM_UDID> --wda-port <WDA_PORT>
-# --sim run on Android: python3 ... check-queue.py <tracker-id> --android-serial <SERIAL> [--u2-port <PORT>]
+python3 <prep>/scripts/check-queue.py <tracker-id> [--start-here]
+# --sim: also --sim-udid <SIM_UDID> --wda-port <WDA_PORT>; on Android --android-serial <SERIAL> [--u2-port <PORT>]
 ```
 
-The script checks what can be checked mechanically: the heading contract, the
-shared block identical everywhere, branches, order, dependencies and cycles,
-statuses and blockers, local paths, one dated copy per pinned source, a launch
-line with the launcher and `/solo <tracker>`, the `report-to:` line and whether
-its session is running, the runtime flag against the profile and
-its config, the deny-list mirror in repos with `ask` rules, and - once queue
-branches exist - pm ids in commit messages and added lines. Exit 0 = no errors.
-Fix every ERROR; fix or explain every WARN in the handoff.
+The script checks what can be checked mechanically (its docstring lists it);
+`--start-here` drops only the launch block and the `report-to:` line. Exit 0 =
+no errors. Fix every ERROR; fix every WARN or explain it to the user.
 
 Then re-check pinned version stamps (Step 4.4), read every task back with
 `pm_get_task`, and walk `checklists/ready.md` - the judgement checks no script
-can make.
+can make. Then end as "Where the run starts" says.
 
-## Step 9 - Handoff
-
-Report: task ids with one line each, order and dependencies, blocked subs and
-what they wait for, delivery branch and MR/PR shape, runtime mode and who chose
-it, pinned sources with stamps, the checker's summary line, where the
-screenshots will land, and which session does the acceptance. When that is this
-one, say what it takes: this session stays open, in the same permission mode as
-the run (bypass) - Claude Code holds a message from a session in another mode
-until the user approves it. Then the launch
-block for Claude Code. The launcher is the user's command for unattended
-runs (`claude --dangerously-skip-permissions --autocompact 400k`, usually
-behind a shell abbreviation named in their CLAUDE.md): bypass permissions, a
-400k compaction window, and `--setting-sources user,local` in repos whose
-shared settings carry `ask` rules. No `--push` or `--pr` without the user's
-explicit word.
-
-===== PROMPT START =====
-```
-cd <code-repo>
-<launcher> --model <model>
-/solo <tracker-id> <--web|--sim|--no-runtime> --base <base>
-```
-===== PROMPT END =====
-
-A shift already open for the project continues with `/solo resume`.
-
-**Launching it yourself** - only when the user asked for the run to start
-(in the request, or after reading the handoff), only in Claude Code, only
-when this session sits in `<code-repo>` (the directory of the block's `cd`
-line - a pm worktree slot when the queue was prepared for one), and only
-when the checker exited 0 and `checklists/ready.md` holds. Asked up front =
-no second confirmation: the questions of Steps 2 and 5 were the user's say.
-Then this session runs the queue itself, with a subagent worker per task:
-
-```
-/solo launch <tracker-id> <--web|--sim|--no-runtime> --base <base>
-```
-
-that is, read `~/.claude/skills/solo/SKILL.md` and follow its
-`prompts/launch.md` with those arguments plus every other `/solo` flag the
-user gave (`--max-hours`, `--max-tasks`). This session stays usable for the
-user, does the acceptance itself at the close and gives the one answer, so
-Step 10 does not apply and the tracker's `report-to:` line is not used. The
-handoff report still goes out first, with "started here" in place of the
-block. In Codex, in another directory, or not asked = do not start anything:
-the block is the handoff.
-
-## Step 10 - When the shift reports back
-
-A shift the user started from the block in a session of its own sends its
-closing message to this session; do not poll for it.
-Read `~/.claude/skills/solo/prompts/acceptance.md` and do the acceptance it
-describes.
-
-## Hosts
-
-- Claude Code: `/solo-prep <plan / tickets / queue> <create | review>`.
-- Codex: `$solo-prep ...`. pm MCP writes prompt for approval unless
-  `~/.codex/config.toml` sets `approval_mode = "approve"` for them (set on
-  this machine 2026-09-14 for `pm_list_tasks`, `pm_list_projects`,
-  `pm_journal_list`, `pm_add_task`, `pm_update_task`). The runner and its guard
-  hook do not exist in Codex - the launch block goes to the user.
+In Codex (`$solo-prep ...`) pm writes may prompt and the run never starts here:
+`templates/handoff.md` "In Codex".
 
 Domain facts belong in the tasks, not in this skill.
