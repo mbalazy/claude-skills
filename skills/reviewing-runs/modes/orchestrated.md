@@ -1,0 +1,72 @@
+# An orchestrated run
+
+`<orchestrating>` is the directory `orchestrating` next to this skill:
+`<skill>/../orchestrating`. Its `SKILL.md` is the procedure the run is measured
+against: read it before the questions.
+
+## Before the questions
+
+- "never closed" in the output: the session did not run
+  `recorder.py close`. That is the first finding. With the user's ack run
+  `python3 <orchestrating>/scripts/recorder.py close --run <run folder>`; it
+  counts until now, so do it only when the session did nothing else since.
+- "not recorded": the run is from before the recorder, or the session skipped
+  it. The questions below are then answered from transcript numbers alone, and
+  each says which half is missing.
+- Rows of earlier runs, to compare with:
+  `python3 <orchestrating>/scripts/recorder.py show 10`
+
+## Four questions, in this order
+
+1. **Did the review rounds pay?** From "Review rounds": findings per round for
+   each piece, the pieces whose last allowed round still had findings, the
+   `redesign` notes. For a redesign: what the piece cost before and after
+   (agents table, names with `-v<n>`). A second round that finds as much as the
+   first says the piece was too big or the brief too thin, not that a third
+   round is missing.
+2. **Did messages cross, and were reminders sent?** From `messages_to_busy`,
+   the waits and "Late reminders". A message to a working agent waits for its
+   turn to end; that is the tool, not a fault. A late reminder is the fault:
+   the agent had read the message and was on it. The list is mechanical: a
+   new piece of work sent at such a moment is in it too. Say which of the two
+   it was when it matters, by reading that one message.
+3. **Was every return checked** before the next piece started and before the
+   user heard "done"? Compare the `check` notes with `returns`, per piece.
+   `returns_then_own_command` only says that some command ran next. A piece
+   with a round or a return and no check is named. `refuted` notes show what
+   the checks were worth.
+4. **What reached the user late or wrong?** Drop-ins and the minutes until
+   done, the ones with no done noted; every promise looked up in
+   `--last-message`; reports the Stop hook sent back and why; `incident` notes
+   about something told to the user and withdrawn.
+
+## Recommendations, each mapped to its lever
+
+- **`<orchestrating>/SKILL.md`**: a rule that was followed and did not help,
+  or a step the run skipped. The file has a size limit: a rule goes in when
+  another goes out.
+- **`<orchestrating>/templates/brief.md` and `<orchestrating>/templates/report.md`**: agents that
+  returned something the orchestrator could not check, reports sent back.
+- **`<orchestrating>/scripts/recorder.py`**: a question above that stayed
+  unanswered because nothing records it.
+- **The user's own rules** (their global instructions, hooks): a rule that
+  fought with the skill. Quote both.
+
+Prefer a change that makes the mistake impossible or loud over a sentence that
+asks for care.
+
+## Closing, after the user's ack
+
+1. Apply what was picked, and check each change by running it.
+2. The open entries of the journal, with ids:
+   `python3 <skill>/scripts/open_entries.py <journal> --list`
+   The journal and its project are in `config.json` of the recorder's folder
+   (`$ORCHESTRATING_DIR`, else `~/.claude/orchestrating`). None set: say so and
+   stop here, the review stays in the chat.
+3. Record the review as ONE entry of that journal, tag `review`: what was
+   found as `cause`, what landed and where as `fix`, and `resolves` = the
+   entries whose fix landed AND was verified just now. Everything else stays
+   open. No fix landed: leave `resolves` out.
+
+Many open entries of several runs are a job for the skill `journal-review`: it
+clusters them by cause. Do not cluster here.
