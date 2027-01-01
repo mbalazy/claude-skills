@@ -87,21 +87,28 @@ def last_time(session, after=0, human=False):
 
 def recorded(folder):
     row = next((r for r in recorder.rows() if r["run"] == folder), None)
-    if not os.path.isfile(os.path.join(folder, "run.json")):
+    if not recorder.holds_run(folder):
         meta = {k: row.get(k) or default for k, default in (("topic", ""), ("project", ""), ("sessions", []))}
-        return {"mode": "recorded", "folder": folder, "meta": meta, "events": None, "malformed": 0, "row": row, "held": [], "closed": True}
+        return {"mode": "recorded", "folder": folder, "meta": meta, "events": None, "malformed": 0, "row": row, "held": [], "state": "closed", "lost": None}
     events, bad = recorder.read_events(folder)
-    held = recorder.stretches(events)
+    lost = recorder.window_lost(bad)
+    held, state = [] if lost else recorder.stretches(events), recorder.standing(events)
     if held:
-        # Closed: the turn that closed the run goes on to the final report, and
-        # the Stop hook judges that. Never closed: the run ended with its session.
         session, start, end = held[-1]
-        closes = [e["epoch"] for e in events if e["kind"] == "close"]
-        after = last_time(session, closes[-1] + 1, human=True) if closes and closes[-1] == end else None
         last = last_time(session)
-        held[-1] = (session, start, after or (end if last is None else max(end if closes else start, last + 1)))
+        if state == "open":
+            # The run ended with its session.
+            end = end if last is None else max(start, last + 1)
+        else:
+            # The turn that closed the run goes on to the final report, and the
+            # Stop hook judges that; the user's next message or the next opening ends it.
+            closed = max(i for i, e in enumerate(events) if e["kind"] == "close")
+            reopened = [e["epoch"] for e in events[closed:] if e["kind"] == "open"]
+            turn = last_time(session, end + 1, human=True) or (end if last is None else last + 1)
+            end = max(end, min([turn] + reopened[:1]))
+        held[-1] = (session, start, end)
     return {"mode": "recorded", "folder": folder, "meta": recorder.meta_of(folder, events), "events": events, "malformed": len(bad),
-            "row": row, "held": held, "closed": bool(row)}
+            "row": row, "held": held, "state": state, "lost": lost}
 
 
 def transcript_only(session):
@@ -115,16 +122,16 @@ def transcript_only(session):
     if start is None:
         return None
     return {"mode": mode, "folder": None, "meta": {"topic": "", "project": "", "sessions": [session]}, "events": None, "malformed": 0,
-            "row": None, "held": [(session, start, last_time(session) + 1)], "closed": None}
+            "row": None, "held": [(session, start, last_time(session) + 1)], "state": None, "lost": None}
 
 
 def find(target, project):
     """What `target` means, or None."""
-    if os.path.isfile(os.path.join(target, "run.json")):
+    if recorder.holds_run(target):
         return recorded(os.path.realpath(target))
     rows = {r["run"] for r in recorder.rows()}
     known = [o for o in recorder.openings() if (not project or o.get("project") == project)
-             and (o["run"] in rows or os.path.isfile(os.path.join(o["run"], "run.json")))]
+             and (o["run"] in rows or recorder.holds_run(o["run"]))]
     if target == "latest":
         if known:
             return recorded(known[-1]["run"])
@@ -143,8 +150,9 @@ def find(target, project):
 def review(found):
     """Everything the review reads, as one dict. None = unknown, "not recorded" = nobody could have noted it."""
     numbers = run_numbers.collect(found["held"]) if found["held"] else None
-    events, row = found["events"], found["row"]
-    source = "transcripts" if numbers else "the row of the close" if row else "nothing: the transcripts are gone and the run was never closed"
+    # Without the window not even the row of an earlier close says what the run was.
+    events, row = found["events"], None if found["lost"] else found["row"]
+    source = "transcripts" if numbers else f"nothing: {found['lost']}" if found["lost"] else "the row of the close" if row else "nothing: the transcripts are gone and the run was never closed"
     got = {k: (numbers or row or {}).get(k) for k in recorder.FROM_TRANSCRIPTS}
     lists = numbers or {}
     out = {"mode": found["mode"], "folder": found["folder"], "topic": found["meta"]["topic"], "project": found["meta"]["project"],
@@ -157,7 +165,7 @@ def review(found):
     if found["mode"] == "session":
         got.pop("late_reminders")
         return out
-    out["late_reminders"] = lists.get("late_reminders")
+    out["late_reminders"], out["not_seen"] = lists.get("late_reminders"), lists.get("not_seen")
     out["rounds"] = recorder.rounds_of(events or [], numbers) if numbers or not row and events else (row or {}).get("rounds")
     out["reviewers_without_round"] = lists.get("reviewers_without_round")
     if events is None:
@@ -169,7 +177,7 @@ def review(found):
         return out
     done = {e["key"]: e["epoch"] for e in events if e["kind"] == "dropin-done"}
     out.update(
-        closed=found["closed"], malformed_events=found["malformed"],
+        state=found["state"], malformed_events=found["malformed"],
         recorded={k: sum(e["kind"] == k for e in events) for k in recorder.KINDS},
         dropins=[{"id": e["id"], "at": e["epoch"], "text": recorder.words(e),
                   "minutes_to_done": round((done[e["id"]] - e["epoch"]) / 60) if e["id"] in done else None} for e in events if e["kind"] == "dropin"],
@@ -193,8 +201,10 @@ def show(r):
     out = [f"# {r['topic'] or ', '.join(s[:8] for s in r['sessions'])}: {title}", "",
            f"{clock(r['start'])} to {clock(r['end'])}; session(s) {', '.join(r['sessions'])}" + (f"; folder {r['folder']}" if r["folder"] else ""),
            f"Numbers from: {r['numbers_from']}. Tokens are weighted, in thousands."]
-    if r.get("closed") is False:
+    if r.get("state") == "open":
         out.append("The run was never closed: it has no row and its incidents are in no journal.")
+    if r.get("state") == "reopened":
+        out.append("The run was reopened and never closed: the numbers cover only the part that was closed.")
     if r.get("malformed_events"):
         out.append(f"{r['malformed_events']} malformed line(s) of events.jsonl skipped.")
     hidden = ("returns", "returns_then_own_command") if r["mode"] == "session" else ()
@@ -203,7 +213,7 @@ def show(r):
         out += ["", "## Review rounds", ""]
         rounds = r["rounds"]
         if rounds is None:
-            out.append("unknown")
+            out.append("not known: no round was noted and no transcript could be read")
         elif not rounds:
             out.append("none seen")
         else:
@@ -221,6 +231,9 @@ def show(r):
             out += ["", f"## {name}", "", *([items] if isinstance(items, str) else ["none noted"] if not items else
                     [f"- {clock(i['at'])} {i['text']} - " + ("no done noted" if i["minutes_to_done"] is None else f"done after {i['minutes_to_done']} min")
                      if isinstance(i, dict) else f"- {i}" for i in items])]
+        out += ["", "## Messages: delivery not seen", "", *(["unknown"] if r["not_seen"] is None else
+                [f"- {clock(m['ts'])} to {m['to']}" + (", working then: counted in messages_to_busy, without a wait" if m["busy"] else "")
+                 for m in r["not_seen"]] or ["none"])]
         out += ["", "## Late reminders", "", f"The close journals none of these: {recorder.REMINDER_NOTE}", "", *(["unknown"] if r["late_reminders"] is None else [f"- {clock(m['ts'])} to {m['to']}: the message it follows was sent {clock(m['first_ts'])[11:]}, read {clock(m['delivered'])[11:]}"
                                                  for m in r["late_reminders"]] or ["none"])]
         found = r["incidents"]

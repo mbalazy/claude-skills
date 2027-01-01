@@ -84,11 +84,44 @@ class Review(Helpers):
         self.open_()
         self.since()
         r = self.review()
-        self.assertEqual((r["closed"], r["end"] - T0, r["numbers"]["wall_min"], r["incidents"]["found"]), (False, 601, 10, None))
+        self.assertEqual((r["state"], r["end"] - T0, r["numbers"]["wall_min"], r["incidents"]["found"]), ("open", 601, 10, None))
         self.assertIn("never closed", self.text())
         shutil.rmtree(os.path.join(self.home, ".claude"))
-        self.assertIn("nothing: the transcripts are gone", self.review()["numbers_from"])
-        self.text()
+        r = self.review()
+        self.assertIn("nothing: the transcripts are gone", r["numbers_from"])
+        self.assertIsNone(r["rounds"])
+        self.assertIn("## Review rounds\n\nnot known", self.text())
+
+    def test_reopened_and_never_closed(self):
+        self.recorded()
+        self.ok("open", self.folder, "--resume")
+        for reopened, end in ((86400, 900), (600, 600)):
+            events = self.events()
+            events[-1]["epoch"] = T0 + reopened
+            self.write(os.path.join(self.folder, "events.jsonl"), "".join(json.dumps(e) + "\n" for e in events))
+            r = self.review()
+            self.assertEqual((r["state"], r["end"] - T0, r["numbers"]["wall_min"]), ("reopened", end, end // 60))
+        said = self.text()
+        self.assertIn("reopened and never closed", said)
+        self.assertNotIn("The run was never closed", said)
+
+    def test_an_opening_that_cannot_be_read(self):
+        self.recorded()
+        path = os.path.join(self.folder, "events.jsonl")
+        text = self.read(path)
+        self.write(path, text[:40] + text[text.index("\n"):])
+        r = self.review(ID_A)
+        self.assertEqual((set(r["numbers"].values()), r["rounds"], r["topic"], r["project"], r["sessions"]), ({None}, None, "a topic", "vega", [ID_A]))
+        self.assertIn("an open event could not be read", r["numbers_from"])
+        self.assertEqual(r["promises"], ["the size"])
+        self.assertIn("an open event could not be read", self.text(ID_A))
+
+    def test_a_delivery_not_seen(self):
+        self.transcript([LOADED, send(100, "builder-api", "fix it", "s1"), says(1000, "end", end=True)])
+        self.transcript([given(0, "build"), says(50, "", ("t", "Bash", {}))], agent="builder-api")
+        said = self.text(ID_A)
+        self.assertIn("| messages_to_busy | 1 |", said)
+        self.assertRegex(said, r"## Messages: delivery not seen\n\n- [^\n]* to builder-api, working then")
 
     def test_late_reminders_are_listed_as_uncertain(self):
         self.transcript([LOADED, send(100, "builder-api", "fix it", "s1"), send(520, "builder-api", "start", "s2"), says(1000, "end", end=True)])

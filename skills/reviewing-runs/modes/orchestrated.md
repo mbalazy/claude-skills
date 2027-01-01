@@ -10,6 +10,10 @@ against: read it before the questions.
   `recorder.py close`. That is the first finding. With the user's ack run
   `python3 <orchestrating>/scripts/recorder.py close --run <run folder>`; it
   counts until now, so do it only when the session did nothing else since.
+- "reopened and never closed": the same finding for its last part, which is
+  in no number. The same command closes it.
+- "an open event could not be read": the record is damaged and nobody knows
+  how long the run was. Report the notes, and no number.
 - "not recorded": the run is from before the recorder, or the session skipped
   it. The questions below are then answered from transcript numbers alone, and
   each says which half is missing.
