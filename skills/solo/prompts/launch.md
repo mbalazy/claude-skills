@@ -30,13 +30,10 @@ systems or message people unless the user tells YOU to in this conversation.
   written there. `--model <m>`: the workers' model. No `--report-to`: you
   are the session that gets the result and does the acceptance.
 - **Two defaults are settled and are never a question to the user.** The
-  live check is ON, its kind from the runtime skill `pm executor show
-  <project>` names (off only when the project declares none, or the user
-  said so: here, with `--no-runtime`, or in the tracker's `DECIDED: runtime`
-  line); each worker decides per task whether
-  there is anything to look at. Workers run on opus unless the task's
+  live check follows SKILL.md "Invocation" (the user's word in this
+  conversation counts as the flag); each worker decides per task whether there
+  is anything to look at. Workers run on opus unless the task's
   `model` field, `--model` or the user in this conversation names another.
-  Say what you run with in the queue message and start.
 - **No queue in the arguments = the plan agreed in this conversation is the
   queue.** Workers see none of this conversation, so in step 4 you write it
   down: one pm parent plus one sub per task (`prompts/intake.md` section 3
@@ -49,8 +46,6 @@ systems or message people unless the user tells YOU to in this conversation.
   wrote no report and no launch block for the user, so the queue message of
   step 4 is the only place they learn what was prepared. What it read back
   with `pm_get_task` a moment ago needs no second read.
-- The session may be in bypass or in auto permission mode; workers inherit
-  it. Default mode would stop every worker at its first prompt.
 
 ## Open the shift (once)
 
@@ -63,11 +58,14 @@ systems or message people unless the user tells YOU to in this conversation.
    its lines and stop. `git status --porcelain` empty (dirty = stop and say
    what is dirty), `git fetch origin`. No other open shift in this checkout:
    no marker in `~/.claude/solo/` whose state file names this `repo:`.
-3. `pm executor show <project>`: base branch, verify command, runtime skill,
-   slot ids and ports. NAMES only; the runtime skill is the worker's reading.
+3. Read the tracker, then `pm executor show <project>`: base branch, verify
+   command, runtime skill, slot ids and ports. NAMES only; the runtime skill is
+   the worker's reading. Runtime and base: SKILL.md "Invocation" has the order.
 4. **The queue.** `pm_get_task` per id (title, status, `depends_on`,
    `model`); links and text through `prompts/intake.md`; no argument = write
-   the plan as tasks (above). Then ONE message to the user: id, title and
+   the plan as tasks (above). **First shift on a project: `--no-runtime`, two
+   tasks** - prove the loop, the state file and the report hold before adding
+   the runtime. Then ONE message to the user: id, title and
    one line of scope per task, the runtime kind, the flags. After `solo-prep`
    here, also: who chose the runtime mode, order and dependencies, blocked subs
    and what they wait for, the delivery shape (branches, and who opens which
@@ -79,8 +77,8 @@ systems or message people unless the user tells YOU to in this conversation.
    `~/.claude/pm/<slug>/.shift/<YYYY-MM-DD>-<shift-id>.md`: every header
    line filled (`start:` = the branch and sha you stand on, `mode:` and
    `window:` from launch-check, `workers: subagents`, `report-to: off`); its
-   `## Log` stays empty until step 6 ran: a shift with Log lines before its
-   first arming counts as one that began unrecorded.
+   `## Log` stays empty until step 6 ran (a line before the first arming makes
+   the shift's counts unknown).
 6. **Arm the guard:** `scripts/shift-open.sh --workers --project <slug>
    --shift <shift-id> --state <state-file> --source <solo-prep |
    conversation | pm | intake | mixed> [--push] [--pr] [--max-hours H]

@@ -119,8 +119,8 @@ Answer; you are a normal session. What they may ask of the shift:
 ## G. Resume (`/solo resume` on a shift with workers)
 
 This session was resumed after a kill, a crash or the usage limit, or it is a
-new session in the same checkout. The shift is the newest `.shift/*.md` of
-the project with `## Status: open` and this checkout's `repo:`; its header
+new session in the same checkout. The shift is this checkout's open one
+(SKILL.md "Where a shift runs", last point); its header
 says `workers: subagents` (without that line the shift has no workers and
 `prompts/session.md` "Resume" applies instead).
 
@@ -149,8 +149,7 @@ correction to it.
 0. **A watchdog for the close.** First, in the background:
    `sleep 1500; echo "WATCHDOG close"`. A turn that dies on an API error
    wakes nobody, and the close is the one stretch with no worker watchdog
-   running (seen 2026-12-22: the stream broke after the acceptance, the
-   shift sat open with no report). When it fires and the state file is
+   running. When it fires and the state file is
    still `open`: continue at the first step below whose output is missing,
    and start another one. Stop it after step 4.
 1. **Known state.** `prompts/report.md` section 1, with one difference: the

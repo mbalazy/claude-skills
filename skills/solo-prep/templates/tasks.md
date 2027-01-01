@@ -30,7 +30,7 @@ heading is never renamed, merged or demoted: `## Shared context` is not
 | Heading | Content |
 |---|---|
 | `## Description` | the result, who it is for, why |
-| `## Context` | sources with dates, base head, DECIDED lines (`DECIDED: runtime <flag>, ...` and `DECIDED: base <branch>, ...` in this form, the runner reads them; approvals, overrides of older sources with who/when/why), rejected alternatives with reasons |
+| `## Context` | sources with dates, base head, DECIDED lines (`DECIDED: runtime <--web\|--sim\|--no-runtime>, <who>, <date>` and `DECIDED: base <branch>, <who>, <date>`, each alone on its line: the runner reads them; approvals, overrides of older sources with who/when/why), rejected alternatives with reasons |
 | `## Pinned sources` | table: source, stable id or URL, version stamp, fetched at, local copy path |
 | `## Queue and delivery` | per sub: result, order, depends_on, branch; stacked or independent; final MR/PR shape; blocked follow-ups |
 | `## Shared constraints` | the canonical shared block |

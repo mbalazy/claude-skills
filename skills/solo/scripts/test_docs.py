@@ -147,8 +147,34 @@ def installed_paths(root):
     return out
 
 
+# Rules one file states and another relies on. They are compared with their line breaks removed.
+FIRST_SHIFT = ("**First shift on a project: `--no-runtime`, two tasks** - prove the loop, the state file and the report hold "
+               "before adding the runtime.")
+OPEN_SHIFT = "the newest `~/.claude/pm/<slug>/.shift/*.md` with `## Status: open` whose `repo:` is this checkout"
+LINE_RUNTIME = "`DECIDED: runtime <--web|--sim|--no-runtime>, <who>, <date>`"
+LINE_BASE = "`DECIDED: base <branch>, <who>, <date>`"
+ORDER = "**Runtime and base**, in this order: the command's flag, else the tracker's line, else pm."
+RULES = [
+    (FIRST_SHIFT, ["solo/prompts/launch.md", "solo/prompts/session.md"]),
+    (OPEN_SHIFT, ["solo/SKILL.md", "solo-prep/SKILL.md"]),
+    ('SKILL.md "Where a shift runs", last point', ["solo/prompts/session.md", "solo/prompts/loop.md"]),
+    (ORDER, ["solo/SKILL.md"]),
+    ('Runtime and base: SKILL.md "Invocation" has the order.', ["solo/prompts/launch.md", "solo/prompts/session.md"]),
+    (LINE_RUNTIME, ["solo/SKILL.md", "solo/prompts/queue-contract.md", "solo-prep/SKILL.md", "solo-prep/templates/tasks.md"]),
+    (LINE_BASE, ["solo/SKILL.md", "solo/prompts/queue-contract.md", "solo-prep/SKILL.md", "solo-prep/templates/tasks.md"]),
+    # The worker's side and what the queue's author is told about it.
+    ("Parked (budget, scope, red gate, rig down with a visual AC)", ["solo/prompts/task.md"]),
+    ("**A dead rig parks.**", ["solo/prompts/queue-contract.md"]),
+]
+
+
+def missing_rules(root):
+    flat = lambda rel: " ".join(read(root, rel).replace("\\|", "|").split())
+    return [f"rule: {rel} no longer says: {text}" for text, rels in RULES for rel in rels if text not in flat(rel)]
+
+
 def problems(root):
-    return missing_paths(root) + unknown_options(root) + too_long(root) + installed_paths(root)
+    return missing_paths(root) + unknown_options(root) + too_long(root) + installed_paths(root) + missing_rules(root)
 
 
 class Docs(unittest.TestCase):
@@ -229,6 +255,23 @@ class Docs(unittest.TestCase):
         found = self.broken("solo/prompts/launch.md", "# ", "x" * 20000 + "\n# ")
         self.assertEqual({f.split(" is ")[0] for f in found},
                          {"size: solo/SKILL.md + solo/prompts/launch.md", "size: solo/prompts/launch.md + solo/prompts/loop.md"})
+
+    def test_a_rule_that_went_missing(self):
+        for rel, old, new in (
+                ("solo/prompts/launch.md", "two\n   tasks**", "a few\n   tasks**"),
+                ("solo/prompts/session.md", "First shift on a project", "First shift"),
+                ("solo-prep/SKILL.md", "whose\n   `repo:` is this checkout", "of\n   this project"),
+                ("solo/prompts/queue-contract.md", "A dead rig parks", "A dead rig is UNVERIFIED"),
+                ("solo/prompts/task.md", "red gate, rig down with a visual AC", "red gate"),
+                ("solo-prep/templates/tasks.md", "DECIDED: base <branch>, <who>, <date>", "DECIDED: base <branch>, ...")):
+            with self.subTest(rel):
+                self.one(self.broken(rel, old, new), "rule:", rel)
+
+    def test_the_tracker_is_read_before_the_base_is_used(self):
+        for rel, used in (("solo/prompts/session.md", "base branch up to date"), ("solo/prompts/launch.md", "**State file**")):
+            text = " ".join(read(ROOT, rel).split())
+            self.assertLess(text.index("Read the tracker"), text.index("`pm executor show <project>`: base branch"), rel)
+            self.assertLess(text.index("Read the tracker"), text.index(used), rel)
 
     def test_a_path_to_the_installed_skill(self):
         self.one(self.broken("solo-prep/checklists/ready.md", "## ", "Read ~/" + INSTALLED + "/SKILL.md\n\n## "),

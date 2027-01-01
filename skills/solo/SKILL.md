@@ -80,10 +80,17 @@ within the task's scope and AC, keep everything local. Explicitly:
   **An argument may also be a ticket key, a Linear / Jira / Slack / GitHub
   link, or pasted text** - `prompts/intake.md` turns each into a pm task
   first, before the guard is armed.
-- **Runtime**: a flag, else the tracker's `DECIDED: runtime <flag>` line, else
-  ON when `pm executor show <project>` declares a runtime skill.
-  `--sim`/`--web` force the kind, `--no-runtime` skips the pass and
-  every visual claim is reported UNVERIFIED with the reason.
+- **Runtime and base**, in this order: the command's flag, else the tracker's
+  line, else pm. So read the tracker (an id list: the first id's parent)
+  before you use either. The line stands alone in the tracker's `## Context`:
+  `DECIDED: runtime <--web|--sim|--no-runtime>, <who>, <date>` or
+  `DECIDED: base <branch>, <who>, <date>`; no other form counts, of two the
+  last holds. It is the only thing of this kind taken from a task's text. pm =
+  `pm executor show <project>`: the runtime is ON, of the kind its runtime skill
+  is, when it declares one; the base is its `base_branch`, else the repo's
+  default branch.
+- `--no-runtime` skips the pass and every visual claim is reported UNVERIFIED
+  with the reason.
 - `--push`: push each task's branch after its review. `--pr` implies `--push`
   and opens a draft PR per task with the repo's PR template - for a stacked
   task the PR's base is the dependency's branch, so the PRs form a stack
@@ -94,9 +101,7 @@ within the task's scope and AC, keep everything local. Explicitly:
   real ceiling is the account's usage window, not the clock: a shift that
   exhausts it stalls silently until the window resets, and only a human can
   `resume` it.
-- `--base`: the branch every task forks from (default: the tracker's
-  `DECIDED: base <branch>` line, else `executor.base_branch` from `pm
-  executor show`, else the repo's default branch).
+- `--base`: the branch every task forks from.
 - `--report-to` (only `/solo <queue>`): the running Claude Code session that
   gets ONE message when the shift ends and does the acceptance of the whole
   run. Default: the `report-to:` line in the tracker's Spec, which names the
@@ -134,16 +139,16 @@ shifts run on one project at the same time. You are in a slot when
   tasks and at the close the slot stays DETACHED
   (`git switch --detach origin/<base>`), so the other shift can take any
   branch it needs.
-- **One shift per checkout.** The state file's `repo:` is the slot's path;
-  `resume` matches on it.
+- **One shift per checkout**, and its state file is the newest
+  `~/.claude/pm/<slug>/.shift/*.md` with `## Status: open` whose `repo:` is
+  this checkout (`git rev-parse --show-toplevel`): the other checkout's shift
+  can be newer, and its queue must not run twice.
 
 ## Files
 
 | When | File |
 |---|---|
-| `/solo launch`: opening the shift | `prompts/launch.md`, `templates/state.md` |
-| `/solo launch`: the tasks, a resume, the close (again after a compaction) | `prompts/loop.md` |
-| `/solo <queue>`: Step 0, the loop, Step Z, Resume | `prompts/session.md`, `templates/state.md` |
+| opening, running, resuming a shift | the table at the top; `templates/state.md` |
 | an argument that is not a pm id, or a plan to write down | `prompts/intake.md` |
 | what a queue must satisfy for the runner (`solo-prep` reads it) | `prompts/queue-contract.md` |
 | start of EVERY task (a worker, or you in `/solo <queue>`) | `prompts/task.md` |

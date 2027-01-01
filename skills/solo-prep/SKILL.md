@@ -43,7 +43,8 @@ subagent worker per task.
 4. From then on you are the coordinator: the session stays usable for the
    user, does the acceptance at the close and gives the one answer. **After a
    compaction this file comes back and solo's do not**: `cat` the state file
-   (the newest `~/.claude/pm/<slug>/.shift/*.md` with `## Status: open`), then
+   (the newest `~/.claude/pm/<slug>/.shift/*.md` with `## Status: open` whose
+   `repo:` is this checkout), then
    read `<solo>/SKILL.md` and `<solo>/prompts/loop.md` again.
 
 ### Handoff: everything else
@@ -72,7 +73,8 @@ it. Read `<solo>/prompts/acceptance.md` and do the acceptance it describes.
    the user.
 3. Resolve the code repo, pm project slug and id prefix (`project.yaml`), base
    branch and hosting (GitHub or GitLab). The base goes into the parent
-   `## Context` as `DECIDED: base <branch>, <who or where>, <date>`. Leave the
+   `## Context` as `DECIDED: base <branch>, <who>, <date>`, alone on its line:
+   no other form counts. Leave the
    checkout alone: a shift may be running in it.
 
 ## Step 2 - Runtime mode, decided with the user before any sub is written
@@ -93,7 +95,8 @@ it. Read `<solo>/prompts/acceptance.md` and do the acceptance it describes.
 5. `--sim`: the run drives ONE device, settled and proved ready now. Do
    `checklists/sim-target.md` before you go on.
 6. Record it in the parent `## Context`:
-   `DECIDED: runtime <--web|--sim|--no-runtime>, <who>, <date>`. Code-only:
+   `DECIDED: runtime <--web|--sim|--no-runtime>, <who>, <date>`, alone on its
+   line too. Code-only:
    visual criteria stay in the AC, their recipes say UNVERIFIED, automated
    tests stay required.
 

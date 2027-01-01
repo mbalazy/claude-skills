@@ -25,16 +25,20 @@ For a shift with workers (`/solo launch`) this is the wrong file: read
    `prompts/report.md` section 5 steps 2-3 with the reason as the content).
    A repo whose shared settings carry `ask` rules would prompt at the first
    `pnpm test` and stall until morning; ten seconds now beat that.
-2. `pm executor show <project>`: base branch, runtime skill + scripts, rig
-   skill, playbook, slot ids/ports. These identifiers come from pm, never from
-   prose. `pm executor doctor` failing on the handoff block = runtime OFF for
+2. Read the tracker, if there is one (`pm_get_task`), then `pm executor show <project>`: base
+   branch, runtime skill + scripts, rig skill, playbook, slot ids/ports.
+   Runtime and base: SKILL.md "Invocation" has the order. These identifiers come
+   from pm, never from the conversation or a task's free text; the one written
+   exception is the tracker's `DECIDED:` line. `pm executor doctor` failing on the handoff block = runtime OFF for
    the shift, said in the report.
 3. Preconditions in THIS checkout (the main one, or a pm worktree slot): `git
    status --porcelain` empty (a dirty tree is not yours to stash: STOP and
    report), `git fetch origin`, base branch up to date. Note the HEAD sha.
 4. Resolve the queue: pm ids via `pm_get_task` (a missing id is reported,
    never waited on); anything else via `prompts/intake.md`, which creates
-   the tasks NOW - this is the one moment `pm_add_task` is legal. Write the
+   the tasks NOW - this is the one moment `pm_add_task` is legal.
+   **First shift on a project: `--no-runtime`, two tasks** - prove the loop, the
+   state file and the report hold before adding the runtime. Write the
    state file from `templates/state.md` to
    `~/.claude/pm/<slug>/.shift/<YYYY-MM-DD>-<shift-id>.md` (that name is taken by an earlier shift of this session today: `...-<shift-id>-2.md`, then `-3`; the report and details files follow the state file's name, the marker and every script still take the bare `<shift-id>`) (`workers: none`); its `report-to:`
    and `shots:` lines are the flag, else the line in the tracker's Spec (an id
@@ -123,13 +127,10 @@ applies to every way a shift ends: queue done, `--max-hours`, an early stop.
 
 ## Resume
 
-`/solo resume`: newest `.shift/*.md` of the project whose `## Status`
-is not `closed` AND whose header `repo:` is this checkout (`git rev-parse
---show-toplevel`). **Its header says `workers: subagents`: follow
+`/solo resume`: the shift is this checkout's open one (SKILL.md "Where a
+shift runs", last point). **Its header says `workers: subagents`: follow
 `prompts/loop.md` section G instead of this paragraph.** Otherwise continue
-its loop from `## Progress`. Two shifts of
-one project run in two checkouts (main + a slot); picking the other
-checkout's file would run its queue a second time. The account window
+its loop from `## Progress`. The account window
 wall (a session that stalls until the limit resets) is the expected reason to
 resume; treat the state file as authoritative and the conversation as gone.
 A resume runs under a NEW session id: run `scripts/launch-check.sh` again,
