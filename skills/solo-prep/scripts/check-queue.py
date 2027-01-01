@@ -2,8 +2,13 @@
 """check-queue.py - mechanical readiness check of a solo queue (pm parent + subs).
 
 Usage:
-  check-queue.py <tracker-id> [--pm-root DIR] [--no-git] [-v]
+  check-queue.py <tracker-id> [--start-here] [--pm-root DIR] [--no-git] [-v]
 
+--start-here: the queue runs in the session that prepared it, so the tracker needs no
+launch block and no `report-to:` line (both are ignored when present); the runtime mode
+and the base come from the `DECIDED: runtime ...` and `DECIDED: base ...` lines of its
+'## Context', which is also what a later start by hand reads. Every other check is the same.
+PM_DATA_DIR overrides ~/.claude/pm, as in pm itself.
 Read-only: never writes pm files, never fetches, never switches branches.
 Frontmatter is parsed with the system ruby's YAML (no Python dependency).
 Exit: 0 = no errors (warnings allowed), 1 = errors, 2 = usage / not found.
@@ -82,11 +87,9 @@ def sv_script(name):
 
 def report_to_script():
     here = os.path.dirname(os.path.realpath(__file__))
-    for cand in (os.path.join(here, "..", "..", "solo", "scripts", "report_to.py"),
-                 os.path.expanduser("~/.claude/skills/solo/scripts/report_to.py")):
-        if os.path.isfile(cand):
-            return os.path.realpath(cand)
-    return None
+    # The sibling only: a copy of the skills must never check against the installed ones.
+    path = os.path.realpath(os.path.join(here, "..", "..", "solo", "scripts", "report_to.py"))
+    return path if os.path.isfile(path) else None
 
 
 # Who accepts the shift: `report-to: <session-id> <name>` or `report-to: off` in the
@@ -111,6 +114,13 @@ def report_to_check(rep, where, spec):
         rep.warn(where, f"report-to: {out.strip()[len('skip: '):]}")
     else:
         rep.ok(where, f"report-to {out.strip()}")
+
+
+def decided(rep, where, context, what, value):
+    found = set(re.findall(rf"DECIDED:\s*{what}\s+`?({value})", context))
+    if len(found) > 1:
+        rep.err(where, f"'DECIDED: {what}' names {' and '.join(sorted(found))} - keep the one that holds")
+    return found.pop() if len(found) == 1 else None
 
 
 def wda_sim_script():
@@ -342,7 +352,9 @@ def ref_exists(repo, ref):
 def main():
     ap = argparse.ArgumentParser(description="Mechanical readiness check of a solo queue.")
     ap.add_argument("tracker")
-    ap.add_argument("--pm-root", default=os.path.expanduser("~/.claude/pm"))
+    ap.add_argument("--pm-root", default=os.environ.get("PM_DATA_DIR") or os.path.expanduser("~/.claude/pm"))
+    ap.add_argument("--start-here", action="store_true",
+                    help="the run starts in this session: no launch block and no report-to line needed")
     ap.add_argument("--no-git", action="store_true", help="skip checks that read the code repo's git")
     ap.add_argument("-v", "--verbose", action="store_true", help="also print passing facts")
     ap.add_argument("--sim-udid", default=os.environ.get("SIM_UDID", ""),
@@ -406,46 +418,48 @@ def main():
         rep.warn(P, "'## Pinned sources' names no local copy path")
     context = section_text(psecs, "Context") or ""
 
-    report_to_check(rep, P, parent["spec"])
-
-    # ---- launch line ----------------------------------------------------------
-    launch, flags = None, []
-    for line in parent["spec"].split("\n"):
-        m = re.search(r"/solo\s+(?:launch\s+)?(\S+)(.*)$", line)
-        if m and m.group(1).strip("`") == args.tracker:
-            launch, flags = line.strip(), m.group(2).replace("`", " ").split()
-            break
-    if not launch:
-        rep.err(P, f"no launch line '/solo {args.tracker} ...' in the Spec")
-    # The launcher line: the last non-empty line BEFORE the /solo line. Its
-    # name is the user's (a shell abbreviation, or `claude` itself with the
-    # flags spelled out), so the check is positional, never by name.
-    spec_lines = parent["spec"].split("\n")
-    launcher = None
-    if launch:
-        idx = next((i for i, ln in enumerate(spec_lines) if ln.strip() == launch), None)
-        if idx is not None:
-            for ln in reversed(spec_lines[:idx]):
-                s = ln.strip()
-                if s and not s.startswith("```"):
-                    launcher = s
-                    break
-    if not launcher or launcher.startswith("cd ") or launcher.startswith("#"):
-        rep.err(P, "launch block has no launcher line before /solo (the line that starts Claude Code)")
-    else:
-        model = str(parent["fm"].get("model") or "")
-        mm = re.search(r"--model\s+(\S+)", launcher)
-        if model and not mm:
-            rep.warn(P, f"launcher line has no --model although the parent says model: {model}")
-        elif model and mm and mm.group(1).strip("`,.;:)'\"") != model:
-            rep.warn(P, f"launcher --model {mm.group(1).strip(chr(96))} differs from parent model: {model}")
-    for bad in ("--push", "--pr"):
-        if bad in flags:
-            rep.warn(P, f"launch line has {bad} - only with the user's explicit authorization")
-    runtime_flag = next((f for f in flags if f in ("--web", "--sim", "--no-runtime")), None)
-    base = None
-    if "--base" in flags and flags.index("--base") + 1 < len(flags):
-        base = flags[flags.index("--base") + 1]
+    # ---- how the run starts -----------------------------------------------------
+    # What the runner takes when the command names neither (solo's SKILL.md, "Invocation").
+    runtime_flag = decided(rep, P, context, "runtime", r"--(?:web|sim|no-runtime)")
+    base = decided(rep, P, context, "base", r"[\w./-]*\w")
+    if not args.start_here:
+        report_to_check(rep, P, parent["spec"])
+        launch, flags = None, []
+        for line in parent["spec"].split("\n"):
+            m = re.search(r"/solo\s+(?:launch\s+)?(\S+)(.*)$", line)
+            if m and m.group(1).strip("`") == args.tracker:
+                launch, flags = line.strip(), m.group(2).replace("`", " ").split()
+                break
+        if not launch:
+            rep.err(P, f"no launch line '/solo {args.tracker} ...' in the Spec")
+        # The launcher line: the last non-empty line BEFORE the /solo line. Its
+        # name is the user's (a shell abbreviation, or `claude` itself with the
+        # flags spelled out), so the check is positional, never by name.
+        spec_lines = parent["spec"].split("\n")
+        launcher = None
+        if launch:
+            idx = next((i for i, ln in enumerate(spec_lines) if ln.strip() == launch), None)
+            if idx is not None:
+                for ln in reversed(spec_lines[:idx]):
+                    s = ln.strip()
+                    if s and not s.startswith("```"):
+                        launcher = s
+                        break
+        if not launcher or launcher.startswith("cd ") or launcher.startswith("#"):
+            rep.err(P, "launch block has no launcher line before /solo (the line that starts Claude Code)")
+        else:
+            model = str(parent["fm"].get("model") or "")
+            mm = re.search(r"--model\s+(\S+)", launcher)
+            if model and not mm:
+                rep.warn(P, f"launcher line has no --model although the parent says model: {model}")
+            elif model and mm and mm.group(1).strip("`,.;:)'\"") != model:
+                rep.warn(P, f"launcher --model {mm.group(1).strip(chr(96))} differs from parent model: {model}")
+        for bad in ("--push", "--pr"):
+            if bad in flags:
+                rep.warn(P, f"launch line has {bad} - only with the user's explicit authorization")
+        runtime_flag = next((f for f in flags if f in ("--web", "--sim", "--no-runtime")), runtime_flag)
+        if "--base" in flags and flags.index("--base") + 1 < len(flags):
+            base = flags[flags.index("--base") + 1]
 
     # ---- profile / runtime --------------------------------------------------------
     code, show, _ = run(["pm", "executor", "show", slug], timeout=60)
@@ -463,14 +477,17 @@ def main():
     if code == 0:
         if wanted:
             if skill != wanted:
-                rep.err(P, f"launch uses {runtime_flag} but the profile's runtime skill is {skill or 'none'} - run /onboarding-projects first")
+                rep.err(P, f"the run uses {runtime_flag} but the profile's runtime skill is {skill or 'none'} - run /onboarding-projects first")
             elif not os.path.isfile(os.path.join(repo, configs[wanted])):
-                rep.err(P, f"launch uses {runtime_flag} but {configs[wanted]} is missing in the repo")
+                rep.err(P, f"the run uses {runtime_flag} but {configs[wanted]} is missing in the repo")
             else:
                 rep.ok(P, f"runtime {runtime_flag} via {skill}")
         elif runtime_flag == "--no-runtime" and skill:
-            rep.warn(P, f"profile offers runtime ({skill}) but the launch disables it - the user's choice must be recorded")
+            rep.warn(P, f"profile offers runtime ({skill}) but the run disables it - the user's choice must be recorded")
         elif runtime_flag is None and skill:
+            if args.start_here:
+                rep.err(P, "'## Context' has no 'DECIDED: runtime <--web|--sim|--no-runtime>' - the run would "
+                           f"default to {skill}, whatever the user chose")
             if not os.path.isfile(os.path.join(repo, configs.get(skill, "__none__"))):
                 rep.err(P, f"no runtime flag: the run defaults to {skill}, whose repo config is missing")
     if runtime_flag == "--sim" or (runtime_flag is None and skill == "simulator-verify"):
@@ -623,7 +640,7 @@ def main():
             else:
                 rep.err(P, f"base branch {base} not found in {repo}")
         else:
-            rep.warn(P, "base branch unknown (no --base in the launch line, no profile)")
+            rep.warn(P, "base branch unknown (no --base in the launch line, no 'DECIDED: base' line, no profile)")
         if base_ref and prefix:
             pat = re.compile(rf"(?<![\w-]){re.escape(prefix)}-\d+(?:-\d+)?(?![\w-])", re.I)
             reported, scanned = set(), 0
