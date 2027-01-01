@@ -3,6 +3,7 @@
 
 Usage:
   check-queue.py <tracker-id> [--start-here] [--pm-root DIR] [--no-git] [-v]
+                 [--sim-udid UDID] [--wda-port PORT] [--android-serial SERIAL] [--u2-port PORT]
 
 --start-here: the queue runs in the session that prepared it, so the tracker needs no
 launch block and no `report-to:` line (both are ignored when present); the runtime mode
