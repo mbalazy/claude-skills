@@ -522,18 +522,18 @@ class Messages(Base):
                          [given(0, "build"), says(500, "built", end=True), given(501, "start"), says(900, "x", end=True), given(901, "start")])
         self.assertEqual((n["busy_wait_max_min"], len(n["late_reminders"])), (6.7, 1))
 
-    def test_a_reminder_reaches_the_journal_once(self):
+    def test_a_reminder_is_counted_and_not_journaled(self):
         self.declare()
         self.numbers([send(100, "builder-api", "fix it", "s1"), send(520, "builder-api", "start", "s2")],
                      [given(0, "build"), says(500, "built", end=True), given(501, "fix it"), says(900, "x", end=True)])
         self.open_()
         self.since()
+        self.note("inline", text="a typo")
         self.ok("close")
-        self.ok("close")
-        [e] = self.entries()
-        self.assertTrue(e["symptom"].endswith(f"[{ID_A[:8]}:s2]"))
-        self.assertEqual(e["tags"], ["late-reminder"])
-        self.assertNotIn("fix it", e["symptom"])
+        self.assertEqual([e["tags"] for e in self.entries()], [["inline"]])
+        [r] = self.rows()
+        self.assertEqual((r["late_reminders"], r["incidents_found"], r["incidents_written"]), (1, 1, 1))
+        self.assertRegex(self.read(os.path.join(self.folder, "summary.md")), r"may be new work[^#]* to builder-api, after the one from")
 
     def test_one_message_in_several_records_is_one_return(self):
         n = self.numbers([], [given(0, "x"), says(60, "a", end=True, mid="m"), says(61, "b", end=True, mid="m"), given(120, "y"), says(180, "c", end=True)])

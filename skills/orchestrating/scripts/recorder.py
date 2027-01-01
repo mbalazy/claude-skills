@@ -65,6 +65,7 @@ KINDS = {
 CLOSES = {"gate-lifted": "gate", "dropin-done": "dropin"}
 JOURNALED = ("incident", "refuted", "inline", "redesign")
 NAME = re.compile(r"[\w.]+(?:-[\w.]+)*")
+REMINDER_NOTE = "each may be new work sent at that moment and not a reminder; only reading the message tells."
 # Together, so a journal that hangs cannot hold the close.
 PM_BUDGET_S = 60
 
@@ -410,8 +411,9 @@ def rounds_of(events, numbers):
 
 
 def incidents(meta, events, numbers):
-    """What the journal gets: what was noted, and two facts only the transcript has.
-    Each carries the key it was born with, so a second close knows it again."""
+    """What the journal gets: what was noted, and the reports the Stop hook sent back.
+    Late reminders stay out: some are new work, and a journal that holds
+    uncertain entries stops being read. Each entry carries the key it was born with, so a second close knows it again."""
     def entry(key, kind, epoch, about, what, false="", cause="", cost=0):
         when = datetime.fromtimestamp(epoch).strftime("%Y-%m-%d %H:%M")
         session = (meta["sessions"] or ["unknown"])[0]
@@ -424,10 +426,6 @@ def incidents(meta, events, numbers):
             f = e.get("fields") or {}
             out.append(entry(e["id"], e["kind"], e["epoch"], e.get("piece") or e.get("agent") or "run", f.get("symptom") or flat(e.get("text") or ""),
                              f.get("assumed", ""), f.get("cause", ""), e.get("n") or 0))
-    for r in (numbers or {}).get("late_reminders") or []:
-        out.append(entry(r["key"], "late-reminder", r["ts"], r["to"],
-                         f"a message was sent while the agent worked on the one from {clock(r['first_ts'])}, read at {clock(r['delivered'])}: "
-                         "needless if it was a reminder"))
     for r in (numbers or {}).get("sent_back") or []:
         out.append(entry(r["key"], "report-sent-back", r["ts"], "run", "the Stop hook sent a report back: "
                          + re.sub(r"^Stop hook feedback:\s*", "", r["text"])[:300]))
@@ -515,6 +513,8 @@ def summary(row, numbers, entries, state):
         out += ["", "## Agents", "", "| agent | weighted k | calls | running min | compactions | peak context k | findings |", "|---|---|---|---|---|---|---|"]
         out += [f"| {a['name']} | {a['weighted_k']} | {a['calls']} | {a['running_min']} | {a['compactions']} | {a['peak_ctx_k']} | "
                 f"{'' if a['findings'] is None else a['findings']} |" for a in numbers["agent_list"]]
+        out += ["", "## Late reminders", "", f"The close journals none of these: {REMINDER_NOTE}", "",
+                *([f"- {clock(r['ts'])} to {r['to']}, after the one from {clock(r['first_ts'])}, read {clock(r['delivered'])}" for r in numbers["late_reminders"]] or ["none"])]
     out += ["", "## Incidents", "", *([f"- [{e['kind']}] {e['symptom']}" + (f"; cause: {e['cause']}" if e["cause"] else "") for e in entries] or ["none"])]
     return "\n".join(out) + "\n\n" + state.replace("\n## ", "\n### ").replace("# Run: ", "## The ledger: ", 1) + "\n"
 

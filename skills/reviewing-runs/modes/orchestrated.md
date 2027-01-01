@@ -27,9 +27,9 @@ against: read it before the questions.
 2. **Did messages cross, and were reminders sent?** From `messages_to_busy`,
    the waits and "Late reminders". A message to a working agent waits for its
    turn to end; that is the tool, not a fault. A late reminder is the fault:
-   the agent had read the message and was on it. The list is mechanical: a
-   new piece of work sent at such a moment is in it too. Say which of the two
-   it was when it matters, by reading that one message.
+   the agent had read the message and was on it. The list is mechanical and
+   about a third of it is new work sent at such a moment, so `close` journals
+   none of it. Read each listed message and say which were real reminders.
 3. **Was every return checked** before the next piece started and before the
    user heard "done"? Compare the `check` notes with `returns`, per piece.
    `returns_then_own_command` only says that some command ran next. A piece
@@ -63,7 +63,10 @@ asks for care.
    The journal and its project are in `config.json` of the recorder's folder
    (`$ORCHESTRATING_DIR`, else `~/.claude/orchestrating`). None set: say so and
    stop here, the review stays in the chat.
-3. Record the review as ONE entry of that journal, tag `review`: what was
+3. Real late reminders, if the user wants them kept: one
+   `pm journal add <journal> -p <project>` with tag `late-reminder` for all of
+   them, naming the run.
+4. Record the review as ONE entry of that journal, tag `review`: what was
    found as `cause`, what landed and where as `fix`, and `resolves` = the
    entries whose fix landed AND was verified just now. Everything else stays
    open. No fix landed: leave `resolves` out.

@@ -9,7 +9,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "orchestrating", "scripts"))
-from test_recorder import ID_A, ID_B, T0, Base, given, human, says, sent_back, user
+from test_recorder import ID_A, ID_B, T0, Base, given, human, says, send, sent_back, user
 
 LOADED = says(0, "", ("s", "Skill", {"skill": "orchestrating"}), tokens=1000)
 
@@ -90,6 +90,13 @@ class Review(Helpers):
         self.assertIn("nothing: the transcripts are gone", self.review()["numbers_from"])
         self.text()
 
+    def test_late_reminders_are_listed_as_uncertain(self):
+        self.transcript([LOADED, send(100, "builder-api", "fix it", "s1"), send(520, "builder-api", "start", "s2"), says(1000, "end", end=True)])
+        self.transcript([given(0, "build"), says(500, "built", end=True), given(501, "fix it"), says(900, "x", end=True)], agent="builder-api")
+        said = self.text(ID_A)
+        self.assertIn("| late_reminders | 1 |", said)
+        self.assertRegex(said, r"## Late reminders\n\nThe close journals none of these: each may be new work[^\n]*\n\n- [^\n]* to builder-api: ")
+
     def test_an_unrecorded_run(self):
         for load in (LOADED, user(0, "<command-name>/orchestrating</command-name>"), user(0, "Base directory for this skill: /x/orchestrating\n")):
             self.transcript([says(-500, "before", tokens=50000), load, says(60, "x", tokens=1000), says(600, "end", end=True)])
@@ -127,13 +134,13 @@ class OpenEntries(Helpers):
     def test_one_journal_of_every_project(self):
         def journal(project, name, *entries):
             self.write(os.path.join(self.pm, project, ".journal", f"{name}.jsonl"), "".join(json.dumps(e) + "\n" for e in entries))
-        entry = {"id": "1", "ts": "2020-01-02T00:00:00Z", "symptom": "it crossed", "tags": ["late-reminder"]}
+        entry = {"id": "1", "ts": "2020-01-02T00:00:00Z", "symptom": "it crossed", "tags": ["refuted"]}
         journal("orbit", "method", entry, dict(entry, id="2", symptom="closed one"), dict(entry, id="3", symptom="review", fix="x", resolves=["2"]))
         journal("vega", "method", dict(entry, symptom="in vega", tags=["inline"]))
         journal("vega", "solo", dict(entry, symptom="of another journal"))
         said = self.script("open_entries.py", "method", "--list").stdout
         self.assertIn("2 open of 4 entries", said)
-        for part, there in (("orbit 1 [late-reminder] it crossed", True), ("in vega", True), ("closed one", False), ("of another journal", False)):
+        for part, there in (("orbit 1 [refuted] it crossed", True), ("in vega", True), ("closed one", False), ("of another journal", False)):
             (self.assertIn if there else self.assertNotIn)(part, said)
         self.assertIn("1 open", self.script("open_entries.py", "method", "--tag", "inline").stdout)
         self.assertNotIn("vega", self.script("open_entries.py", "method", "--list", "--project", "orbit").stdout)

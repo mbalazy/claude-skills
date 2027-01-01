@@ -221,7 +221,7 @@ def show(r):
             out += ["", f"## {name}", "", *([items] if isinstance(items, str) else ["none noted"] if not items else
                     [f"- {clock(i['at'])} {i['text']} - " + ("no done noted" if i["minutes_to_done"] is None else f"done after {i['minutes_to_done']} min")
                      if isinstance(i, dict) else f"- {i}" for i in items])]
-        out += ["", "## Late reminders", "", *(["unknown"] if r["late_reminders"] is None else [f"- {clock(m['ts'])} to {m['to']}: the message it follows was sent {clock(m['first_ts'])[11:]}, read {clock(m['delivered'])[11:]}"
+        out += ["", "## Late reminders", "", f"The close journals none of these: {recorder.REMINDER_NOTE}", "", *(["unknown"] if r["late_reminders"] is None else [f"- {clock(m['ts'])} to {m['to']}: the message it follows was sent {clock(m['first_ts'])[11:]}, read {clock(m['delivered'])[11:]}"
                                                  for m in r["late_reminders"]] or ["none"])]
         found = r["incidents"]
         out += ["", "## Incidents", "", *([found] if isinstance(found, str) else [f"At the close: {known(found['found'])} found, {known(found['journaled'])} in the journal. Now:"]
