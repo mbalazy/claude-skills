@@ -387,6 +387,8 @@ class LogWords(Journal):
                     self.assertEqual(got, want)
 
     def test_a_stamped_line_of_another_section_is_no_log_line(self):
+        if time.time() % 60 > 45:           # what is compared holds stamps of the real clock: all in one minute
+            time.sleep(60 - time.time() % 60)
         want = self.readers(self.running())
         for section in ("Progress", "Decisions"):
             for write in ("state.py", "by hand"):
