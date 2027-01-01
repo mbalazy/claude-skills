@@ -34,6 +34,26 @@ def result(clock, text, error=True, call=None, kind="user"):
         {"type": "tool_result", "tool_use_id": call or f"t-{clock}", "is_error": error, "content": text}]}}
 
 
+# Stands in for the pm binary, so no test can reach real pm data. It keeps what
+# incidents.py relies on: an undeclared journal is an error, add appends a line.
+FAKE_PM = """#!/usr/bin/env python3
+import json, os, sys
+verb, name, _, project, *rest = sys.argv[2:]
+folder = os.path.join(os.path.expanduser("~/.claude/pm"), project)
+if os.environ.get("FAKE_PM") == "broken":
+    sys.exit("Error: disk full")
+if not os.path.exists(os.path.join(folder, "declares-solo")):
+    sys.exit("Error: no journals declared for this project - add a `journals:` list to project.yaml:")
+if verb == "add":
+    e = dict(a[2:].split("=", 1) for a in rest)
+    if os.environ.get("FAKE_PM") == "refuses-hang" and e["tag"] == "hang":
+        sys.exit("Error: refused")
+    os.makedirs(os.path.join(folder, ".journal"), exist_ok=True)
+    with open(os.path.join(folder, ".journal", name + ".jsonl"), "a") as f:
+        f.write(json.dumps(e) + "\\n")
+"""
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -41,7 +61,9 @@ class Base(unittest.TestCase):
         self.solo = os.path.join(self.home, ".claude", "solo")
         self.pm = os.path.join(self.home, ".claude", "pm")
         os.makedirs(self.solo)
-        self.env = dict(os.environ, HOME=self.home)
+        fake = self.write(os.path.join(self.home, "bin", "pm"), FAKE_PM)
+        os.chmod(fake, 0o755)
+        self.env = dict(os.environ, HOME=self.home, PATH=os.path.join(self.home, "bin") + os.pathsep + os.environ["PATH"])
         for k in ("CLAUDE_CONFIG_DIR", "SOLO_DIR", "PM_DATA_DIR"):
             self.env.pop(k, None)
 
@@ -160,6 +182,46 @@ class GuardBlocks(Base):
         self.transcript([block, stored, {k: v for k, v in stored.items() if k != "timestamp"}], agent="w1")
         self.transcript([block], agent="fork-of-w1")
         self.assertEqual(self.counts(st), (0, 0, 0, 1))
+
+
+def call(clock, mid, tokens, day=DAY):
+    """One API call; its usage line, as Claude Code repeats it per content block."""
+    return {"type": "assistant", "timestamp": at(clock, day), "message": {
+        "id": mid, "usage": {"input_tokens": tokens, "output_tokens": 0}, "content": []}}
+
+
+class Tokens(Base):
+    def totals(self, state, *ids):
+        row = self.run_("runlog.py", state, *ids)
+        self.assertEqual(row.returncode, 0, row.stderr)
+        with open(os.path.join(self.solo, "runs.jsonl"), encoding="utf-8") as f:
+            row = json.loads(f.readlines()[-1])
+        retro = json.loads(self.run_(RETRO, "--state", state, "--json", ids[0]).stdout)
+        return row, retro["shift_totals"]
+
+    def test_bounded_at_both_ends(self):
+        st = self.state(CLOSED)
+        self.transcript([call("09:59", "before", 1000), call("10:00", "a", 5000), call("10:01", "a", 7000),
+                         call("12:00:30", "b", 2000), call("12:01", "after", 4000)])
+        self.transcript([call("09:00", "w0", 9000), call("11:00", "w1", 30000), call("13:00", "w2", 9000)], agent="aw-vega-1-x")
+        self.transcript([call("11:30", "r1", 8000), call("11:00", "w1", 30000)], agent="reviewer")     # a fork repeats w1
+        self.transcript([call("13:30", "other", 8000)], agent="not-of-this-shift")
+        row, retro = self.totals(st, ID_A)
+        self.assertEqual(row["coordinator"], {"calls": 2, "weighted_k": 9, "peak_ctx_k": 7})
+        self.assertEqual((row["agents"], row["workers_weighted_k"], row["other_agents_weighted_k"], row["worker_peak_ctx_k"]),
+                         (2, 30, 8, 30))
+        self.assertEqual(retro["calls"], 4)
+
+    def test_every_session_of_a_resumed_shift(self):
+        st = self.state(CLOSED, log=[f"11:00 resume: {ID_B} picked up the shift"])
+        self.transcript([call("10:30", "a", 5000), call("11:30", "old-session-went-on", 1000)])
+        self.transcript([call("10:45", "before-it-took-over", 1000), call("11:30", "b", 3000)], sid=ID_B)
+        self.transcript([call("11:40", "w", 20000)], sid=ID_B, agent="aw-vega-1-x")
+        for closer in (ID_A, ID_B):
+            row, retro = self.totals(st, closer)
+            self.assertEqual(row["coordinator"], {"calls": 2, "weighted_k": 8, "peak_ctx_k": 5})
+            self.assertEqual(row["workers_weighted_k"], 20)
+            self.assertEqual(retro["calls"], 3)
 
 
 class Source(Base):

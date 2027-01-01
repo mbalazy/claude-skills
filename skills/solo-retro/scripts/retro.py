@@ -5,8 +5,8 @@ usage: retro.py [<shift-id> | latest] [--project <slug>] [--state <file>]
                 [--transcript <file>] [--json]
 
 Finds the state file (~/.claude/pm/<slug>/.shift/<date>-<shift-id>.md), the
-report next to it, the session transcript (<shift-id>.jsonl under
-<config dir>/projects - CLAUDE_CONFIG_DIR, then every ~/.claude* dir) and the project's
+report next to it, the transcripts of every session that carried the shift and
+of their agents (solo's shift_counts.py: inside the shift's window only) and the project's
 solo journal, then prints:
 
   - per task: minutes (from note.sh task-start / task-end stamps), API calls,
@@ -16,7 +16,8 @@ solo journal, then prints:
     makes it lie), compactions with their position relative to the tasks,
     guard blocks, over-budget ticks, journal entries
     (compactions and guard blocks come from solo's shift_counts.py, the
-    module the run log takes them from, as coordinator + agents)
+    module the run log takes them from, as coordinator + agents; so do the calls
+    and tokens)
   - a "procedure trace": which steps left a mark (task-start/task-end lines,
     reviewer spawns, brief updates, journal writes, shift-close)
 
@@ -65,7 +66,7 @@ def wall_from_state(state):
 
     Both stamps are read by shift_counts.open_close.
     """
-    open_ts, close_ts = state["window"] = shift_counts.open_close(state["text"])
+    open_ts, close_ts = shift_counts.open_close(state["text"])
     if open_ts and close_ts and close_ts > open_ts:
         return round((close_ts - open_ts) / 60), "state file"
     return None, None
@@ -105,27 +106,10 @@ def read_state(path):
     return {"tasks": tasks, "log": log_lines, "status": status.group(1) if status else "?", "header": header, "text": text}
 
 
-def task_of_transcript(path):
-    """The task a subagent transcript worked for, from its .meta.json: a worker
-    is named `w-<task-id>`, and an agent it started (its reviewer) names the
-    worker as its parent. None when the file says neither.
-
-    Time windows cannot do this: task-end is stamped to the minute, so a
-    worker's last calls fell outside its own task."""
-    def meta(p):
-        try:
-            return json.load(open(p[:-len(".jsonl")] + ".meta.json"))
-        except (OSError, ValueError):
-            return {}
-    m = meta(path)
-    if not str(m.get("name") or "").startswith("w-") and m.get("parentAgentId"):
-        m = meta(os.path.join(os.path.dirname(path), f"agent-{m['parentAgentId']}.jsonl"))
-    name = str(m.get("name") or "")
-    return name[2:] if name.startswith("w-") else None
-
-
-def read_transcript(path, tasks, window=(None, None)):
-    calls = []  # (ts, cr, cw, inp, out)
+def read_transcripts(places):
+    """What the shift's transcripts show, inside its window only: a session may
+    hold talk before the shift and other shifts. Calls are (ts, cache read,
+    cache write, input, output, task)."""
     reviewer_spawns = 0
     brief_updates = 0
     journal_writes = 0
@@ -133,63 +117,43 @@ def read_transcript(path, tasks, window=(None, None)):
     shift_close = 0
     tools = {}
     first = last = None
-    # A shift with workers (/solo launch) does its tasks in subagents, whose
-    # transcripts sit in <session>/subagents/. Without them the shift reads as
-    # a handful of calls and no cost. Each is assigned to its task by name
-    # (task_of_transcript), the session's own calls by time window.
-    workers = sorted(glob.glob(os.path.join(path[:-len(".jsonl")], "subagents", "*.jsonl")))
-    by_message = {}
-    for src in [path] + workers:
-        own = src == path
-        tag = None if own else task_of_transcript(src)
-        with open(src, errors="replace") as f:
-            for line in f:
-                try:
-                    d = json.loads(line)
-                except Exception:
-                    continue
-                ts = parse_ts(d.get("timestamp", "") or "")
-                # The session may hold talk before the shift and other shifts.
-                if ts and ((window[0] and ts < window[0] - 120) or (window[1] and ts > window[1] + 90)):
-                    continue
-                if "OVER BUDGET" in line:
-                    over_budget += 1
-                t = d.get("type")
-                if t not in ("user", "assistant") or not ts:
-                    continue
-                if own:
-                    first = first or ts
-                    last = ts
-                if t != "assistant":
-                    continue
-                m = d.get("message") or {}
-                u = m.get("usage") or {}
-                if u:
-                    # One API call is written as one line per content block,
-                    # each repeating the call's usage: count it once.
-                    by_message[(src, m.get("id") or len(by_message))] = (
-                        ts, u.get("cache_read_input_tokens", 0), u.get("cache_creation_input_tokens", 0),
-                        u.get("input_tokens", 0), u.get("output_tokens", 0), tag)
-                for b in m.get("content", []) if isinstance(m.get("content"), list) else []:
-                    if b.get("type") != "tool_use":
-                        continue
-                    name = b.get("name", "")
-                    tools[name] = tools.get(name, 0) + 1
-                    inp = b.get("input") or {}
-                    if name == "Agent":
-                        reviewer_spawns += 1
-                    if name.endswith("pm_update_task") and inp.get("brief"):
-                        brief_updates += 1
-                    if name.endswith("pm_journal_add"):
-                        journal_writes += 1
-                    if name == "Bash" and "shift-close.sh" in str(inp.get("command", "")):
-                        shift_close += 1
-    calls = list(by_message.values())
-    worker_calls = sum(1 for src, _ in by_message if src != path)
+    # A shift with workers (/solo launch) does its tasks in subagents. Each is
+    # assigned to its task by name, the session's own calls by time.
+    workers = {path for path, by, _, _ in places if by == "agents"}
+    for d, ts, by, path in shift_counts.records(places):
+        t = d.get("type")
+        if t not in ("user", "assistant"):
+            continue
+        m = d.get("message") or {}
+        if "OVER BUDGET" in json.dumps(m, ensure_ascii=False):
+            over_budget += 1
+        if by == "coordinator":
+            first = first or ts
+            last = ts
+        if t != "assistant":
+            continue
+        for b in m.get("content", []) if isinstance(m.get("content"), list) else []:
+            if b.get("type") != "tool_use":
+                continue
+            name = b.get("name", "")
+            tools[name] = tools.get(name, 0) + 1
+            inp = b.get("input") or {}
+            if name == "Agent":
+                reviewer_spawns += 1
+            if name.endswith("pm_update_task") and inp.get("brief"):
+                brief_updates += 1
+            if name.endswith("pm_journal_add"):
+                journal_writes += 1
+            if name == "Bash" and "shift-close.sh" in str(inp.get("command", "")):
+                shift_close += 1
+    api = shift_counts.api_calls(places)
+    tags = {path: shift_counts.task_of_transcript(path) for path in workers}
+    calls = [(c["ts"], c["cache_read"], c["cache_write"], c["input"], c["output"], tags.get(c["path"])) for c in api]
+    worker_calls = sum(c["by"] == "agents" for c in api)
     return {"calls": calls, "reviewer_spawns": reviewer_spawns,
             "brief_updates": brief_updates, "journal_writes": journal_writes, "over_budget": over_budget,
             "shift_close": shift_close, "tools": tools, "first": first, "last": last,
-            "worker_transcripts": len(workers), "worker_calls": worker_calls}
+            "worker_transcripts": len({c["path"] for c in api if c["by"] == "agents"}), "worker_calls": worker_calls}
 
 
 def cost_of(cr, cw, inp, out):
@@ -241,17 +205,17 @@ def main():
     project = a.project or os.path.basename(os.path.dirname(os.path.dirname(state_path)))
     state = read_state(state_path)
     tasks = state["tasks"]
-    transcript = a.transcript or next(iter(shift_counts.transcripts(shift_counts.session_of(shift_id))), None)
-    wall_from_state(state)
-    tr = read_transcript(transcript, tasks, state.get("window", (None, None))) if transcript else None
-    found = shift_counts.events(state_path, shift_id, a.transcript)
+    places = shift_counts.sources(state_path, shift_id, a.transcript)
+    tr = read_transcripts(places) if places else None
+    found = shift_counts.events(places)
     counts = shift_counts.totals(found)
     compactions = [e for e in found or [] if e["kind"] == "compaction"]
+    transcript = ", ".join(dict.fromkeys(path for path, by, _, _ in places or [] if by == "coordinator")) or None
     report = state_path[:-3] + "-report.md"
 
     def task_at(e):
         """The task a compaction fell in: a worker's by its name, else by time."""
-        tag = task_of_transcript(e["path"]) if e["by"] == "agents" else None
+        tag = shift_counts.task_of_transcript(e["path"]) if e["by"] == "agents" else None
         return next((t for t in tasks if t["id"] == tag), None) or window_of(e["ts"], tasks)
 
     out = {"shift": shift_id, "project": project, "state_file": state_path, "report": report if os.path.exists(report) else None,

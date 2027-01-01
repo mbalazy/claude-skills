@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""shift_counts.py - compactions and guard blocks of ONE shift, from the transcripts.
+"""shift_counts.py - what ONE shift left in the transcripts: compactions, guard blocks, API calls.
 
 usage: shift_counts.py <state-file> [<shift-id>] [--json]
 
-Prints both numbers twice: for the coordinator (the session itself) and for its
-agents (every transcript under <session>/subagents/: workers, reviewers).
-Exit 2 when they cannot be known: no transcript, no open stamp in the state
-file, or a <shift-id> the state file does not name. runlog.py, shift-close.sh and solo-retro's retro.py all take the numbers
-from here, so the run log and the retro cannot disagree.
+Prints compactions and guard blocks, each for the coordinator (the session
+itself) and for its agents (every transcript under <session>/subagents/:
+workers, reviewers). Exit 2 when they cannot be known: no transcript, no open
+stamp in the state file, or a <shift-id> the state file does not name.
+runlog.py, shift-close.sh and solo-retro's retro.py read the
+transcripts only through this module, token totals included, so the run log and
+the retro cannot disagree.
 
 Only what lies inside the shift's window counts, because a session lives long
 before and after a shift and can run several:
@@ -164,10 +166,11 @@ def segments(state_path, shift_id=None):
 
 
 def kinds_of(record):
-    """[(kind, key)] of the events one transcript record holds. The key is the
-    event's own id: a forked agent's transcript repeats its parent's records."""
+    """[(kind, key, text)] of the events one transcript record holds. The key is
+    the event's own id: a forked agent's transcript repeats its parent's records.
+    The text is the guard's reason."""
     if record.get("type") == "system" and record.get("subtype") == "compact_boundary":
-        return [("compaction", record.get("uuid") or record.get("timestamp"))]
+        return [("compaction", record.get("uuid") or record.get("timestamp"), "")]
     # Only a "user" record is the call's result; Claude Code can also store the
     # request that carried it, which holds the same text a second time.
     content = (record.get("message") or {}).get("content") if record.get("type") == "user" else None
@@ -179,44 +182,97 @@ def kinds_of(record):
         if isinstance(said, list):
             said = "".join(b.get("text", "") for b in said if isinstance(b, dict))
         if GUARD_BLOCK.match(said or ""):
-            out.append(("guard_block", block.get("tool_use_id") or record.get("uuid")))
+            out.append(("guard_block", block.get("tool_use_id") or record.get("uuid"), GUARD_BLOCK.sub("", said, count=1)))
     return out
 
 
-def events(state_path, shift_id=None, transcript=None):
-    """Every compaction and guard block of the shift, in time order:
-    [{kind, ts, by: coordinator|agents, path}]. None when a transcript or the
-    window is missing: an unknown number must never read as zero.
+def task_of_transcript(path):
+    """The task a subagent transcript worked for, from its .meta.json: a worker
+    is named `w-<task-id>`, and an agent it started (its reviewer) names the
+    worker as its parent. None when the file says neither.
+
+    Time windows cannot do this: task-end is stamped to the minute, so a
+    worker's last calls fell outside its own task."""
+    def meta(p):
+        try:
+            with open(p[:-len(".jsonl")] + ".meta.json", encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+    m = meta(path)
+    if not str(m.get("name") or "").startswith("w-") and m.get("parentAgentId"):
+        m = meta(os.path.join(os.path.dirname(path), f"agent-{m['parentAgentId']}.jsonl"))
+    name = str(m.get("name") or "")
+    return name[2:] if name.startswith("w-") else None
+
+
+def sources(state_path, shift_id=None, transcript=None):
+    """[(path, by, start, end)] - every transcript of the shift with the part of
+    its window to read there, the coordinator's first. None when a transcript
+    or the window is missing: an unknown number must never read as zero.
 
     `transcript` names the file to read instead of looking the session up."""
     pieces = segments(state_path, shift_id)
     if transcript and pieces:
         pieces = [(None, pieces[0][1], pieces[-1][2])]
-    if not pieces:
-        return None
-    found, seen = [], set()
+    out = []
     for session, start, end in pieces:
         mains = [transcript] if transcript else transcripts(session) if session else []
         if not mains:
             return None
-        sources = [(p, "coordinator") for p in mains] + [(a, "agents") for p in mains for a in agent_transcripts(p)]
-        for path, by in sources:
-            with open(path, errors="replace") as f:
-                for line in f:
-                    if "compact_boundary" not in line and "solo guard (" not in line:
-                        continue
-                    try:
-                        record = json.loads(line)
-                    except ValueError:
-                        continue
-                    ts = parse_ts(record.get("timestamp")) if isinstance(record, dict) else None
-                    if ts is None or not start <= ts < end:
-                        continue
-                    for kind, key in kinds_of(record):
-                        if (kind, key) not in seen:
-                            seen.add((kind, key))
-                            found.append({"kind": kind, "ts": ts, "by": by, "path": path})
+        out += [(p, "coordinator", start, end) for p in mains]
+        out += [(a, "agents", start, end) for p in mains for a in agent_transcripts(p)]
+    return out or None
+
+
+def records(places, wanted=None):
+    """(record, ts, by, path) for everything inside the window; `wanted` may
+    skip a line by its text, before the cost of parsing it."""
+    for path, by, start, end in places:
+        with open(path, errors="replace") as f:
+            for line in f:
+                if wanted and not wanted(line):
+                    continue
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                ts = parse_ts(record.get("timestamp")) if isinstance(record, dict) else None
+                if ts is not None and start <= ts < end:
+                    yield record, ts, by, path
+
+
+def events(places):
+    """Every compaction and guard block of the shift, in time order:
+    [{kind, ts, by: coordinator|agents, path, text}]; None for unknown sources."""
+    if places is None:
+        return None
+    found, seen = [], set()
+    for record, ts, by, path in records(places, lambda line: "compact_boundary" in line or "solo guard (" in line):
+        for kind, key, text in kinds_of(record):
+            if (kind, key) not in seen:
+                seen.add((kind, key))
+                found.append({"kind": kind, "ts": ts, "by": by, "path": path, "text": text})
     return sorted(found, key=lambda e: e["ts"])
+
+
+def api_calls(places):
+    """Every API call of the shift: [{ts, by, path, input, cache_write, cache_read, output}].
+
+    One call is written as one line per content block, each with the usage so
+    far: the last one counts, and a fork's copy of its parent's call does not."""
+    calls = {}
+    for record, ts, by, path in records(places or [], lambda line: '"usage"' in line):
+        m = record.get("message") or {}
+        u = m.get("usage")
+        if record.get("type") != "assistant" or not u or not m.get("id"):
+            continue
+        if calls.get(m["id"], {}).get("path", path) != path:
+            continue
+        calls[m["id"]] = {"ts": ts, "by": by, "path": path, "input": u.get("input_tokens") or 0,
+                          "cache_write": u.get("cache_creation_input_tokens") or 0,
+                          "cache_read": u.get("cache_read_input_tokens") or 0, "output": u.get("output_tokens") or 0}
+    return list(calls.values())
 
 
 def totals(found):
@@ -236,7 +292,7 @@ def main(argv):
     if not os.path.isfile(args[0]):
         print(f"shift_counts.py: no state file: {args[0]}", file=sys.stderr)
         return 2
-    t = totals(events(*args))
+    t = totals(events(sources(*args)))
     if "--json" in argv:
         print(json.dumps(t))
     elif None not in t.values():

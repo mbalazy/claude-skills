@@ -5,14 +5,14 @@ runlog.py --show [N]                  print the last N lines as a table
 The line is derived from the state file and the session's transcripts, never
 from what a model remembers, so the record of how the coordinator + workers shape
 behaves accumulates without anyone writing it. Compactions and guard blocks are
-shift_counts.py's numbers, null when they cannot be known; `source` is the
-header line shift-open.sh wrote. shift-close.sh calls it; a failure here never
-fails the close.
+shift_counts.py's numbers, null when they cannot be known, and the token totals
+cover the same window and sessions; `source` is the header line shift-open.sh
+wrote. shift-close.sh calls it; a failure here never fails the close.
 
 --show prints both numbers as <coordinator>+<agents>. Lines are only ever
 appended: one written before a field existed shows "?" there. SOLO_DIR
 overrides ~/.claude/solo."""
-import glob, json, os, re, sys, time
+import json, os, re, sys, time
 
 import shift_counts
 import state as state_file
@@ -20,36 +20,10 @@ import state as state_file
 LOG = os.path.join(os.environ.get("SOLO_DIR") or os.path.expanduser("~/.claude/solo"), "runs.jsonl")
 
 
-def opened_at(text):
-    """Where the token counts start: two minutes before the shift opened, for
-    the calls that wrote the state file. 0 when nothing says when it opened."""
-    opened = shift_counts.open_close(text)[0]
-    return opened - 120 if opened else 0
-
-
-def usage(path, since=0):
-    seen, peak = {}, 0
-    try:
-        for line in open(path, errors="replace"):
-            try:
-                d = json.loads(line)
-            except ValueError:
-                continue
-            m = d.get("message") or {}
-            u = m.get("usage")
-            if d.get("type") == "assistant" and u and m.get("id"):
-                if since and (shift_counts.parse_ts(d.get("timestamp")) or since) < since:
-                    continue
-                seen[m["id"]] = u
-    except OSError:
-        return None
-    w = 0.0
-    for u in seen.values():
-        i, cw, cr, o = (u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens",
-                                                "cache_read_input_tokens", "output_tokens"))
-        w += i + 1.25 * cw + 0.1 * cr + 5 * o
-        peak = max(peak, i + cw + cr)
-    return {"calls": len(seen), "weighted_k": round(w / 1000), "peak_ctx_k": round(peak / 1000)}
+def usage(calls):
+    weigh = lambda c: c["input"] + 1.25 * c["cache_write"] + 0.1 * c["cache_read"] + 5 * c["output"]
+    return {"calls": len(calls), "weighted_k": round(sum(map(weigh, calls)) / 1000),
+            "peak_ctx_k": round(max([c["input"] + c["cache_write"] + c["cache_read"] for c in calls] or [0]) / 1000)}
 
 
 def section(text, name):
@@ -75,6 +49,7 @@ def record(state, shift):
     log = section(text, "Log")
     workers = [l for l in log if re.search(r"\d\d:\d\d worker ", l)] or section(text, "Workers")
     resumes = [l for l in log if " resume: " in l]
+    places = shift_counts.sources(state, shift)
     rec = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "shift": shift,
         "project": first("project"), "repo": first("repo"),
@@ -91,21 +66,22 @@ def record(state, shift):
         "review_missing": sum("task-end" in l and "REVIEW-MISSING" in l for l in log),
         "user_stop": sum("task-end" in l and "USER-STOP" in l for l in log),
         "recoveries": sum("recover" in l.lower() for l in section(text, "Decisions")),
-        **shift_counts.totals(shift_counts.events(state, shift)),
+        **shift_counts.totals(shift_counts.events(places)),
         "first_log": log[0][2:18] if log else "", "last_log": log[-1][2:18] if log else "",
         "state": state,
     }
-    tr = glob.glob(os.path.expanduser(f"~/.claude*/projects/*/{shift}.jsonl"))
-    if tr:
-        since = opened_at(text)
-        rec["coordinator"] = usage(tr[0], since)
-        subs = glob.glob(os.path.join(tr[0][:-6], "subagents", "*.jsonl"))
-        us = [(os.path.basename(f), usage(f, since)) for f in subs]
-        us = [(n, u) for n, u in us if u and u["calls"]]
+    if places:
+        calls = shift_counts.api_calls(places)
+        rec["coordinator"] = usage([c for c in calls if c["by"] == "coordinator"])
+        agents = {}
+        for c in calls:
+            if c["by"] == "agents":
+                agents.setdefault(c["path"], []).append(c)
+        us = [(os.path.basename(path), usage(own)) for path, own in agents.items()]
         rec["agents"] = len(us)
-        rec["workers_weighted_k"] = sum(u["weighted_k"] for n, u in us if u and "-aw-" in n)
-        rec["other_agents_weighted_k"] = sum(u["weighted_k"] for n, u in us if u and "-aw-" not in n)
-        rec["worker_peak_ctx_k"] = max([u["peak_ctx_k"] for n, u in us if u and "-aw-" in n] or [0])
+        rec["workers_weighted_k"] = sum(u["weighted_k"] for n, u in us if "-aw-" in n)
+        rec["other_agents_weighted_k"] = sum(u["weighted_k"] for n, u in us if "-aw-" not in n)
+        rec["worker_peak_ctx_k"] = max([u["peak_ctx_k"] for n, u in us if "-aw-" in n] or [0])
     return rec
 
 
