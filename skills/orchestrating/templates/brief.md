@@ -1,6 +1,7 @@
 # Brief template
 
-Fill every slot. A slot that does not apply says "n/a". The agent starts
+Fill every slot. A slot that does not apply says "n/a". Report and findings
+files go into the run folder (`recorder.py open` named it). The agent starts
 cold: what is not in the brief does not exist for it. Absolute paths only. No
 "see above", no reference to the conversation.
 
@@ -18,12 +19,12 @@ WHERE:
 - checkout / directory: <absolute path>
 - branch: <branch to work on, and the branch it starts from>
 - files and inputs to read first: <absolute paths>
-- raw evidence: <absolute paths of logs, reports, findings files>
+- raw evidence: <absolute paths of logs, reports, findings files in the run folder>
 - hypothesis to check, not a fact: <the orchestrator's own reading, or "n/a">
 
 FILES YOU MAY CHANGE (nothing else):
 - <path or glob>
-- your report file: <absolute path>
+- your report file: <run folder>/<role>.md
 
 DO NOT TOUCH:
 - <other checkouts, the user's working tree, secrets, other agents' files, running processes, devices>
@@ -63,7 +64,7 @@ over this brief, and report the difference.
 EXPECTED DURATION: <estimate, and what dominates it>
 
 REPORT:
-Write the full report to <absolute report path>. Return only the block below
+Write the full report to <run folder>/<role>.md. Return only the block below
 (at most 25 lines) plus that path.
 
 STATE: <done | partly | stopped at a human gate | blocked>
@@ -87,14 +88,14 @@ EVIDENCE: <absolute path of the findings or check-output file; "hypothesis, chec
 FILES YOU MAY CHANGE (nothing else): <paths>
 ACCEPTANCE CRITERIA / CHECK ARTIFACT: <what must be true now, what the orchestrator will run>
 Rules as in your first brief, repeated: "Granice: push, PR, merge do bazy, wiadomości do ludzi i zmiany w zewnętrznych systemach tylko za moją osobną zgodą. Subagenci dostają ten zakaz w każdym briefie." <every other veto of the user for this run, word for word, or "n/a"> Work ends at a local commit. At an obstacle only a human can remove: try once, stop, report the human step and the resume command. Stop only pids you started; never kill by command name.
-REPORT: full report to <absolute path>; return the same block as before (STATE, END STATE, CHANGED, CHECK ARTIFACT, NOT VERIFIED, DEVIATIONS, COULD AFFECT OTHERS, HUMAN STEP, LEFT BEHIND).
+REPORT: full report to <run folder>/<role>-<what>.md; return the same block as before (STATE, END STATE, CHANGED, CHECK ARTIFACT, NOT VERIFIED, DEVIATIONS, COULD AFFECT OTHERS, HUMAN STEP, LEFT BEHIND).
 ```
 
 ## Reviewer brief (a fresh agent every round)
 
 A reviewer gets none of the author's reasoning and none of the orchestrator's
 conclusions. Use the `diff-reviewer` agent when the config has one, otherwise
-a general agent; give it:
+a general agent, named `reviewer-<piece>-r<n>`; give it:
 
 ```text
 Checkout: <absolute path>
@@ -104,7 +105,9 @@ Acceptance criteria:
 Tests added or changed: <paths>
 Look harder at: <the seam between parallel pieces, or "n/a">
 Out of scope: <...>
-Write the findings to <absolute path> and return the list.
+Write the findings to <run folder>/review-<piece>-r<n>.md and return the list.
+Number them from 1. The last line of both is the count, 0 when there are none:
+FINDINGS: <n>
 You are read-only. The user's rules, verbatim: "Granice: push, PR, merge do bazy, wiadomości do ludzi i zmiany w zewnętrznych systemach tylko za moją osobną zgodą. Subagenci dostają ten zakaz w każdym briefie." <every other veto of the user for this run, word for word, or "n/a">
 ```
 

@@ -6,17 +6,17 @@ description: Orchestrator mode - the session plans, briefs subagents (Agent tool
 # Orchestrating
 
 The session plans, briefs, verifies and talks to the user. Subagents do the
-work. The payoff for the user: the session stays free to answer while heavy
-work runs elsewhere, and nothing is reported as done on an agent's word.
+work. Nothing is reported as done on an agent's word.
 
-The mode holds for the whole session once invoked. After a compaction: re-read
-this file and the run ledger before the next action.
+The mode holds for the whole session once invoked. After a compaction: run
+`<skill>/scripts/recorder.py ledger` and re-read this file before the next
+action. `<skill>` is this skill's own directory.
 
 **Joining a run that is already under way** (a takeover, a resume, "plan was
-agreed, you have my go"): Step 1 is replaced by reading the state the user
-points at (ledger, branch, review files) with cheap lookups. Every other rule
-holds from the first action: nothing done inline, briefs from the template,
-own checks, review limits, the report shapes.
+agreed, you have my go"): Step 1 is replaced by opening the run's folder with
+the recorder and reading the state the user points at (branch, review files)
+with cheap lookups. Every other rule holds from the first action: nothing done
+inline, briefs from the template, own checks, review limits, report shapes.
 
 A request that already says "delegate this" or names the agent to use is still
 a request for this mode's start: plan, questions, wait for "go". So is a
@@ -67,6 +67,25 @@ one wording, copied.
   pointers, and prove "same content" with an empty diff.
 - Processes: an agent and the session stop only pids they started and wrote
   down. Never a kill by command name (`pkill`, `killall`, `kill $(pgrep ...)`).
+
+## The run ledger
+
+What a transcript does not say is noted when it happens, with
+`<skill>/scripts/recorder.py`, and the state of the run is read back from it.
+
+- `recorder.py open <run folder> --topic <words> [--project <slug>] [--task <id>]`
+  is the first action of Step 1, and of a resume or a takeover (the same
+  folder). It prints every kind of note with its form.
+- The run folder is new, of this run only, where the user's or the project's
+  rule puts evidence; the agents' report files go there too. No such rule: the
+  session scratchpad, which a reboot clears.
+- `recorder.py note <kind> ... <<'EOF'` at once: `piece` (planned, started,
+  under test), `check`, `round`, `redesign`, `refuted`, `inline`, `decision`
+  (the start answers too), `gate`, `gate-lifted`, `dropin`, `dropin-done`,
+  `promise`, `veto` (verbatim), `incident`.
+- `recorder.py close` is the last action before the final report is printed,
+  and runs again when a hook sends that report back.
+- Never type a time into a record: the script stamps it.
 
 ## Step 1: Before any work - split, probe, ask, wait
 
@@ -125,9 +144,9 @@ plan rests on one, the first piece is a read-only check of it.
 
 - **Read `templates/brief.md` from disk and fill every slot** - before the
   first brief of the run and again after a compaction. Never write a brief
-  from memory. A slot that does not apply says "n/a", it is not dropped.
-- Agent tool with `model: "opus"`. Name agents by role (`builder-api`,
-  `reviewer-r1`): a named agent stays addressable.
+  from memory.
+- Agent tool with `model: "opus"`. Name agents by role and piece
+  (`builder-api`): a named agent stays addressable.
 - Give the agent the raw evidence path, never your reading of it as fact. Your
   own reading is marked "hypothesis, check it".
 - When delegating a long piece, tell the user the expected duration and what
@@ -157,8 +176,12 @@ hears "done", check it with one or two cheap commands of your own:
   file, send the SAME agent back with that path (the follow-up shape in
   `templates/brief.md`), and say so to the user in the step report: what the
   agent claimed, what your check shows. Do not fix it inline unless it is a
-  one-line, two-command fix. Message a running or returned agent only for
-  that or for the next piece of work, not for housekeeping.
+  one-line, two-command fix. Message an agent only for that or for the next
+  piece of work.
+- **Never send a reminder or the same message again.** A working agent gets a
+  message when its turn ends, and starts a new turn on it. The return that
+  arrives right after was written before it read the message: look at what it
+  does next.
 - If a check of yours shows that something you told the user earlier was
   wrong, correct it in the next message.
 
@@ -169,7 +192,9 @@ hears "done", check it with one or two cheap commands of your own:
   given the reviewer brief from `templates/brief.md`. It gets the
   checkout, the diff range, the acceptance criteria and the tests - never the
   author's report, never your conclusions.
-- **A fresh reviewer every round.** Never resume the previous one.
+- **A fresh reviewer every round**, named `reviewer-<piece>-r<n>`; never
+  resume the previous one. A redesigned piece is `<piece>-v2`, never a new
+  word: the run is counted by these names.
 - Findings go to a file; the author is resumed with the path.
 - **Round limit: 2, unless the user set another at the start.** When the
   second round again finds defects in the same function, file or mechanism,
@@ -226,8 +251,8 @@ Read `templates/report.md` and use its shapes. The rules behind them:
   scratch. Never a delta, never the whole history.
 - The final report holds every action, decision, result and trap in at most
   400 words (shape 6); the user reads only the last message. The detail
-  behind a line goes to a file the report names. Before writing it, walk the
-  ledger's promise list.
+  behind a line goes to a file the report names. Before writing it, run
+  `recorder.py ledger` and walk its promises.
 - No add-ons: nothing the user did not ask for, no follow-up proposals, no
   "while we're here". A finding outside the task (yours, an agent's, a
   reviewer's) is dropped: not fixed, not listed, not offered. An offer phrased
@@ -241,22 +266,6 @@ Read `templates/report.md` and use its shapes. The rules behind them:
   ok, when a skill for one is installed) or one numbered list with options and
   a recommendation per item - not a status table.
 
-## The run ledger
-
-Keep one, updated at every step, so a compaction or a resumed session can
-continue: the entry of a LOCAL task tracker when the work has one (in pm: the
-task's brief and Log; never a ticket or issue in an external system, that is
-a boundary), else `ledger.md`
-in a folder of this run only, created with
-`mktemp -d "<session scratchpad>/orchestrating-<repo or topic>-XXXXXX"`
-(the random suffix keeps two runs on one machine apart), which also takes the
-agents' report files. Never write into a ledger or a report folder this run
-did not create. It holds: the pieces with
-status and check result, agent names by role, the user's vetoes verbatim,
-answers to the start questions, human gates asked and lifted, the review
-round count per piece, what is under test now, and every promise made to the
-user. Timestamps come from `date`, never from memory.
-
 ## Language and companions
 
 - The report shapes and the default boundaries sentence are written in
@@ -264,17 +273,5 @@ user. Timestamps come from `date`, never from memory.
   carries, and that stays; the words follow the rules in Reporting (the user's
   language, one set of opening words per run). Rules for reports in the
   user's own instructions apply on top of the shapes.
-- Optional companions, used when installed and replaced as said above when
-  not: a `diff-reviewer` agent (a read-only reviewer of one diff), a
-  `collecting-decisions` skill (a click-through page for a batch of
-  decisions), a local task tracker for the ledger.
-- Where worktrees, evidence and temp files go follows the user's or the
-  project's own rules; the skill names no fixed locations beyond the session
-  scratchpad.
-
-## Files
-
-| When | File |
-|---|---|
-| before every brief | `templates/brief.md` |
-| before every step report, drop-in answer and the final report | `templates/report.md` |
+- Optional companions, used when installed: a `diff-reviewer` agent and a
+  `collecting-decisions` skill; what replaces them is said above.
