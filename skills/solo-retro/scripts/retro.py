@@ -124,7 +124,8 @@ def read_transcripts(places):
         if t not in ("user", "assistant"):
             continue
         m = d.get("message") or {}
-        if "OVER BUDGET" in json.dumps(m, ensure_ascii=False):
+        # with its number: the words alone also stand in tick.sh, which a worker may print
+        if t == "user" and re.search(r"TASK \S+: \d+ min - OVER BUDGET", json.dumps(m, ensure_ascii=False)):
             over_budget += 1
         if by == "coordinator":
             first = first or ts
@@ -282,7 +283,9 @@ def main():
                                        "where": f"inside {t['id']} at +{round((c - t['start']) / 60)} min" if t else "between tasks / outside"})
         out["procedure"].update({"reviewer_spawns": tr["reviewer_spawns"], "brief_updates": tr["brief_updates"],
                                  "journal_writes": left["incidents_written"] + tr["journal_writes"],
-                                 "over_budget_ticks": tr["over_budget"], "shift_close_called": tr["shift_close"] > 0,
+                                 "over_budget_ticks": tr["over_budget"],
+                                 # the call falls in the second its own event names, which the window leaves out
+                                 "shift_close_called": tr["shift_close"] > 0 or window.stretches[-1].ended in shift_counts.CLOSES,
                                  "top_tools": sorted(tr["tools"].items(), key=lambda x: -x[1])[:8]})
 
     if a.json:

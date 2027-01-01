@@ -48,6 +48,7 @@ session in the file's name, from the opened to the closed stamp of its
 line. No closed stamp, or an empty Log = unknown.
 """
 import glob
+import itertools
 import json
 import os
 import re
@@ -254,24 +255,44 @@ def kinds_of(record):
     return out
 
 
+def agent_meta(path):
+    """What Claude Code noted about a subagent next to its transcript, {} without a file."""
+    try:
+        with open(path[:-len(".jsonl")] + ".meta.json", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def task_of_worker(path):
+    """The task a worker's transcript is about, None for any other agent. A
+    worker is named `w-<task-id>`; the name is the coordinator's to give and was
+    left out once, so without it the prompt says it."""
+    meta = agent_meta(path)
+    name = str(meta.get("name") or "")
+    if name.startswith("w-"):
+        return name[2:]
+    if meta.get("agentType") == "solo-worker":
+        with open(path, encoding="utf-8", errors="replace") as f:
+            # the prompt is at the top, after what Claude Code puts before it
+            for line in itertools.islice(f, 40):
+                m = re.search(r'(?:"|\\n)Task: ([^\s"\\]+)\\nState file: ', line)
+                if m:
+                    return m.group(1)
+    return None
+
+
 def task_of_transcript(path):
-    """The task a subagent transcript worked for, from its .meta.json: a worker
-    is named `w-<task-id>`, and an agent it started (its reviewer) names the
-    worker as its parent. None when the file says neither.
+    """The task a subagent worked for: a worker its own, an agent it started
+    (its reviewer) the one of its parent. None when nothing says it.
 
     Time windows cannot do this: task-end is stamped to the minute, so a
     worker's last calls fell outside its own task."""
-    def meta(p):
-        try:
-            with open(p[:-len(".jsonl")] + ".meta.json", encoding="utf-8") as f:
-                return json.load(f)
-        except (OSError, ValueError):
-            return {}
-    m = meta(path)
-    if not str(m.get("name") or "").startswith("w-") and m.get("parentAgentId"):
-        m = meta(os.path.join(os.path.dirname(path), f"agent-{m['parentAgentId']}.jsonl"))
-    name = str(m.get("name") or "")
-    return name[2:] if name.startswith("w-") else None
+    task, parent = task_of_worker(path), agent_meta(path).get("parentAgentId")
+    if task is None and parent:
+        path = os.path.join(os.path.dirname(path), f"agent-{parent}.jsonl")
+        task = task_of_worker(path) if os.path.isfile(path) else None
+    return task
 
 
 def sources(shift_window, transcript=None):

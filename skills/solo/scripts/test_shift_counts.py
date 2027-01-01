@@ -728,7 +728,44 @@ class Tokens(Base):
             self.assertEqual(retro["calls"], 3)
 
 
+    def test_a_worker_nobody_named_is_still_a_worker(self):
+        st = self.state(CLOSED, log=["10:00 task-start vega-1 epoch=" + str(epoch_of("10:00")), "10:20 task-end vega-1 done ok"])
+        prompt = {"type": "user", "timestamp": at("10:01"), "message": {"role": "user", "content": "Task: vega-1\nState file: /x\nShift id: y"}}
+        quoted = {"type": "user", "timestamp": at("10:02"), "message": {"role": "user", "content": "a talk of Task: vega-9"}}
+        metas = {"a11": {"agentType": "solo-worker"}, "a22": {"agentType": "diff-reviewer", "parentAgentId": "a11"}, "a33": {"agentType": "other"}}
+        for agent, records in (("a11", [quoted, prompt, call("11:00", "w", 30000)]), ("a22", [call("11:10", "r", 8000)]), ("a33", [prompt, call("11:20", "o", 1000)])):
+            file = self.transcript(records, agent=agent)
+            self.write(file[:-len(".jsonl")] + ".meta.json", json.dumps(metas[agent]))
+        self.transcript([call("10:10", "c", 5000)])
+        self.run_("runlog.py", st, ID_A)
+        row = self.last_row()
+        self.assertEqual((row["agents"], row["workers_weighted_k"], row["other_agents_weighted_k"], row["worker_peak_ctx_k"]), (3, 30, 9, 30))
+        tasks = json.loads(self.run_(RETRO, "--state", st, "--json").stdout)["tasks"]
+        self.assertEqual([(t["id"][:8], t["calls"]) for t in tasks], [("vega-1", 3), ("(outside", 1)])
+
+    def test_minutes_are_the_field_of_the_progress_line(self):
+        st = self.state(CLOSED, queue=("vega-1", "vega-2", "vega-3"))
+        with open(st, encoding="utf-8") as f:
+            text = f.read()
+        self.write(st, text.replace("## Progress\n", "## Progress\n- vega-1 · parked: a 10 min run does not fit 8 min · b@1 · 2 min · runtime off\n"
+                                    "- vega-2 · done · b@1 · task vega-2: 7 min of 120 · runtime off\n- vega-3 · parked: 10 min run\n"))
+        self.run_("runlog.py", st, ID_A)
+        self.assertEqual([t["min"] for t in self.last_row()["tasks"]], [2, 7, None])
+
+
 class Retro(Base):
+    def test_the_clock_and_the_close_are_read_from_what_happened(self):
+        st = self.state(CLOSED, log=self.TASK)
+        self.event("armed", "10:00", st)
+        self.event("off", "12:00", st)
+        out = lambda time_, text: {"type": "user", "timestamp": at(time_), "message": {"content": [{"type": "tool_result", "tool_use_id": "t" + time_, "content": text}]}}
+        with open(os.path.join(HERE, "tick.sh"), encoding="utf-8") as f:
+            source = f.read()
+        self.transcript([call("10:30", "a", 5000), out("10:31", source), out("10:32", "TASK vega-1: 121 min - OVER BUDGET (120); commit what is green"),
+                         call("12:00:00", "the close, in the second the event names", 10)])
+        p = json.loads(self.run_(RETRO, "--state", st, "--json").stdout)["procedure"]
+        self.assertEqual((p["over_budget_ticks"], p["shift_close_called"]), (1, True))
+
     TASK = ["10:00 task-start vega-1 epoch=" + str(epoch_of("10:00")), "11:00 task-end vega-1 done ok"]
 
     def test_an_unknown_number_is_never_zero(self):

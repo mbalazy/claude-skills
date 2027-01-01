@@ -64,7 +64,8 @@ def from_state(state):
         parts = [p.strip() for p in re.sub(r"^(-\s+)+", "", l).split("·")]
         outcome = next((m.group(1) for p in parts[1:] for m in [re.match(r"(done|parked|untouched)\b", p)] if m), None)
         if outcome:
-            mins = next((int(m.group(1)) for p in parts for m in [re.search(r"(\d+) min", p)] if m), None)
+            # a field of its own, also as tick.sh prints it: a reason may name minutes too
+            mins = next((int(m.group(1)) for p in parts for m in [re.match(r"(?:task \S+: )?~?\s*(\d+) min\b", p)] if m), None)
             final[parts[0]] = {"id": parts[0], "outcome": outcome, "min": mins}
     tasks = list(final.values())
     log = state_file.log_entries(text)
@@ -97,11 +98,12 @@ def tokens(places):
     for c in calls:
         if c["by"] == "agents":
             agents.setdefault(c["path"], []).append(c)
-    us = [(os.path.basename(path), usage(own)) for path, own in agents.items()]
+    # the file name says it too: older transcripts may have lost their meta file
+    us = [("-aw-" in os.path.basename(path) or shift_counts.task_of_worker(path) is not None, usage(own)) for path, own in agents.items()]
     return dict(zip(TOKEN_KEYS, (
         usage([c for c in calls if c["by"] == "coordinator"]), len(us),
-        sum(u["weighted_k"] for n, u in us if "-aw-" in n), sum(u["weighted_k"] for n, u in us if "-aw-" not in n),
-        max([u["peak_ctx_k"] for n, u in us if "-aw-" in n] or [0]))))
+        sum(u["weighted_k"] for worker, u in us if worker), sum(u["weighted_k"] for worker, u in us if not worker),
+        max([u["peak_ctx_k"] for worker, u in us if worker] or [0]))))
 
 
 def write_row(state, shift, close):
