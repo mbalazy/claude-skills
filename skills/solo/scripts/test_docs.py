@@ -221,6 +221,11 @@ RULES = [
     ("Parked (budget, scope, red gate, rig down with a visual AC)", ["solo/prompts/task.md"]),
     ("A dead rig parks", ["solo/prompts/queue-contract.md", "solo/prompts/runtime.md", "solo/prompts/task.md"]),
     ("the verdict text as the reason", ["solo/prompts/runtime.md"]),
+    ("`budget: <minutes>` at the start of a line in", ["solo/prompts/queue-contract.md", "solo/prompts/task.md"]),
+    ("`--budget <minutes>`", ["solo/prompts/queue-contract.md"]),
+    ("else 120", ["solo/prompts/queue-contract.md"]),
+    ("notes what ate them, commits what is green and PARKS the task", ["solo/prompts/queue-contract.md"]),
+    ("Over budget HERE parks nothing that is done and green", ["solo/prompts/task.md"]),
     ("when the Agent tool has those parameters", ["solo/prompts/loop.md"]),
     ("a task with a criterion about a screen ends", ["solo/prompts/queue-contract.md", "solo/prompts/task.md"]),
 ]
@@ -365,6 +370,11 @@ class Docs(unittest.TestCase):
             self.assertIn(("state.py", ["message"]), shown, rel)
             armed = next(i for i, (script, _) in enumerate(shown) if script == "shift-open.sh" and _)
             self.assertLess(shown.index(("state.py", ["message"])), armed, rel)
+
+    def test_the_clock_is_read_after_the_review(self):
+        text = read(ROOT, "solo/prompts/task.md")
+        record = text[text.index("\n## 8. Record"):text.index("\n## 9. ")]
+        self.assertLess(record.index("tick.sh"), record.index("**Brief**"))
 
     def test_a_path_to_the_installed_skill(self):
         self.one(self.broken("solo-prep/checklists/ready.md", "## ", "Read ~/" + INSTALLED + "/SKILL.md\n\n## "),

@@ -85,11 +85,12 @@ For each task in the queue:
    (`prompts/runtime.md`) -> one reviewer -> record -> status -> push/PR when
    flagged -> state file.
 3. **Per-task budget: 120 minutes** (or the marker's `BUDGET`, set at
-   Step 0 for a queue of one) from `note.sh <state> task-start <id>`;
+   Step 0, or less by the sub's own `budget:` line) from `note.sh <state> task-start <id>`;
    `tick.sh <state>` at the top of every step says where you are. Over
    budget: note it (kind `budget`, form: `prompts/task.md` step 1), commit what
    is green, write the brief honestly (`Stan: częściowo` / `nie naprawione`,
-   why, next step), park the task, move on.
+   why, next step), park the task, move on (first seen after the review:
+   `prompts/task.md` step 8).
    A parked task is a result, a task that ate the night is not. **The
    budget is never extended from inside the loop** - not for a queue of
    one, not for "almost there": a run that reasons its way past a tick is

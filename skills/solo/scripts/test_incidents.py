@@ -490,6 +490,15 @@ class Budget(Journal):
         self.sh("note.sh", st, "task-start", "vega-2")
         self.assertNotIn("incident", self.sh("tick.sh", st).stdout)
 
+    def test_a_task_with_minutes_of_its_own(self):
+        st = self.state(f"open {DAY} 10:00", log=[f"10:00 task-start vega-1 epoch={int(time.time()) - 130}"])
+        self.assertEqual(self.sh("tick.sh", st).returncode, 0)
+        r = self.sh("tick.sh", st, "1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("TASK vega-1: 2 min - OVER BUDGET (1)", r.stdout)
+        text = " ".join(self.read(os.path.join(HERE, "..", "prompts", "task.md")).split())
+        self.assertIn("`budget: <minutes>` at the start of a line in this task's Spec, which you then give to every `tick.sh` as its second argument", text)
+
     def test_the_budget_step_says_to_note(self):
         for name, step in (("task.md", r"exit 1 = over budget: note it, kind `budget`, form below"), ("session.md", r"Over budget: note it \(kind `budget`, form: `prompts/task.md` step 1\)")):
             self.assertRegex(" ".join(self.read(os.path.join(HERE, "..", "prompts", name)).split()), step)

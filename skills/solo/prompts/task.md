@@ -37,11 +37,13 @@ header, step 11 does not apply, and after step 10 you take the next id.
    `sessions: ["<shift-id>"]` on THIS task too (the tracker got it at Step
    0; a sub the user opens from the board must lead to this session as
    well). Stamp the clock:
-   `scripts/note.sh <state-file> task-start <id>` - the budget (120 min, or
-   the marker's `BUDGET` for a queue of one) counts from here, and
+   `scripts/note.sh <state-file> task-start <id>` - the budget counts from
+   here: the shift's (120 min unless its opening set another), or less by
+   `budget: <minutes>` at the start of a line in this task's Spec, which you then
+   give to every `tick.sh` as its second argument.
    `scripts/tick.sh <state-file>` at the top of steps 4, 5, 6 and 7 tells
    you where you stand (exit 1 = over budget: note it, kind `budget`, form below,
-   then step 8 as parked and 9-11; no exceptions, the shift's opening decided it).
+   then step 8 as parked and 9-11; no exceptions, the budget was decided before you started).
 4. Scope check. Something outside the repo that the task does not provide
    (credentials, a device, another team's API) parks it now (step 9, `Stan:
    nie naprawione`, the missing thing named). A PRODUCT decision the AC does
@@ -261,6 +263,10 @@ round buys nothing.
   than a task whose gate was red.
 
 ## 8. Record
+
+First `scripts/tick.sh <state-file>` once more. Over budget HERE parks nothing that
+is done and green, whatever its line says: write the `budget` incident note
+(step 1), then record and finish the task as done.
 
 - **Brief** (overwrite): these four lines first, as the report will carry them,
   then at most two sentences of technical end state (branch, head sha, gate

@@ -1,6 +1,6 @@
 # What a queue must satisfy for solo to run it
 
-For `solo-prep` and anyone else who writes a queue. This is the runner's side: what it reads, decides by itself and refuses. A
+For whoever writes a queue: what the runner reads, decides by itself and refuses. A
 shift runs with nobody to ask, and a worker sees ONE sub and nothing of the
 conversation it came from.
 
@@ -57,11 +57,15 @@ renamed, merged or demoted heading reads as missing.
 
 ## Budget
 
-120 minutes per task (a queue of one: the whole shift minus 30), 4 hours per
-shift unless `--max-hours`. Nothing extends either from inside: a task over its
-budget is committed where green and PARKED, with the next step in its brief;
-tasks the shift did not reach stay untouched. So one task = one result
-that fits. A QA round or a list of remarks = one task per remark.
+- **Per task:** `budget: <minutes>` at the start of a line in the sub's Spec (for
+  less), else the shift's `--budget <minutes>`, else 120 (a queue of
+  one: the shift minus 30). A script keeps the clock. At zero the worker
+  notes what ate them, commits what is green and PARKS the task, next step in its
+  brief; found over only after the review, a green task finishes.
+- **Per shift:** 4 hours unless `--max-hours`; tasks it did not reach stay
+  untouched.
+
+Nothing extends either from inside, so one task = one result that fits. A list of remarks = one task per remark.
 
 ## Runtime
 
