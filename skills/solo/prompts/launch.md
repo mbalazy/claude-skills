@@ -72,15 +72,15 @@ systems or message people unless the user tells YOU to in this conversation.
    `window:` from launch-check, `workers: subagents`, `report-to: off`); its
    `## Log` stays empty until step 5 ran (a line before the first arming makes
    the shift's counts unknown).
-   **Queue message**, the ONE thing the user is told before the work:
-   `scripts/state.py <state-file> message <<'EOF'`, then send them what it
-   prints, word for word; step 5 needs it. In it: id, title and
+   **Queue message**: `scripts/state.py <state-file> message <<'EOF'`; step 5
+   needs it, and it is your text when the first worker runs and the turn ends
+   (`prompts/loop.md` B). In it: id, title and
    one line of scope per task, the runtime kind, the workers' model, the flags.
    After `solo-prep` here, also: who chose the runtime mode, order and
    dependencies, blocked subs and what they wait for, the delivery shape
    (branches, who opens which PR), the pinned sources with their stamps, the
    checker's summary line with every WARN left. An open point of the plan is
-   asked in it and you wait; otherwise go on in the same turn.
+   asked in it: end the turn with it here and wait.
 5. **Arm the guard:** `scripts/shift-open.sh --workers --project <slug>
    --shift <shift-id> --state <state-file> --source <solo-prep |
    conversation | pm | intake | mixed> [--push] [--pr] [--max-hours H]
@@ -94,5 +94,4 @@ systems or message people unless the user tells YOU to in this conversation.
    <ts>, queue: <ids>, runtime: <sim|web|off>, workers: subagents`.
 
 Then read `prompts/loop.md` and follow it: sections A-C per task, D-F when
-something happens, H to close. One worker at a time:
-two would switch branches under each other.
+something happens, H to close.

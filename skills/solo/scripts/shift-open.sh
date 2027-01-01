@@ -53,7 +53,7 @@ fi
 if [ "$OPENING" = "first" ]; then
   # Once the guard is on nobody goes back to tell the user what runs.
   if ! awk '/^## / { on = ($0 ~ /^## Message[ \t]*$/); next } on && NF { told = 1 } END { exit !told }' "$STATE" 2>/dev/null; then
-    echo "shift-open: nothing opened - $STATE has no queue message: write it with state.py <state-file> message, send the user what that prints, then open again" >&2
+    echo "shift-open: nothing opened - $STATE has no queue message: write it with state.py <state-file> message, then open again" >&2
     exit 1
   fi
   [ -n "$SOURCE" ] || echo "WARNING: no --source - the state file and the run log will say 'unknown'" >&2

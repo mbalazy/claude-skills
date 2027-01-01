@@ -226,6 +226,8 @@ RULES = [
     ("else 120", ["solo/prompts/queue-contract.md"]),
     ("notes what ate them, commits what is green and PARKS the task", ["solo/prompts/queue-contract.md"]),
     ("Over budget HERE parks nothing that is done and green", ["solo/prompts/task.md"]),
+    # Asked for between two calls, the text was never written; at the end of a turn there is always one.
+    ("End the turn. After the FIRST worker your text is the state file's `## Message`, word for word", ["solo/prompts/loop.md"]),
     ("when the Agent tool has those parameters", ["solo/prompts/loop.md"]),
     ("a task with a criterion about a screen ends", ["solo/prompts/queue-contract.md", "solo/prompts/task.md"]),
 ]

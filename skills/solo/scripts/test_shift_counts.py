@@ -839,6 +839,7 @@ class QueueMessage(Base):
         r = self.message(st, "\nvega-1: a title, one line of scope\n\n## Flags\nruntime: off\tmodel: opus\n\n")
         said = "vega-1: a title, one line of scope\n\nFlags\nruntime: off model: opus\n"
         self.assertEqual((r.returncode, r.stdout), (0, said), r.stderr)
+        self.assertRegex(r.stderr, r"NOT SENT YET: the user sees no tool output.*ends the turn")
         self.assertIn(f"## Queue\nvega-1 · a title · todo\n\n## Message\n{said}\n## Progress\n", self.read(st))
         self.assertEqual(self.open_(st).returncode, 0)
         self.assertIn("\nruntime: off model", self.read(st))

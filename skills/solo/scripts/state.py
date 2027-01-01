@@ -28,8 +28,8 @@ usage: state.py <state-file> append     <Section> <text...>
               becomes "solo-prep" when every queued task carries the marker
               solo-prep's checker demands in each sub.
   message     writes what the user is told about the queue as "## Message", after
-              the queue, over an earlier one, and prints it: that print is what
-              the user gets. shift-open.sh starts no shift without it.
+              the queue, over an earlier one, and prints it for the session to
+              say: no user reads a tool's output. shift-open.sh starts no shift without it.
   sections    prints every section with its line count - run it after an
               append to see that the line landed where you meant.
   log         prints the Log as every script reads it, one line per stamped
@@ -310,7 +310,10 @@ def cmd_message(path, argv):
         at = end = find_section(lines, "Queue")[3]
     before = lines[:at] + ([""] if at and lines[at - 1].strip() else [])
     write_lines(path, before + ["## Message", *told, ""] + lines[end:])
-    print("\n".join(told))
+    print("\n".join(told), flush=True)
+    # A session that reads its own text back takes it for told.
+    print("\nNOT SENT YET: the user sees no tool output. This text, word for word, is the message that ends the turn in which "
+          "the first worker starts; without workers write it in the chat now.", file=sys.stderr)
 
 
 def cmd_sections(path, argv):

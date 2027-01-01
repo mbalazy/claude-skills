@@ -46,7 +46,8 @@ Then, in the same turn:
 2. `<skill>/scripts/note.sh <state> worker <task-id> <agent id the Agent call returned>`.
    After this session is killed and resumed, the id is the only thing that
    reaches the worker; its name does not.
-3. End the turn. No sleep, no polling. The user may talk to you while the
+3. End the turn. After the FIRST worker your text is the state file's
+   `## Message`, word for word. No sleep, no polling. The user may talk to you while the
    worker runs (section F); until it has reported, the shift's checkout is the
    worker's: no `git switch`, no edits, no builds there.
 
