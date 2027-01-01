@@ -680,8 +680,12 @@ def journal_of(a):
     return a.journal or config.get("journal"), a.journal_project or config.get("journal_project")
 
 
+def pm_root():
+    return os.environ.get("PM_DATA_DIR") or os.path.expanduser("~/.claude/pm")
+
+
 def project_folder(project):
-    return os.path.join(os.environ.get("PM_DATA_DIR") or os.path.expanduser("~/.claude/pm"), project)
+    return os.path.join(pm_root(), project)
 
 
 def journaled(name, project):

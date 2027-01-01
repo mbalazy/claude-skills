@@ -125,6 +125,23 @@ class Find(Helpers):
         for args in ((), ("latest",), (ID_A[:8],)):
             self.assertEqual(self.find(*args)[0], [(find_run.SOLO, f"{ID_A}-2 --project vega")], args)
 
+    def test_another_pm_folder(self):
+        # what lies in the usual folder must not be seen, by any way to it
+        self.shift(ID_A, sessions=[ID_A, ID_B])
+        self.epic()
+        self.env["PM_DATA_DIR"] = self.pm = os.path.join(self.home, "elsewhere")
+        for args in ((), ("latest",), (ID_A,), (ID_B,), ("orbit-1",)):
+            with self.subTest(args):
+                self.assertIn("No run of any kind is on disk", self.find(*args, code=2)[1])
+        # solo-retro's script looks in the usual folder only, so it is given the file
+        path = self.shift(ID_C)
+        for args in ((), ("latest",), (ID_C,), (ID_C[:8], "--project", "vega"), (path,)):
+            with self.subTest(args):
+                self.assertEqual(self.find(*args)[0], [(find_run.SOLO, f"--state {path}")])
+        self.assertIn(f"\nstate: {path}\n", self.run_retro("--state", path))
+        self.epic()
+        self.assertEqual(self.find("orbit-1")[0], [(find_run.EXECUTOR, "orbit")])
+
     def test_an_executor_run(self):
         self.epic()
         for target in ("orbit-1", "orbit-2", ID_D, ID_D[:8], ID_C, "latest"):

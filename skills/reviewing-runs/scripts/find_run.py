@@ -20,6 +20,7 @@ kinds, each told by what is on disk:
   plain session    none of these
 Several kinds in one session: every one is printed, and the one that started
 last is the recommendation. Exit 2 = nothing found.
+PM_DATA_DIR overrides ~/.claude/pm, as in pm itself.
 """
 import argparse
 import glob
@@ -38,6 +39,8 @@ from review_numbers import recorder, shift_counts
 SOLO, EXECUTOR, RECORDED, UNRECORDED, PLAIN = KINDS = (
     "solo shift", "executor run", "orchestrated run, recorded", "orchestrated run, not recorded", "plain session")
 FILES = dict(zip(KINDS, ("modes/solo.md", "modes/executor.md", "modes/orchestrated.md", "modes/orchestrated.md", "modes/session.md")))
+# retro.py as a command looks only here; read from this module its lookup follows PM_DATA_DIR, as pm does.
+RETRO_ROOT, retro.PM_ROOT = retro.PM_ROOT, recorder.pm_root()
 # retro.find_state takes any part of a file name; a word of a session's name must not hit one.
 SHIFT_ID = re.compile(r"(?:\d{4}-\d\d-\d\d-)?[0-9a-f]{8}[0-9a-f-]*(?:-\w{1,2})?")
 
@@ -63,7 +66,7 @@ def solo_run(path):
     shift = re.sub(r"^\d{4}-\d\d-\d\d-", "", os.path.basename(path)[:-len(".md")])
     project = os.path.basename(os.path.dirname(os.path.dirname(path)))
     found = retro.find_state(shift, project)
-    own = found and os.path.realpath(found) == path
+    own = found and os.path.realpath(found) == path and os.path.realpath(RETRO_ROOT) == os.path.realpath(retro.PM_ROOT)
     # a shift that is still open, or whose window is unknown, has at least its Log
     start = window.stretches[0].start if window.stretches else shift_counts.parse_stamp(shift_counts.log_start(state["text"]))
     return run(SOLO, start or os.path.getmtime(path), f"{project}, {len(state['tasks'])} task(s), {state['status'].split(' ')[0]}",
@@ -86,6 +89,7 @@ def solo_of(target, project):
     if exact and target != exact["session"]:
         return exact
     resumed = {e["state"] for e in shift_counts.read_events()[0] or [] if e["session"].startswith(target)
+               and e["state"].startswith(os.path.realpath(retro.PM_ROOT) + os.sep)
                and (not project or os.path.basename(os.path.dirname(os.path.dirname(e["state"]))) == project)}
     return newest([exact, newest_shift(project, f"{target}-"), *map(solo_run, sorted(resumed))])
 
@@ -94,7 +98,7 @@ def solo_of(target, project):
 
 def executor_runs(project):
     """Every run the executor's journals hold: {..., names: what it can be asked for by}."""
-    root = os.environ.get("PM_DATA_DIR") or os.path.expanduser("~/.claude/pm")
+    root = recorder.pm_root()
     runs = {}
     for path in glob.glob(os.path.join(root, project or "*", ".executor", "journal.jsonl")):
         slug = os.path.basename(os.path.dirname(os.path.dirname(path)))
