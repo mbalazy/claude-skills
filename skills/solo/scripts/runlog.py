@@ -51,6 +51,34 @@ def attempt(what, otherwise, do, *args):
         return otherwise
 
 
+def task_times(text):
+    """Every stretch of work on a task, in order: {id, start, end, minutes, outcome, detail}, from
+    the stamps note.sh wrote into the Log. end and minutes are None without a task-end. The only
+    source of a task's minutes, here and in solo-retro: what a Progress line says was typed."""
+    tasks = []
+    for e in state_file.log_entries(text):
+        ms = e.word == "task-start" and re.match(r"(\S+) epoch=(\d+)", e.rest)
+        if ms:
+            # A second task-start with no task-end between is the same task
+            # picked up after a resume, not a second task.
+            if any(t["id"] == ms.group(1) and t["end"] is None for t in tasks):
+                continue
+            tasks.append({"id": ms.group(1), "start": int(ms.group(2)), "end": None, "minutes": None, "outcome": None, "detail": ""})
+            continue
+        me = e.word == "task-end" and re.match(r"(\S+)\s*(\S*)\s*(.*)", e.rest)
+        if me:
+            epoch = shift_counts.parse_stamp(e.stamp)
+            if epoch is None:           # typed by hand, a time that does not exist
+                continue
+            epoch += 30                 # the stamp has no seconds: take mid-minute
+            for t in reversed(tasks):
+                if t["id"] == me.group(1) and t["end"] is None:
+                    t["end"], t["outcome"], t["detail"] = epoch, me.group(2), me.group(3)
+                    t["minutes"] = round((epoch - t["start"]) / 60)
+                    break
+    return tasks
+
+
 def from_state(state):
     with open(state, encoding="utf-8", errors="replace") as f:
         text = f.read()
@@ -59,14 +87,15 @@ def from_state(state):
     first = lambda k: (re.search(rf"{k}:\s*([^·\n]+)", head) or [None, ""])[1].strip()
     # One entry per task: its LAST Progress line that carries an outcome word,
     # wherever in the line the word stands ("parked: why", "parked (why)").
-    final = {}
+    final, minutes = {}, {}
+    for t in task_times(text):
+        if t["minutes"] is not None:
+            minutes[t["id"]] = minutes.get(t["id"], 0) + t["minutes"]
     for l in section(text, "Progress"):
         parts = [p.strip() for p in re.sub(r"^(-\s+)+", "", l).split("·")]
         outcome = next((m.group(1) for p in parts[1:] for m in [re.match(r"(done|parked|untouched)\b", p)] if m), None)
         if outcome:
-            # a field of its own, also as tick.sh prints it: a reason may name minutes too
-            mins = next((int(m.group(1)) for p in parts for m in [re.match(r"(?:task \S+: )?~?\s*(\d+) min\b", p)] if m), None)
-            final[parts[0]] = {"id": parts[0], "outcome": outcome, "min": mins}
+            final[parts[0]] = {"id": parts[0], "outcome": outcome, "min": minutes.get(parts[0])}
     tasks = list(final.values())
     log = state_file.log_entries(text)
     workers = [e.rest for e in log if e.word == "worker"] or section(text, "Workers")

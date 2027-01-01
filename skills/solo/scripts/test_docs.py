@@ -379,6 +379,14 @@ class Docs(unittest.TestCase):
         record = text[text.index("\n## 8. Record"):text.index("\n## 9. ")]
         self.assertLess(record.index("tick.sh"), record.index("**Brief**"))
 
+    def test_the_progress_line_has_one_form(self):
+        task = " ".join(read(ROOT, "solo/prompts/task.md").split())
+        told = re.search(r"`## Progress` line \(`(<[^`]*)`", task).group(1).split(" · ")
+        template = next(line for line in read(ROOT, "solo/templates/state.md").split("\n") if "@<sha> · from" in line).split(" · ")
+        self.assertEqual(len(told), len(template))
+        self.assertEqual(told[2:5], template[2:5])
+        self.assertIn("for the reader only", task)
+
     def test_the_readme_of_the_scripts_names_each(self):
         text = read(ROOT, "solo/scripts/README.md")
         names = [n for n in os.listdir(os.path.join(ROOT, "solo", "scripts")) if n.endswith((".py", ".sh")) and not n.startswith("test_")]

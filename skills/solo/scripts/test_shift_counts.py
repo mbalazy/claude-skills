@@ -744,17 +744,37 @@ class Tokens(Base):
         tasks = json.loads(self.run_(RETRO, "--state", st, "--json").stdout)["tasks"]
         self.assertEqual([(t["id"][:8], t["calls"]) for t in tasks], [("vega-1", 3), ("(outside", 1)])
 
-    def test_minutes_are_the_field_of_the_progress_line(self):
-        st = self.state(CLOSED, queue=("vega-1", "vega-2", "vega-3"))
+    def minutes(self, progress, log):
+        """(the row's, the retro's) minutes of each task, in the order of the two outputs."""
+        st = self.state(CLOSED, log=log)
         with open(st, encoding="utf-8") as f:
             text = f.read()
-        self.write(st, text.replace("## Progress\n", "## Progress\n- vega-1 · parked: a 10 min run does not fit 8 min · b@1 · 2 min · runtime off\n"
-                                    "- vega-2 · done · b@1 · task vega-2: 7 min of 120 · runtime off\n- vega-3 · parked: 10 min run\n"))
-        self.run_("runlog.py", st, ID_A)
-        self.assertEqual([t["min"] for t in self.last_row()["tasks"]], [2, 7, None])
+        self.write(st, text.replace("## Progress\n", "## Progress\n" + "".join(f"- {line}\n" for line in progress)))
+        self.assertEqual(self.run_("runlog.py", st, ID_A).returncode, 0)
+        retro = json.loads(self.run_(RETRO, "--state", st, "--json").stdout)["tasks"]
+        return [(t["id"], t["min"]) for t in self.last_row()["tasks"]], [(t["id"], t["minutes"]) for t in retro]
 
+    def test_minutes_come_from_the_stamps_whatever_progress_says(self):
+        self.transcript([])
+        # a task-end has no seconds and counts as the middle of its minute
+        log = [f"10:00 task-start vega-1 epoch={epoch_of('10:00') + 30}", "10:45 task-end vega-1 done ok"]
+        for said in ("90 min", "45", "task vega-1: 7 min of 120", "parked: a 10 min run"):
+            with self.subTest(said):
+                row, retro = self.minutes([f"vega-1 · done · b@1 · from main · {said} · runtime off"], log)
+                self.assertEqual((row, retro), ([("vega-1", 45)],) * 2)
 
-class Retro(Base):
+    def test_minutes_of_a_task_picked_up_again_add_up(self):
+        self.transcript([])
+        start = lambda clock: f"{clock} task-start vega-1 epoch={epoch_of(clock) + 30}"
+        row, retro = self.minutes(["vega-1 · parked: x · 1 min", "vega-1 · done · 2 min"],
+                                  [start("10:00"), "10:10 task-end vega-1 parked x", start("11:00"), "11:05 task-end vega-1 done ok"])
+        self.assertEqual((row, retro), ([("vega-1", 15)], [("vega-1", 10), ("vega-1", 5)]))
+
+    def test_minutes_nobody_stamped_are_unknown(self):
+        row, _ = self.minutes(["vega-1 · done · 9 min", "vega-2 · untouched: removed · 3 min", "vega-3 · done · 4 min"],
+                              ["10:00 task-start vega-1 epoch=1", f"10:00 task-start vega-3 epoch={epoch_of('10:00') + 30}", "10:00 task-end vega-3 done ok"])
+        self.assertEqual(row, [("vega-1", None), ("vega-2", None), ("vega-3", 0)])
+
     def test_the_clock_and_the_close_are_read_from_what_happened(self):
         st = self.state(CLOSED, log=self.TASK)
         self.event("armed", "10:00", st)

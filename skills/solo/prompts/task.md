@@ -323,8 +323,9 @@ is done and green, whatever its line says: write the `budget` incident note
 
 `git status` clean, no stray worktrees, no leftover test data you created
 outside the repo unless the state file lists it under `## Cleanup`. Update the
-state file: the task's `## Progress` line (`<id> · <status> · <branch>@<sha>
-· from <base|dep-branch> · <minutes> · runtime <verdict>`), decisions,
+state file: the task's `## Progress` line (`<id> · <done | parked: why> · <branch>@<sha>
+· from <base|dep-branch> · <minutes> min · runtime <verdict>`, for the reader only:
+the run log takes the minutes from the Log's stamps), decisions,
 cleanup, and
 `scripts/note.sh <state-file> task-end <id> <done|parked> <one line>`.
 Without workers: then the next id. In a pm worktree slot finish with `git switch --detach`: a slot left on the

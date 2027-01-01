@@ -41,8 +41,8 @@ from datetime import datetime
 # realpath: the skill is installed as a link, its sibling is found in the repo.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "solo", "scripts"))
 import incidents
+import runlog
 import shift_counts
-import state as state_file
 from shift_counts import SIDECARS, parse_ts
 
 RATES = dict(inp=5.0, cw=6.25, cr=0.5, out=25.0)
@@ -76,33 +76,13 @@ def wall_of(shift_window):
 
 def read_state(path):
     text = open(path).read()
-    tasks = []  # ordered list of dicts: id, start, end, outcome
-    for e in state_file.log_entries(text):
-        ms = e.word == "task-start" and re.match(r"(\S+) epoch=(\d+)", e.rest)
-        if ms:
-            # A second task-start with no task-end between is the same task
-            # picked up after a resume, not a second task.
-            if any(t["id"] == ms.group(1) and t["end"] is None for t in tasks):
-                continue
-            tasks.append({"id": ms.group(1), "start": int(ms.group(2)), "end": None, "outcome": None, "detail": ""})
-            continue
-        me = e.word == "task-end" and re.match(r"(\S+)\s*(\S*)\s*(.*)", e.rest)
-        if me:
-            epoch = shift_counts.parse_stamp(e.stamp)
-            if epoch is None:           # typed by hand, a time that does not exist
-                continue
-            epoch += 30                 # the stamp has no seconds: take mid-minute
-            for t in reversed(tasks):
-                if t["id"] == me.group(1) and t["end"] is None:
-                    t["end"], t["outcome"], t["detail"] = epoch, me.group(2), me.group(3)
-                    break
     status = re.search(r"^## Status: (.*)$", text, re.M)
     header = {}
     for key in ("project", "source", "runtime", "flags", "window", "budget", "rig", "base"):
         mm = re.search(rf"^{key}: (.*)$", text, re.M)
         if mm:
             header[key] = mm.group(1).strip()
-    return {"tasks": tasks, "status": status.group(1) if status else "?", "header": header, "text": text}
+    return {"tasks": runlog.task_times(text), "status": status.group(1) if status else "?", "header": header, "text": text}
 
 
 def read_transcripts(places):
@@ -256,9 +236,10 @@ def main():
             p[0] += 1; p[1] += cr; p[2] += cw; p[3] += inp; p[4] += o
     for t in tasks:
         p = per.get(t["id"], [0, 0, 0, 0, 0]) if tr else None
-        dur = (t["end"] - t["start"]) if t["end"] else ((tr["last"] - t["start"]) if tr and tr["last"] else None)
+        # no task-end yet: the transcript says how long it has been
+        minutes = t["minutes"] if t["end"] else round((tr["last"] - t["start"]) / 60) if tr and tr["last"] else None
         inside = [e["ts"] for e in compactions if task_at(e) is t]
-        out["tasks"].append({"id": t["id"], "minutes": round(dur / 60) if dur else None, "outcome": t["outcome"] or "(no task-end line)",
+        out["tasks"].append({"id": t["id"], "minutes": minutes, "outcome": t["outcome"] or "(no task-end line)",
                              "detail": t["detail"], **spent(p),
                              "compactions_inside": [round((c - t["start"]) / 60) for c in inside] if tr else None})
     if "(outside tasks)" in per:
