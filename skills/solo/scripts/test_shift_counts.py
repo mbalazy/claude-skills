@@ -518,6 +518,46 @@ class Scripts(Base):
                 self.assertEqual(self.open_(self.state(f"open {DAY} 10:00", name=ID_A + "-2")).returncode, 0)
                 self.sh("shift-close.sh", ID_A)
 
+    def stale(self, state, sid=ID_A, started=1, suffix=""):
+        return self.write(os.path.join(self.solo, f"{sid}.active{suffix}"), f"SHIFT_ID={sid}\nSTATE_FILE={state}\nMAX_HOURS=4\nSTARTED={started}\n")
+
+    def rows(self):
+        path = os.path.join(self.solo, "runs.jsonl")
+        return open(path, encoding="utf-8").read().splitlines() if os.path.exists(path) else []
+
+    def test_two_sweeps_close_a_dead_shift_once(self):
+        self.transcript([])
+        self.transcript([], sid=ID_B)
+        for n, sessions in enumerate([(ID_A,), (ID_A,), (ID_A,), (ID_A, ID_B), (ID_A, ID_B), (ID_B, ID_A), (ID_B, ID_A)]):
+            with self.subTest(n=n, sessions=len(sessions)):
+                for name in ("events.jsonl", "runs.jsonl"):
+                    self.write(os.path.join(self.solo, name), "")
+                st = self.state(f"open {DAY} 10:00", log=["10:00 task-start vega-1 epoch=1"])
+                for i, sid in enumerate(sessions):                      # the second one resumed the shift, and died too
+                    self.event("armed", f"1{i}:00", st, sid)
+                    self.stale(st, sid, started=1 + i)
+                both = [subprocess.Popen([os.path.join(HERE, "shift-close.sh"), "--stale"], env=self.env, text=True,
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+                said = [p.communicate(timeout=60) for p in both]
+                with open(st, encoding="utf-8") as f:
+                    text = f.read()
+                self.assertEqual((len(self.rows()), text.count(" task-end vega-1 "), text.count("- compactions: ")), (1, 1, 1), said)
+                self.assertEqual([e for _, e in said], ["", ""])
+                self.assertEqual(sum(int(re.search(r"stale markers removed: (\d+)", o).group(1)) for o, _ in said), len(sessions))
+                self.assertEqual([f for f in os.listdir(self.solo) if ".active" in f], [])
+
+    def test_a_sweep_that_died_half_way_is_finished_by_the_next(self):
+        self.transcript([])
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        st = self.state(f"open {DAY} 10:00", log=["10:00 task-start vega-1 epoch=1"])
+        self.event("armed", "10:00", st)
+        mine = self.stale(st, suffix=f".{os.getpid()}")                   # a sweep that is still at work
+        self.assertIn("stale markers removed: 0", self.sh("shift-close.sh", "--stale").stdout)
+        os.rename(mine, mine.replace(f".{os.getpid()}", f".{gone.pid}"))
+        self.assertIn("stale markers removed: 1", self.sh("shift-close.sh", "--stale").stdout)
+        self.assertEqual((len(self.rows()), [f for f in os.listdir(self.solo) if ".active" in f]), (1, []))
+
     def test_a_shift_that_goes_on_can_be_resumed_again(self):
         st = self.state(f"open {DAY} 10:00")
         self.event("armed", int(time.time()) - 3600, st)

@@ -16,6 +16,10 @@
 # missing task-end line itself (parked, reason: shift-close --force). The sweep
 # does the same, and notes the dead session in the Log as an incident.
 #
+# Two sweeps may start together (two sessions opening a shift): each marker is
+# renamed to <marker>.<pid of the sweep> before anything is done for it, and who
+# cannot rename it leaves it alone. One whose sweep died half way is taken over.
+#
 # Every marker that goes leaves an "off" event in events.jsonl, where
 # shift_counts.py finds the end of the shift's window.
 #
@@ -51,6 +55,12 @@ guard_off() {
   "$SCRIPT_DIR/shift_counts.py" --off "$1" "$2" "$how" || echo "WARNING: no event written for $2 - the numbers of its shift will be wrong" >&2
 }
 
+# taken_by_the_living <marker> - a sweep that still runs has it.
+taken_by_the_living() {
+  case "$1" in *.active) return 1 ;; esac
+  kill -0 "${1##*.}" 2>/dev/null
+}
+
 close_one() {
   local m="$1"
   local started shift_id min state open n
@@ -62,7 +72,7 @@ close_one() {
   # same state file. The old session's marker just goes - the shift is not
   # over, so no open-task check, no counts, no closed heading.
   if [ -n "$state" ]; then
-    for other in "$DIR"/*.active; do
+    for other in "$DIR"/*.active "$DIR"/*.active.[0-9]*; do
       [ -f "$other" ] && [ "$other" != "$m" ] || continue
       # Only a marker opened LATER took the shift over; an older one is the dead
       # session's leftover and must not stop this close.
@@ -70,7 +80,7 @@ close_one() {
          && [ "$(grep '^STARTED=' "$other" | cut -d= -f2)" -gt "${started:-0}" ]; then
         guard_off "$state" "$shift_id"
         rm -f "$m"
-        echo "marker of $shift_id removed; the shift goes on under $(basename "$other" .active)"
+        echo "marker of $shift_id removed; the shift goes on under $(basename "${other%.active*}")"
         return 0
       fi
     done
@@ -152,15 +162,17 @@ set -- ${ARGS+"${ARGS[@]}"}
 
 if [ "${1:-}" = "--stale" ]; then
   n=0
-  for m in "$DIR"/*.active; do
-    [ -f "$m" ] || continue
-    started=$(grep '^STARTED=' "$m" | cut -d= -f2 || echo 0)
-    maxh=$(grep '^MAX_HOURS=' "$m" | cut -d= -f2 || echo 4)
+  for m in "$DIR"/*.active "$DIR"/*.active.[0-9]*; do
+    [ -f "$m" ] && ! taken_by_the_living "$m" || continue
+    started=$(grep '^STARTED=' "$m" 2>/dev/null | cut -d= -f2 || echo 0)
+    maxh=$(grep '^MAX_HOURS=' "$m" 2>/dev/null | cut -d= -f2 || echo 4)
     # A stale marker belongs to a session that is gone, so it is never held
     # back by an open task nobody can close any more: --stale closes as
     # --force does (the missing task-end lines get written, parked).
     if [ $(( NOW - started )) -gt $(( (maxh + 2) * 3600 )) ]; then
-      FORCE=1; STALE=1; close_one "$m"; n=$((n+1))
+      mine="${m%.active*}.active.$$"
+      mv "$m" "$mine" 2>/dev/null || continue
+      FORCE=1; STALE=1; close_one "$mine"; n=$((n+1))
     fi
   done
   echo "stale markers removed: $n"; exit 0
