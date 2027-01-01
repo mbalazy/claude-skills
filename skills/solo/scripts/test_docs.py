@@ -11,6 +11,7 @@ named without its folder, except a skill's own SKILL.md."""
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -208,7 +209,11 @@ LINE_BASE = "`DECIDED: base <branch>, <who>, <date>`"
 ORDER = "**Runtime and base**, in this order: the command's flag, else the tracker's line, else pm."
 SECOND_SHIFT = ("(that name is taken by an earlier shift of this session today: `...-<shift-id>-2.md`, then `-3`; "
                 "the report and details files follow the state file's name, the marker and every script still take the bare `<shift-id>`)")
+IN_THE_BASE = ("a dependency whose last outcome, in this or an earlier shift, was parked or red is never satisfied by its branch being in the base, "
+               "only by the override line. Any other one is in the base when the tip of its branch is an ancestor of `origin/<base>` AND "
+               "either its pm status is done, merged or pushed, or the tip is not the commit its branch was created at")
 RULES = [
+    (IN_THE_BASE, ["solo/prompts/task.md", "solo/prompts/queue-contract.md"]),
     (SECOND_SHIFT, ["solo/prompts/launch.md", "solo/prompts/session.md"]),
     (FIRST_SHIFT, ["solo/prompts/launch.md", "solo/prompts/session.md"]),
     (OPEN_SHIFT, ["solo/SKILL.md", "solo-prep/SKILL.md"]),
@@ -386,6 +391,31 @@ class Docs(unittest.TestCase):
         self.assertEqual(len(told), len(template))
         self.assertEqual(told[2:5], template[2:5])
         self.assertIn("for the reader only", task)
+
+    def test_a_branch_with_no_commit_of_its_own_is_not_landed(self):
+        """The two commands task.md gives, run on real branches."""
+        text = read(ROOT, "solo/prompts/task.md")
+        block = text[text.index("- **`depends_on` names tasks**"):]
+        shown = re.search(r"```\n(.*?)```", block, re.S).group(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, HOME=tmp, GIT_CONFIG_NOSYSTEM="1", **{f"GIT_{who}_{k}": "x@x" for who in ("AUTHOR", "COMMITTER") for k in ("NAME", "EMAIL")})
+            git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True, capture_output=True, env=env)
+            git("init", "-q", "-b", "main")
+            git("commit", "-q", "--allow-empty", "-m", "a")
+            git("update-ref", "refs/remotes/origin/main", "main")
+            git("switch", "-q", "-c", "fix/fresh")
+            git("switch", "-q", "-c", "fix/landed")
+            git("commit", "-q", "--allow-empty", "-m", "b")
+            git("update-ref", "refs/remotes/origin/main", "fix/landed")
+            git("update-ref", "refs/remotes/origin/fix/remote", "fix/landed")
+            git("switch", "-q", "-c", "fix/ahead")
+            git("commit", "-q", "--allow-empty", "-m", "c")
+            said = {}
+            for branch in ("fix/fresh", "fix/landed", "fix/ahead", "origin/fix/remote"):
+                r = subprocess.run(["bash", "-c", shown.replace("<dep-branch>", branch).replace("<base>", "main")], cwd=tmp, env=env, capture_output=True, text=True)
+                said[branch] = r.stdout.split("\n")[:-1]
+        self.assertEqual(said, {"fix/fresh": ["in origin/main"], "fix/landed": ["in origin/main", "had commits of its own"],
+                                "fix/ahead": ["had commits of its own"], "origin/fix/remote": ["in origin/main"]})
 
     def test_the_smaller_budget_holds(self):
         for rel in ("solo/prompts/task.md", "solo/scripts/README.md"):

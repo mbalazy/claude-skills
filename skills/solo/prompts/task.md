@@ -96,8 +96,17 @@ by what you worked on last:
   this task is not started (below). Satisfied = ANY of:
   - its `## Progress` line in the state file says `done` with a green gate
     in THIS shift;
-  - its branch is in the base, whatever its status in pm says: `git merge-base
-    --is-ancestor <tip of dep-branch, local or origin> origin/<base>`;
+  - its branch is in the base. The veto comes first: a dependency whose last
+    outcome, in this or an earlier shift, was parked or red is never satisfied
+    by its branch being in the base, only by the override line. Any other one
+    is in the base when the tip of its branch is an ancestor of `origin/<base>`
+    AND either its pm status is done, merged or pushed, or the tip is not the
+    commit its branch was created at. Each line prints what holds
+    (`<dep-branch>` = the local one, else `origin/<dep-branch>`):
+```
+git merge-base --is-ancestor <dep-branch> origin/<base> && echo "in origin/<base>"
+C=$(git reflog show --format=%H <dep-branch> | tail -1); [ -n "$C" ] && [ "$C" != "$(git rev-parse <dep-branch>)" ] && echo "had commits of its own"
+```
   - a dependency from an EARLIER shift: its branch (the task's `branch`
     field) exists - locally or on origin, either is a foundation - with
     commits beyond `origin/<base>`, and its last recorded outcome was
@@ -109,9 +118,9 @@ by what you worked on last:
     above: `depends_on override: <dep-id> counts as satisfied (user,
     YYYY-MM-DD)`, optionally ` - <reason>`. The user's decision is the
     proof; fork from the dependency's branch wherever it lives.
-  A dependency that is not in the base and whose last outcome was parked or red (brief `Stan:
-  częściowo` / `nie naprawione` / `nie zrobione`, or a `parked` task-end in
-  its Log) is NOT satisfied without the override line.
+  Parked or red = the brief's `Stan:` reads `częściowo` / `nie naprawione` /
+  `nie zrobione`, or the last task-end in its Log is `parked`: NOT satisfied
+  without the override line, in the base or not.
   The parent is the dependency's branch (`pm_get_task` -> `branch`):
   `git switch <dep-branch>` (or `origin/<dep-branch>` when only there),
   then `git switch -c <branch>`; with several dependencies, fork from the
