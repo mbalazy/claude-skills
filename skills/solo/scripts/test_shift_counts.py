@@ -569,6 +569,15 @@ class Scripts(Base):
         self.sh("shift-close.sh", ID_A)
         self.assertEqual(self.events()[-1]["state"], st)
 
+    def test_the_clock_reads_the_marker_the_open_wrote(self):
+        st = self.state("open 2020-01-02 10:00", log=[])
+        other = os.path.join(self.home, "elsewhere")
+        self.assertEqual(self.sh("shift-open.sh", "--project", "vega", "--shift", ID_A, "--state", st, "--source", "pm", "--budget", "77", SOLO_DIR=other).returncode, 0)
+        self.sh("note.sh", st, "task-start", "vega-1")
+        tick = self.sh("tick.sh", st, SOLO_DIR=other).stdout
+        self.assertIn("task vega-1: 0 min of 77", tick)
+        self.assertIn("run: 0 min of 240", tick)
+
     def test_events_say_nothing_in_the_state_file(self):
         st = self.state(f"open {DAY} 10:00")
         self.open_(st)
