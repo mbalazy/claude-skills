@@ -26,6 +26,12 @@ lines, reviewer spawns, brief updates, journal writes, shift-close). `--json`
 for the raw shape. No transcript found = say so; the state file and report
 still answer most of it.
 
+Then `python3 ~/.claude/skills/solo/scripts/runlog.py --show 10`: the shift's
+row says `incidents <found> journaled <written>`. Found above written = a
+malformed note, a failed write or no `solo` journal (`incidents.py
+<state-file>`, next to it, names which). 0 found in a shift with a parked or
+very long task = nobody noted anything, itself a finding.
+
 ## Step 2: Four questions, in this order
 
 1. **Cost** - per task and per shift; compare against the interactive
@@ -71,6 +77,20 @@ Propose only. Then, with the ack: apply the edits, and record the retro as
 ONE journal entry (`pm_journal_add` on `solo`, tag `review`) that
 `resolves` the shift's entries whose fixes actually landed - the journal is
 append-only, an open entry closes only through a later one.
+
+## Step 4: Close old entries
+
+An entry stays open until a later one resolves it, so fixed problems pile up.
+
+1. `python3 ~/.claude/skills/solo-retro/scripts/journals.py --list` (narrow it
+   with `--tag`, `--project`): the open entries of every project, with ids.
+2. Per candidate, the proof that the fix exists TODAY: the file and line of the
+   skill, or the test, that you opened just now. Never the entry's own words,
+   never memory. No proof = it stays open.
+3. With the user's ack, ONE closing entry per project (`resolves` works inside
+   one journal only): `pm_journal_add` on `solo`, tag `review`, `fix` = the
+   rule or script that now prevents it, with that file and line, `resolves` =
+   the ids. Without a `fix` the closing entry counts as open itself.
 
 ## Out of scope
 
