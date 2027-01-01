@@ -18,7 +18,8 @@ Read before the first `recorder.py open` of a run.
   other kinds.
 - Never type a time into a record: the script stamps it.
 - The run counts from the first `open` to its last event, whatever kind that
-  is. Everything its sessions did in between is in its numbers, other work too.
+  is. Everything its session did in between is in its numbers, other work too;
+  a session that took over is counted from its `--resume`.
   New work that has nothing to do with this run gets a run of its own.
 - `note`, `ledger` and `close` act on the run this session opened last. For an
   older one add `--run <run folder>`.

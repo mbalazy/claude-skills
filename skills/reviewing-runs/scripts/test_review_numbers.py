@@ -88,7 +88,7 @@ class Review(Helpers):
         self.assertEqual((r["end"] - T0, r["numbers"]["wall_min"], r["incidents"]["found"], r["last_message"]), (300, 5, None, "the end"))
         self.assertIn("open since its last event at ", r["state"])
         self.assertIn("State: open since its last event at ", self.text())
-        self.assertIn("never closed", self.text())
+        self.assertIn("Never closed", self.text())
         shutil.rmtree(os.path.join(self.home, ".claude"))
         r = self.review()
         self.assertIn("nothing: the transcripts are gone", r["numbers_from"])
@@ -117,7 +117,7 @@ class Review(Helpers):
         said = self.text()
         for part in ("State: open since its last event at ", "older than that", "includes idle time: 1 gap(s) over 6 h"):
             self.assertIn(part, said)
-        self.assertNotIn("never closed", said)
+        self.assertNotIn("ever closed", said)
         # an older row does not hold what came later
         shutil.rmtree(os.path.join(self.home, ".claude"))
         self.assertIn("Numbers from: the row of the close at ", self.text())
@@ -126,10 +126,63 @@ class Review(Helpers):
         self.recorded()
         self.write(os.path.join(self.folder, "run.json"), "{")
         r = self.review(ID_A)
-        self.assertEqual((set(r["numbers"].values()), r["rounds"], r["topic"], r["project"], r["sessions"]), ({None}, None, "a topic", "vega", [ID_A]))
-        self.assertIn("run.json does not say when the run was opened", r["numbers_from"])
+        # what an earlier close measured still holds
+        self.assertEqual((r["numbers"]["agents"], r["rounds"]["api"]["findings"], r["topic"], r["project"], r["sessions"]), (1, [2], "a topic", "vega", [ID_A]))
+        self.assertRegex(r["numbers_from"], r"^the row written at \S+ \S+; the window cannot be recomputed: run.json does not say when the run was opened$")
         self.assertEqual(r["promises"], ["the size"])
-        self.text(ID_A)
+        for more in (), ("dropin",):
+            [self.note(k, text="more") for k in more]
+            said = self.text(ID_A)
+            self.assertNotIn("ever closed", said)
+        self.assertIn("State: open since its last event at ", said)
+        os.remove(os.path.join(self.state, "runs.jsonl"))
+        self.note("round", "--piece", "api", "--n", "3")
+        r = self.review(ID_A)
+        self.assertEqual(set(r["numbers"].values()), {None})
+        self.assertEqual(r["numbers_from"], "nothing: run.json does not say when the run was opened")
+        said = self.text(ID_A)
+        self.assertIn("Never closed: ", said)
+        self.assertIn("at least 1 in 1 (reviewer names not read)", said)
+        self.assertNotIn("went to a second round", said)
+
+    def test_a_close_without_numbers_gives_the_reason(self):
+        self.open_()
+        self.ok("close")
+        self.assertRegex(self.review()["numbers_from"], "^the row of the close at .*, which has no numbers: a transcript of the run is not on disk$")
+
+    def test_the_review_closes_nothing_and_its_chat_is_no_report(self):
+        report = [LOADED, says(600, "the final report", end=True)]
+        chat = [human(5000, "how did it go?"), says(5001, "", ("r", "Skill", {"skill": "reviewing-runs"})), says(5010, "the review")]
+        self.transcript(report)
+        self.transcript(chat, sid=ID_B)
+        self.open_()
+        self.note("promise")
+        self.at(0, 300)
+        said = self.text()
+        self.assertIn("Never closed: no row, its incidents are not in the journal.", said)
+        self.assertRegex(said, rf"Only if the user asks for it: python3 \S+/recorder.py close --run {self.folder}\n")
+        before = self.events()
+        self.assertEqual(self.text("--last-message"), "the final report\n")
+        self.assertEqual((self.events(), self.rows()), (before, []))
+        for name, sid, records in (("another session", ID_B, report), ("the run's own session, later", ID_A, report + chat),
+                                   ("its own, after the skill by hand", ID_A, report + [human(5000, "<command-name>/reviewing-runs</command-name>"), says(5010, "the review")])):
+            with self.subTest(name):
+                self.transcript(records)
+                self.ok("close", "--run", self.folder, CLAUDE_CODE_SESSION_ID=sid)
+                self.at(*(0, 300, 5005, 5006, 5007)[:len(self.events())])
+                self.assertEqual(self.text("--last-message"), "the final report\n")
+
+    def test_the_report_of_a_run_that_was_taken_over(self):
+        self.transcript([LOADED, says(300, "one"), says(900, "chat of the first", end=True)])
+        self.transcript([says(100, "other work", tokens=500000), says(950, "closing"), says(990, "the report", end=True), human(1500, "x"), says(1510, "y")], sid=ID_B)
+        self.open_()
+        self.ok("open", self.folder, "--resume", CLAUDE_CODE_SESSION_ID=ID_B)
+        self.ok("close", CLAUDE_CODE_SESSION_ID=ID_B)
+        self.at(0, 400, 960)
+        r = self.review()
+        self.assertEqual((r["last_message"], r["numbers"]["main_weighted_k"]), ("the report", 1))
+        self.assertIn("sessions: 2; bbbbbbbb joined at ", self.text())
+        self.assertIn(", counted from there", self.text())
 
     def test_unknown_findings_are_not_none(self):
         self.transcript([LOADED, says(1000, "end", end=True)])
@@ -138,6 +191,8 @@ class Review(Helpers):
                 self.transcript([given(10 * n, "review"), says(10 * n + 5, text, end=True)], agent=f"reviewer-{piece}-r{n}")
         said = self.text(ID_A)
         self.assertIn("| api | 3 -> unknown | reviewer -> name |", said)
+        self.assertIn("unknown: the reviewer's text does not end with `FINDINGS: <n>`, and no round was noted", said)
+        self.assertIn("| reviewer-api-r2 | 0 | 1 | 0 | 0 | 0 | unknown |", said)
         self.assertIn("4 piece(s) reviewed, 3 went to a second round, 1 of those still had findings in the last one, unknown for 1.", said)
 
     def test_a_delivery_not_seen(self):

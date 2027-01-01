@@ -25,7 +25,8 @@ close   the run's numbers into one row of runs.jsonl, summary.md into the run
         older one for every reader, and journals nothing twice.
         The numbers cover the time from the first open to the last event of
         any kind, this close included. A note made later moves that end, and
-        the run is open again until the next close.
+        the run is open again until the next close. A session that took over is
+        counted from its first event here.
 show    the last runs as a table.
 
 note, ledger and close act on the run this session opened last; --run <folder>
@@ -79,6 +80,7 @@ PM_BUDGET_S = 60
 # Between two events of a run: nobody worked on it all that time.
 IDLE_S = 6 * 3600
 NO_WINDOW = "run.json does not say when the run was opened"
+NO_TRANSCRIPT = "a transcript of the run is not on disk"
 
 
 class Refused(Exception):
@@ -169,12 +171,18 @@ def openings():
                       lambda r: is_epoch(r["epoch"]) and isinstance(r["session"], str) and isinstance(r["run"], str))[0]
 
 
+def every_row():
+    return read_lines(os.path.join(home(), "runs.jsonl"), lambda r: isinstance(r["run"], str) and is_epoch(r["closed"]))[0]
+
+
 def rows():
-    """The newest row of every run, oldest first."""
+    """The row of every run's newest close, oldest first. Of two closes at once the
+    older may write its row last."""
     last = {}
-    for r in read_lines(os.path.join(home(), "runs.jsonl"), lambda r: isinstance(r["run"], str) and is_epoch(r["closed"]))[0]:
-        last.pop(r["run"], None)
-        last[r["run"]] = r
+    for r in every_row():
+        if r["run"] not in last or r["closed"] >= last[r["run"]]["closed"]:
+            last.pop(r["run"], None)
+            last[r["run"]] = r
     return list(last.values())
 
 
@@ -219,10 +227,30 @@ def window_of(meta, events):
     return meta["opened"], max([meta["opened"]] + [e["epoch"] for e in events])
 
 
-def standing(events):
-    if events and events[-1]["kind"] == "close":
-        return "closed"
-    return "open since its last event" + (f" at {clock(events[-1]['epoch'])}" if events else "")
+def standing(run, events):
+    if not events or events[-1]["kind"] != "close":
+        return "open since its last event" + (f" at {clock(events[-1]['epoch'])}" if events else "")
+    # the event is written before the work of the close, the row at its end
+    done = any(r["run"] == run and r.get("close") == events[-1]["id"] for r in every_row())
+    return "closed" if done else "closed without a row: that close is still at work or was cut off, and another one writes it"
+
+
+def members(meta, events):
+    """[(session, counted from)]: the one that opened the run from the opening,
+    one that joined later from its first event here. None = nothing says when."""
+    times = {}
+    for e in events + [o for o in openings() if o["run"] == meta["run"]]:
+        times[e["session"]] = min(e["epoch"], times.get(e["session"], e["epoch"]))
+    return [(s, times.get(s) if n else meta["opened"]) for n, s in enumerate(meta["sessions"])]
+
+
+def joined(meta, events):
+    """What is counted of a run that more than one session wrote to, said next to the numbers, or None."""
+    others = [f"{s[:8]} joined at {clock(since)}, counted from there" if since else
+              f"{s[:8]} joined at ?, its earlier activity inside the window is counted" for s, since in members(meta, events)[1:]]
+    guests = [s for s in dict.fromkeys(e["session"] for e in events) if s and s not in meta["sessions"]]
+    others += [f"{s[:8]} wrote here without joining, not counted" for s in guests]
+    return "; ".join([f"sessions: {len(meta['sessions']) + len(guests)}", *others]) if others else None
 
 
 def idle_time(meta, events):
@@ -417,7 +445,7 @@ def ledger(folder, events, bad):
     meta = meta_of(folder, events)
     about = ", ".join(f"{k} {meta[k]}" for k in ("project", "task") if meta[k])
     out = [f"# Run: {meta['topic']}" + (f" ({about})" if about else ""),
-           f"{folder} - opened {clock(meta['opened']) if meta['opened'] else '?'}, {len(events)} events, {len(meta['sessions'])} session(s); {standing(events)}"]
+           f"{folder} - opened {clock(meta['opened']) if meta['opened'] else '?'}, {len(events)} events, {len(meta['sessions'])} session(s); {standing(meta['run'], events)}"]
     if bad:
         out.append(f"{len(bad)} malformed line(s) of events.jsonl skipped: {', '.join(map(str, bad[:10]))}")
 
@@ -459,13 +487,26 @@ def attempt(what, otherwise, do, *args):
         return otherwise
 
 
-def transcript_numbers(sessions, window):
-    # Here and not at the top: a solo skill that is missing or broken must not stop a note.
-    import run_numbers
-    found = run_numbers.collect(sessions, *window)
-    if found is None:
-        print("numbers from the transcripts: unknown, a transcript of the run is not on disk")
-    return found
+def transcript_numbers(meta, events):
+    """(numbers, None) or (None, why they are unknown)"""
+    window = window_of(meta, events)
+    if not window:
+        return None, NO_WINDOW
+    try:
+        # Here and not at the top: a solo skill that is missing or broken must not stop a note.
+        import run_numbers
+        found = run_numbers.collect([(s, since or window[0]) for s, since in members(meta, events)], *window)
+    except Exception as e:
+        return None, f"not computed: {type(e).__name__}: {e}"
+    return found, None if found else NO_TRANSCRIPT
+
+
+def rounds_told(rounds, names_read):
+    """The count of rounds on one line."""
+    if rounds is None:
+        return "?"
+    n = f"{sum(len(p['findings']) for p in rounds.values())} in {len(rounds)}"
+    return n if names_read else f"at least {n} (reviewer names not read)"
 
 
 def rounds_of(events, numbers):
@@ -579,27 +620,42 @@ FROM_TRANSCRIPTS = (
     "user_messages", "user_messages_agent_running", "returns", "returns_then_own_command")
 
 
-def make_row(meta, events, numbers, closed, window):
-    got = numbers or {}
-    return {**meta, "closed": closed, **{k: got.get(k) for k in FROM_TRANSCRIPTS},
-            "wall_min": round((window[1] - window[0]) / 60) if window else None, "window_unknown": None if window else NO_WINDOW,
-            "idle_time": idle_time(meta, events),
+def make_row(meta, events, numbers, unknown, closing):
+    got, window = numbers or {}, window_of(meta, events)
+    return {**meta, "closed": closing["epoch"], "close": closing["id"], **{k: got.get(k) for k in FROM_TRANSCRIPTS},
+            "wall_min": round((window[1] - window[0]) / 60) if window else None, "numbers_unknown": unknown,
+            "idle_time": idle_time(meta, events), "joined": joined(meta, events),
             "late_reminders": len(got["late_reminders"]) if numbers else None,
             "reports_sent_back": len(got["sent_back"]) if numbers else None,
             "rounds": rounds_of(events, numbers),
             "recorded": {k: sum(e["kind"] == k for e in events) for k in KINDS}}
 
 
+def found_by(agent):
+    return agent["findings"] if agent["findings"] is not None else "unknown" if agent["reviewer"] else ""
+
+
+def remarks(row):
+    """What belongs next to the numbers wherever they are shown."""
+    return [x for x in (row.get("numbers_unknown") and f"numbers unknown: {row['numbers_unknown']}", row.get("idle_time"), row.get("joined")) if x]
+
+
+def no_wait(key, row):
+    """A median of nothing: the messages are known, and none of them waited."""
+    return key.startswith("busy_wait") and row.get(key) is None and row.get("messages_to_busy") is not None
+
+
 def summary(row, numbers, entries, state):
     show_ = lambda v: "unknown" if v is None else json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else str(v)
     out = [f"# {row['topic']}: the run in numbers", "", f"Closed {datetime.fromtimestamp(row['closed']):%Y-%m-%d %H:%M}. "
-           "Tokens are weighted (input 1, cache write 1.25, cache read 0.1, output 5), in thousands." + (f" The time {row['idle_time']}." if row["idle_time"] else ""),
-           "", "| | |", "|---|---|"]
-    out += [f"| {k} | {show_(v)} |" for k, v in row.items() if k not in ("closed", "topic", "idle_time")]
+           "Tokens are weighted (input 1, cache write 1.25, cache read 0.1, output 5), in thousands.",
+           *(f"- {r}" for r in remarks(row)), "", "| | |", "|---|---|"]
+    out += [f"| {k} | {'none' if no_wait(k, row) else show_(v)} |" for k, v in {**row, "rounds": rounds_told(row["rounds"], numbers)
+            + (f": {show_(row['rounds'])}" if row["rounds"] else "")}.items() if k not in ("closed", "close", "topic", "numbers_unknown", "idle_time", "joined")]
     if numbers:
         out += ["", "## Agents", "", "| agent | weighted k | calls | running min | compactions | peak context k | findings |", "|---|---|---|---|---|---|---|"]
         out += [f"| {a['name']} | {a['weighted_k']} | {a['calls']} | {a['running_min']} | {a['compactions']} | {a['peak_ctx_k']} | "
-                f"{'' if a['findings'] is None else a['findings']} |" for a in numbers["agent_list"]]
+                f"{found_by(a)} |" for a in numbers["agent_list"]]
         out += ["", "## Messages whose delivery was not seen", "",
                 *([f"- {clock(m['ts'])} to {m['to']}" + (", working then" if m["busy"] else "") for m in numbers["not_seen"]] or ["none"])]
         out += ["", "## Late reminders", "", f"The close journals none of these: {REMINDER_NOTE}", "",
@@ -612,18 +668,19 @@ def cmd_close(a, extra):
     if extra:
         raise Refused(f"does not take {' '.join(extra)[:80]!r}")
     folder, events, bad = find_run(a.run, a.session)
-    closed = int(time.time())
+    closing = {"id": secrets.token_hex(4), "epoch": int(time.time()), "kind": "close", "session": a.session or ""}
+    if not a.dry_run:
+        # Before the slow part: a note made meanwhile stands after the close, and
+        # the run is open again instead of closed with a note that is in no row.
+        attempt("the close event", None, append, os.path.join(folder, "events.jsonl"), closing)
+        events, bad = read_events(folder)
+    upto = next((i for i, e in enumerate(events) if e["id"] == closing["id"]), len(events))
+    events = events[:upto] + [closing]
     meta = meta_of(folder, events)
-    closing = {"id": secrets.token_hex(4), "epoch": closed, "kind": "close", "session": a.session or ""}
-    events = events + [closing]
-    window, numbers = window_of(meta, events), None
-    if window:
-        numbers = attempt("numbers from the transcripts", None, transcript_numbers, meta["sessions"], window)
-    else:
-        print(f"numbers of the run: unknown, {NO_WINDOW}")
-    row = make_row(meta, events, numbers, closed, window)
-    if row["idle_time"]:
-        print(f"numbers of the run: {row['idle_time']}")
+    numbers, unknown = transcript_numbers(meta, events)
+    row = make_row(meta, events, numbers, unknown, closing)
+    for remark in remarks(row):
+        print(remark if remark.startswith("numbers") else f"numbers of the run: {remark}")
     entries = attempt("incidents", [], incidents, meta, events, numbers)
     name, project = attempt("the journal's name", (None, None), journal_of, a)
     written = attempt("the journal", None, write_journal, name, project, entries, meta["project"], a.dry_run)
@@ -635,7 +692,6 @@ def cmd_close(a, extra):
         return 0
     append(os.path.join(home(), "runs.jsonl"), row)
     print(f"run recorded in {os.path.join(home(), 'runs.jsonl')}")
-    attempt("the close event", None, append, os.path.join(folder, "events.jsonl"), closing)
 
     def write_summary():
         write_whole(os.path.join(folder, "summary.md"), summary(row, numbers, entries, ledger(folder, events, bad)))
@@ -649,18 +705,16 @@ def cmd_close(a, extra):
 def state_of(row):
     if not holds_run(row["run"]):
         return "closed, run folder gone"
-    return standing(read_events(row["run"])[0])
+    return standing(row["run"], read_events(row["run"])[0])
 
 
 def line_of(row):
     v = lambda k: "?" if row.get(k) is None else row[k]
-    rounds = row.get("rounds")
-    found = [p["findings"] for p in (rounds or {}).values()]
     return [datetime.fromtimestamp(row["closed"]).strftime("%Y-%m-%d %H:%M"), str(v("project"))[:18] or "-", str(v("topic")).replace("|", "/")[:30],
-            f"{v('wall_min')}/{v('agent_running_min')}", f"{v('agents')} ({v('reviewers')})", "?" if rounds is None else f"{sum(map(len, found))} in {len(found)}",
+            f"{v('wall_min')}/{v('agent_running_min')}", f"{v('agents')} ({v('reviewers')})", rounds_told(row.get("rounds"), not row.get("numbers_unknown")),
             f"{v('main_weighted_k')}+{v('agents_weighted_k')}", f"{v('compactions_main')}+{v('compactions_agents')}",
             f"{v('messages')} ({v('messages_to_busy')})", f"{v('user_messages')} ({v('user_messages_agent_running')})", str(v("reports_sent_back")),
-            f"{v('incidents_found')}/{v('incidents_written')}", state_of(row) + (f"; {row['idle_time'].split(';')[0]}" if row.get("idle_time") else "")]
+            f"{v('incidents_found')}/{v('incidents_written')}", "; ".join([state_of(row), *remarks({**row, "idle_time": (row.get("idle_time") or "").split(";")[0]})])]
 
 
 HEAD = ["closed", "project", "topic", "min wall/agents", "agents (rev.)", "rounds in pieces", "weighted k", "compactions",

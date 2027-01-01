@@ -23,8 +23,8 @@ import argparse
 import json
 import os
 import re
+import shlex
 import sys
-import time
 from datetime import datetime
 
 # realpath: the skill is installed as a link, its sibling is found in the repo.
@@ -35,6 +35,7 @@ import shift_counts
 
 ALWAYS = float("inf")
 GONE = "unknown: the run folder is gone"
+FOLDER_GONE = "closed, run folder gone"
 
 
 def every_transcript():
@@ -81,19 +82,28 @@ def last_time(session):
     return max((ts for path in shift_counts.transcripts(session) for _, ts, _, _ in shift_counts.records([(path, "coordinator", 0, ALWAYS)])), default=None)
 
 
-def final_report(run, session, after):
-    """The last text of the turn the run's last event was in. It comes after that
-    event, so no number holds it; the user's next message or the session's next
-    run ends it."""
-    ends = [o["epoch"] for o in recorder.openings() if o["session"] == session and o["run"] != run and o["epoch"] > after]
-    places = []
-    for path in shift_counts.transcripts(session):
-        for r, ts, _, _ in shift_counts.records([(path, "coordinator", after + 1, ALWAYS)], lambda line: '"human"' in line):
-            if r.get("type") == "user" and (r.get("origin") or {}).get("kind") == "human" and not r.get("isMeta"):
-                ends.append(ts)
-                break
-        places.append((path, "coordinator", 0, min(ends, default=ALWAYS)))
-    return run_numbers.read_main(places)["last_text"]
+def final_report(found):
+    """The last text a session of the run wrote up to the end of the window, or in
+    the turn of its own last event: the report comes after the close, so no number
+    holds it. A session that only wrote here is no session of the run, and what
+    follows the load of reviewing-runs or the opening of another run is not its work."""
+    own = [e for e in found["events"] if e["session"] in found["meta"]["sessions"]]
+    texts = []
+    for session in found["meta"]["sessions"]:
+        mine = [e["epoch"] for e in own if e["session"] == session]
+        noted = max([e["epoch"] for e in own if e["session"] == session and e["kind"] != "close"] or [found["window"][0]])
+        ends = [o["epoch"] for o in recorder.openings() if o["session"] == session and o["run"] != found["folder"] and o["epoch"] > noted]
+        for path in shift_counts.transcripts(session):
+            turn_over, last = not own or own[-1]["session"] != session, None
+            for r, ts, _, _ in shift_counts.records([(path, "coordinator", found["window"][0], min(ends, default=ALWAYS))]):
+                human = r.get("type") == "user" and (r.get("origin") or {}).get("kind") == "human" and not r.get("isMeta")
+                turn_over = turn_over or human and ts > mine[-1] + 1
+                if ts > found["window"][1] + 1 and turn_over or ts > noted and run_numbers.loads_skill(r, "reviewing-runs"):
+                    break
+                if r.get("type") == "assistant" and run_numbers.text_of(r).strip():
+                    last = (ts, run_numbers.text_of(r).strip())
+            texts += [last] if last else []
+    return max(texts)[1] if texts else None
 
 
 def recorded(folder):
@@ -146,11 +156,13 @@ def find(target, project):
 
 def review(found):
     """Everything the review reads, as one dict. None = unknown, "not recorded" = nobody could have noted it."""
-    window, sessions = found["window"], found["meta"]["sessions"]
-    numbers = run_numbers.collect(sessions, *window) if window else None
-    # Without the window not even the row of an earlier close says what the run was.
-    events, row = found["events"], None if found["lost"] else found["row"]
-    source = "transcripts" if numbers else f"nothing: {found['lost']}" if found["lost"] else f"the row of the close at {clock(row['closed'])}" if row else "nothing: the transcripts are gone and the run was never closed"
+    window, sessions, events, row = found["window"], found["meta"]["sessions"], found["events"], found["row"]
+    since = recorder.members(found["meta"], events) if events is not None else [(s, None) for s in sessions]
+    numbers = run_numbers.collect([(s, start or window[0]) for s, start in since], *window) if window else None
+    empty = f", which has no numbers: {row['numbers_unknown']}" if row and row.get("numbers_unknown") else ""
+    source = "transcripts" if numbers else (
+        f"the row written at {clock(row['closed'])}{empty}; the window cannot be recomputed: {found['lost']}" if row and found["lost"] else
+        f"nothing: {found['lost']}" if found["lost"] else f"the row of the close at {clock(row['closed'])}{empty}" if row else "nothing: the transcripts are gone and the run was never closed")
     got = {k: (numbers or row or {}).get(k) for k in recorder.FROM_TRANSCRIPTS}
     lists = numbers or {}
     out = {"mode": found["mode"], "folder": found["folder"], "topic": found["meta"]["topic"], "project": found["meta"]["project"],
@@ -165,12 +177,14 @@ def review(found):
         return out
     out["late_reminders"], out["not_seen"] = lists.get("late_reminders"), lists.get("not_seen")
     out["rounds"] = recorder.rounds_of(events or [], numbers) if numbers or not row and events else (row or {}).get("rounds")
+    out["rounds_told"] = recorder.rounds_told(out["rounds"], numbers or row and not row.get("numbers_unknown"))
     out["reviewers_without_round"] = lists.get("reviewers_without_round")
     if events and numbers:
-        out["last_message"] = final_report(found["folder"], events[-1]["session"] or sessions[-1], window[1])
-    out["idle_time"] = recorder.idle_time(found["meta"], events) if events and window else (row or {}).get("idle_time")
+        out["last_message"] = final_report(found)
+    for k, remark in (("idle_time", recorder.idle_time), ("joined", recorder.joined)):
+        out[k] = remark(found["meta"], events) if events and window else (row or {}).get(k)
     if events is None:
-        out["state"] = "closed, run folder gone" if row else None
+        out["state"] = FOLDER_GONE if row else None
         gone = GONE if found["mode"] == "recorded" else "not recorded"
         out.update(dict.fromkeys(("recorded", "dropins", "promises", "incidents"), gone))
         if row:
@@ -179,7 +193,7 @@ def review(found):
         return out
     done = {e["key"]: e["epoch"] for e in events if e["kind"] == "dropin-done"}
     out.update(
-        state=recorder.standing(events), never_closed=not row, malformed_events=found["malformed"],
+        state=recorder.standing(found["folder"], events), never_closed=not row, malformed_events=found["malformed"],
         recorded={k: sum(e["kind"] == k for e in events) for k in recorder.KINDS},
         dropins=[{"id": e["id"], "at": e["epoch"], "text": recorder.words(e),
                   "minutes_to_done": round((done[e["id"]] - e["epoch"]) / 60) if e["id"] in done else None} for e in events if e["kind"] == "dropin"],
@@ -205,28 +219,33 @@ def show(r):
     title = {"recorded": "orchestrated run, recorded", "unrecorded": "orchestrated run, not recorded", "session": "plain session"}[r["mode"]]
     out = [f"# {r['topic'] or ', '.join(s[:8] for s in r['sessions'])}: {title}", "",
            f"{clock(r['start'])} to {clock(r['end'])}; session(s) {', '.join(r['sessions'])}" + (f"; folder {r['folder']}" if r["folder"] else ""),
-           f"Numbers from: {r['numbers_from']}. Tokens are weighted, in thousands." + (f" The time {r['idle_time']}." if r.get("idle_time") else "")]
+           f"Numbers from: {r['numbers_from']}. Tokens are weighted, in thousands.",
+           *(f"The numbers: {x}." for x in recorder.remarks(r))]
     if r.get("state"):
-        out.append(f"State: {r['state']}." + ("" if r["state"].startswith("closed") else
-                   " The run was never closed: it has no row and its incidents are in no journal." if r["never_closed"] else
-                   " The row of its last close and its journal entries are older than that."))
+        out.append(f"State: {r['state']}.")
+        if r["state"] not in ("closed", FOLDER_GONE):
+            out.append(("Never closed: no row, its incidents are not in the journal." if r["never_closed"] else
+                        "The row of its last close and its journal entries are older than that.")
+                       + f" Only if the user asks for it: python3 {shlex.quote(os.path.realpath(recorder.__file__))} close --run {shlex.quote(r['folder'])}")
     if r["folder"] and r["promises"] == GONE:
         out.append("The run folder is gone: of what was noted only the counts in the row are left.")
     if r.get("malformed_events"):
         out.append(f"{r['malformed_events']} malformed line(s) of events.jsonl skipped.")
     hidden = ("returns", "returns_then_own_command") if r["mode"] == "session" else ()
-    out += ["", *table(("number", "value"), [(k, known(v)) for k, v in r["numbers"].items() if k not in hidden])]
+    out += ["", *table(("number", "value"), [(k, "none" if recorder.no_wait(k, r["numbers"]) else known(v)) for k, v in r["numbers"].items() if k not in hidden])]
     if r["mode"] != "session":
         out += ["", "## Review rounds", ""]
         rounds = r["rounds"]
         if rounds is None:
-            out.append("not known: no round was noted and no transcript could be read")
+            out.append("not known: no round was noted, and the reviewers' names were not read")
         elif not rounds:
             out.append("none seen")
         else:
             out += table(("piece", "findings per round", "from"), [(p, " -> ".join(str(known(n)) for n in v["findings"]), " -> ".join(v["from"])) for p, v in rounds.items()])
+            if any(None in v["findings"] for v in rounds.values()):
+                out += ["", "unknown: the reviewer's text does not end with `FINDINGS: <n>`, and no round was noted"]
             last = [v["findings"][-1] for v in rounds.values() if len(v["findings"]) > 1]
-            out += ["", f"{len(rounds)} piece(s) reviewed, {len(last)} went to a second round, {sum(bool(n) for n in last)} of those still had findings in the last one, unknown for {last.count(None)}."]
+            out += ["", f"{r['rounds_told']}: rounds in pieces." if r["rounds_told"].startswith("at least") else f"{len(rounds)} piece(s) reviewed, {len(last)} went to a second round, {sum(bool(n) for n in last)} of those still had findings in the last one, unknown for {last.count(None)}."]
         if r["reviewers_without_round"]:
             out.append(f"Reviewers whose name gives no round, not in the table: {', '.join(r['reviewers_without_round'])}")
         again = [a for a in r["agents"] or [] if re.search(r"-v\d+(?:-|$)", a["name"])]
@@ -250,7 +269,7 @@ def show(r):
     if r["agents"]:
         out += ["", "## Agents, the most expensive first", "", *table(
             ("agent", "weighted k", "calls", "running min", "compactions", "peak context k", "findings"),
-            [(a["name"], a["weighted_k"], a["calls"], a["running_min"], a["compactions"], a["peak_ctx_k"], "" if a["findings"] is None else a["findings"])
+            [(a["name"], a["weighted_k"], a["calls"], a["running_min"], a["compactions"], a["peak_ctx_k"], recorder.found_by(a))
              for a in sorted(r["agents"], key=lambda a: -a["weighted_k"])])]
     return "\n".join(out)
 

@@ -156,6 +156,11 @@ class Docs(unittest.TestCase):
         found = self.broken("orchestrating/SKILL.md", "## The run ledger", "x" * 9000 + "\n## The run ledger")
         self.assertEqual({f.split(":")[0] for f in found}, {"size", "cut"})
 
+    def test_a_review_is_told_to_close_nothing(self):
+        for rel in files(ROOT):
+            if rel.startswith("reviewing-runs"):
+                self.assertNotIn("recorder.py close --run", read(ROOT, rel))
+
     @unittest.skipUnless(shutil.which("pm"), "pm is not installed")
     def test_the_journal_calls_of_a_review_work_as_written(self):
         shown = JOURNAL_CALL.findall(read(ROOT, "reviewing-runs/modes/orchestrated.md"))

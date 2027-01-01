@@ -5,12 +5,15 @@ recorder.py takes the row of a run from here at its close, reviewing-runs'
 review_numbers.py the longer view. Both pass the run's sessions and its one
 window, the last event included. Transcripts are found, cut to the window and
 counted by solo's shift_counts.py, weighted by its runlog.py; only what solo
-has no use for is parsed here: turns of an agent, messages and their delivery, review rounds, the user's messages.
+has no use for is parsed here: turns of an agent, messages and their delivery,
+review rounds, the user's messages.
 
 How the approximate numbers are made:
   a turn of an agent   from the record that starts it to the assistant record
                        that ends it (stop_reason end_turn). Cut off before that:
-                       to its last record, never to the message that resumes it
+                       to its last record, never to the message that resumes
+                       it. A tool call without a result when the window ends is
+                       work going on: to the end of the window
   a busy agent         a turn was running when the message was sent: it is
                        delivered when that turn ends. One whose delivery is in
                        no transcript (the agent never returned) has no wait
@@ -22,8 +25,7 @@ How the approximate numbers are made:
                        for an agent that missed the message. Two messages that
                        waited for the same turn to end are no reminder. New
                        work sent at such a moment looks the same and is counted
-  findings             the reviewer's last `FINDINGS: <n>`; without one the
-                       highest item of a numbered list that starts at 1
+  findings             the reviewer's last text that ends with `FINDINGS: <n>`
 """
 import json
 import os
@@ -43,7 +45,6 @@ REACTION_S = 300
 # The same text typed again this soon is a message sent twice or edited in place.
 RESENT_S = 120
 REVIEWER = re.compile(r"reviewer-(?:(.+)-)?r(\d+)$")
-NO_FINDINGS = re.compile(r"^\W*No (?:defects|findings)\b[^\n.:]{0,30}\bfound\W*$", re.M)
 
 
 def text_of(record):
@@ -63,20 +64,20 @@ def squeezed(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
-def sources(sessions, start, last):
+def sources(members, last):
     """shift_counts' places for the run, None when a transcript is missing."""
     # Events have whole seconds, and the end of a place is outside it.
-    found = [shift_counts.Stretch(session, start, last + 1, None, False) for session in sessions]
+    found = [shift_counts.Stretch(session, start, last + 1, None, False) for session, start in members]
     return shift_counts.sources(shift_counts.Window(found, "events", 0))
 
 
-def loads_skill(record):
-    """Whether this record is the moment the session took the orchestrating skill."""
-    if any(c.get("name") == "Skill" and str((c.get("input") or {}).get("skill", "")).split(":")[-1] == SKILL for c in tool_calls(record)):
+def loads_skill(record, skill=SKILL):
+    """Whether this record is the moment the session took the skill."""
+    if any(c.get("name") == "Skill" and str((c.get("input") or {}).get("skill", "")).split(":")[-1] == skill for c in tool_calls(record)):
         return True
     text = text_of(record) if record.get("type") == "user" else ""
-    return bool(re.search(rf"<command-name>/?{SKILL}</command-name>", text)
-                or re.match(rf"\s*Base directory for this skill: \S*/{SKILL}\s", text))
+    return bool(re.search(rf"<command-name>/?{skill}</command-name>", text)
+                or re.match(rf"\s*Base directory for this skill: \S*/{skill}\s", text))
 
 
 def resumes(record):
@@ -87,18 +88,10 @@ def resumes(record):
 
 
 def findings(said):
-    """Number of findings in a reviewer's texts, oldest first; None when it cannot be read."""
-    whole = "\n".join(said)
-    stated = re.findall(r"^\W*FINDINGS:\W*(\d+)", whole, re.M)
-    if stated:
-        return int(stated[-1])
-    if NO_FINDINGS.search(whole):
-        return 0
-    items = {int(n) for n in re.findall(r"^\s{0,3}(?:#+\s*)?(?:\*\*)?(\d{1,2})[.)]\s", whole, re.M)}
-    n = 0
-    while n + 1 in items:
-        n += 1
-    return n or None
+    """The number the newest text of a reviewer that ends with `FINDINGS: <n>` gives, else
+    None. Never counted from a list: a reviewer numbers what it read, too."""
+    ends = (re.fullmatch(r"\W*FINDINGS:\W*(\d+)\W*", text.rstrip().rpartition("\n")[2]) for text in reversed(said))
+    return next((int(m.group(1)) for m in ends if m), None)
 
 
 def read_agents(places):
@@ -120,7 +113,7 @@ def read_agents(places):
             meta = {}
         kind = meta.get("customAgentType") or meta.get("agentType") or "unknown"
         name = meta.get("name")
-        turns, start, last, said, received, ended = [], None, None, [], [], None
+        turns, start, last, said, received, ended, waiting = [], None, None, [], [], None, set()
         for r, ts in records:
             # One message is a record per content block, each with the stop reason.
             if r["type"] == "assistant" and ended and (r.get("message") or {}).get("id") == ended:
@@ -130,18 +123,21 @@ def read_agents(places):
             text = squeezed(text_of(r)) if r["type"] == "user" else ""
             if start is not None and text and resumes(r):
                 turns.append((start, last, False))
-                start = None
+                start, waiting = None, set()
             start, last = ts if start is None else start, ts
             if r["type"] == "user":
+                content = (r.get("message") or {}).get("content")
+                waiting -= {b.get("tool_use_id") for b in content if isinstance(b, dict)} if isinstance(content, list) else set()
                 if text:
                     received.append((ts, text, set()))
                 continue
+            waiting |= {c.get("id") for c in tool_calls(r)}
             said += [text_of(r)] + [str((c.get("input") or {}).get("message", "")) for c in tool_calls(r) if c.get("name") == "SendMessage"]
             if (r.get("message") or {}).get("stop_reason") == "end_turn":
                 turns.append((start, ts, True))
-                start, ended = None, (r.get("message") or {}).get("id")
+                start, ended, waiting = None, (r.get("message") or {}).get("id"), set()
         if start is not None:
-            turns.append((start, last, False))
+            turns.append((start, max(last, own[0][3] - 1) if waiting else last, False))
         out.append({"name": name or f"({kind})", "id": os.path.basename(path)[len("agent-"):-len(".jsonl")], "path": path,
                     "role": re.split(r"[-\d]", name)[0] or name if name else kind,
                     "reviewer": (name or "").startswith("reviewer") or kind == "diff-reviewer",
@@ -237,10 +233,10 @@ def union_s(spans):
     return total
 
 
-def collect(sessions, start, last):
-    """All of it, or None when a transcript of the run is not on disk: an unknown
+def collect(members, start, last):
+    """`members` is [(session, counted from)]. All of it, or None when a transcript of the run is not on disk: an unknown
     number must never read as zero. Times are epochs, tokens thousands."""
-    places = sources(sessions, start, last)
+    places = sources(members, last)
     if places is None:
         return None
     agents, main = read_agents(places), read_main(places)

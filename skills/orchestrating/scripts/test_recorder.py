@@ -34,6 +34,9 @@ if os.environ.get("FAKE_PM") == "refuses":
 if not os.path.exists(os.path.join(folder, "declares-" + name)):
     sys.exit("Error: no journals declared for this project - add a `journals:` list to project.yaml:")
 if verb == "add":
+    if os.environ.get("FAKE_PM") == "someone notes":
+        import subprocess
+        subprocess.run([sys.executable, os.environ["RECORDER"], "note", "promise", "--run", os.environ["RUN"]], input="later", text=True, check=True)
     e = {"tags": []}
     for a in rest:
         k, v = a[2:].split("=", 1)
@@ -75,6 +78,10 @@ def says(s, text="", *tools, end=False, mid=None, tokens=0):
 
 def send(s, to, text, key):
     return says(s, "", (key, "SendMessage", {"to": to, "message": text}))
+
+
+def result(s, key, text="ok"):
+    return user(s, [{"type": "tool_result", "tool_use_id": key, "content": text}])
 
 
 def given(s, text):
@@ -577,9 +584,27 @@ class Close(Base):
                 self.assertIn("run.json does not say when the run was opened", self.ok("close"))
                 r = self.rows()[-1]
                 self.assertEqual({r[k] for k in recorder.FROM_TRANSCRIPTS + ("opened", "late_reminders", "reports_sent_back", "rounds", "incidents_found")}, {None})
-                self.assertIn("run.json does not say", r["window_unknown"])
+                self.assertIn("run.json does not say", r["numbers_unknown"])
+                for said in (self.ok("show"), self.read(os.path.join(self.folder, "summary.md"))):
+                    self.assertIn("numbers unknown: run.json does not say when the run was opened", said)
                 self.assertEqual((r["topic"], r["project"], r["recorded"]["inline"]), ("a topic", "vega", 1))
                 self.assertLessEqual({ID_A, ID_B}, set(r["sessions"]))
+
+    def test_sessions_of_which_little_is_known(self):
+        self.run_with(says(50, "", tokens=4000))
+        self.ok("note", "promise", "--run", self.folder, text="p", CLAUDE_CODE_SESSION_ID=ID_B)
+        self.transcript([says(60, "z", tokens=3000)], sid=ID_B)
+        self.ok("close")
+        r = self.rows()[-1]
+        self.assertEqual((r["main_weighted_k"], r["joined"]), (5, "sessions: 2; bbbbbbbb wrote here without joining, not counted"))
+        # only run.json names it: nothing says when it joined
+        path = os.path.join(self.folder, "run.json")
+        self.write(path, json.dumps(dict(json.loads(self.read(path)), sessions=[ID_A, "c" * 36])))
+        self.transcript([says(60, "z", tokens=3000)], sid="c" * 36)
+        self.ok("close")
+        r = self.rows()[-1]
+        self.assertEqual(r["main_weighted_k"], 8)
+        self.assertIn("cccccccc joined at ?, its earlier activity inside the window is counted", r["joined"])
 
     def test_a_lost_open_line_costs_nothing(self):
         self.run_with(says(50, "", tokens=4000))
@@ -589,7 +614,10 @@ class Close(Base):
         self.write(path, "\n".join(line[:40] for line in self.read(path).splitlines()) + "\n")
         self.ok("close")
         [r] = self.rows()
-        self.assertEqual((r["main_weighted_k"], r["sessions"], r["malformed_events"], r["window_unknown"], r["opened"]), (8, [ID_A, ID_B], 2, None, T0))
+        self.assertEqual((r["main_weighted_k"], r["sessions"], r["malformed_events"], r["numbers_unknown"], r["opened"]), (5, [ID_A, ID_B], 2, None, T0))
+        # the registry says when the second one joined
+        self.assertRegex(r["joined"], "bbbbbbbb joined at [^?]*, counted from there$")
+
 
     def test_without_a_transcript(self):
         self.open_()
@@ -601,8 +629,53 @@ class Close(Base):
         for k in ("agents", "main_weighted_k", "messages", "reports_sent_back", "incidents_found", "rounds"):
             self.assertIsNone(r[k], k)
         self.assertIn("| ? (?) | ? | ?+? |", self.ok("show"))
+        for said in (self.ok("show"), self.read(os.path.join(self.folder, "summary.md"))):
+            self.assertIn("numbers unknown: a transcript of the run is not on disk", said)
         self.assertEqual((r["wall_min"], r["recorded"]["inline"], r["incidents_written"]), (0, 1, 1))
         self.assertIn("?", self.ok("show"))
+
+    def test_rounds_whose_reviewers_could_not_be_read(self):
+        self.open_()
+        self.note("round", "--piece", "api", "--n", "3")
+        self.note("round", "--piece", "api", "--n", "1")
+        self.ok("close")
+        for said in (self.ok("show"), self.read(os.path.join(self.folder, "summary.md"))):
+            self.assertIn("at least 2 in 1 (reviewer names not read)", said)
+
+    def test_no_wait_is_not_unknown(self):
+        self.run_with()
+        self.ok("close")
+        self.assertIn("| busy_wait_max_min | none |", self.read(os.path.join(self.folder, "summary.md")))
+
+    def test_a_note_while_the_close_works(self):
+        self.run_with()
+        self.declare()
+        self.note("inline", text="a typo")
+        self.ok("close", FAKE_PM="someone notes", RECORDER=RECORDER, RUN=self.folder)
+        self.assertEqual([e["kind"] for e in self.events()], ["open", "inline", "close", "promise"])
+        self.assertEqual(self.rows()[-1]["recorded"]["promise"], 0)
+        for command in ("show", "ledger"):
+            self.assertIn("open since its last event at ", self.ok(command))
+        self.ok("close")
+        self.assertEqual(self.rows()[-1]["recorded"]["promise"], 1)
+        self.assertNotIn("open since", self.ok("show"))
+
+    def test_a_close_that_was_cut_off(self):
+        self.run_with()
+        self.ok("close")
+        rows = os.path.join(self.state, "runs.jsonl")
+        first = self.read(rows)
+        self.ok("close")
+        self.write(rows, first)
+        for command in ("show", "ledger"):
+            self.assertIn("closed without a row", self.ok(command))
+        self.ok("close")
+        self.assertNotIn("without a row", self.ok("show"))
+
+    def test_the_newest_row_is_the_newest_close(self):
+        row = {"run": "/x", "topic": "t"}
+        self.write(os.path.join(self.state, "runs.jsonl"), "".join(json.dumps(dict(row, closed=c, n=n)) + "\n" for c, n in ((5, 1), (9, 2), (7, 3), (9, 4))))
+        self.assertEqual([r["n"] for r in recorder.rows()], [4])
 
     def test_no_journal_no_pm_and_a_pm_that_fails(self):
         self.run_with()
@@ -627,7 +700,7 @@ class Close(Base):
             self.write(os.path.join(alone, name), self.read(os.path.join(HERE, name)))
         r = subprocess.run([sys.executable, os.path.join(alone, "recorder.py"), "close"], capture_output=True, text=True, env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("numbers from the transcripts: not computed: ModuleNotFoundError", r.stdout)
+        self.assertIn("numbers unknown: not computed: ModuleNotFoundError", r.stdout)
         self.assertIsNone(self.rows()[0]["agents"])
         os.remove(os.path.join(self.folder, "summary.md"))
         os.mkdir(os.path.join(self.folder, "summary.md"))
@@ -679,19 +752,25 @@ class Close(Base):
         self.write(path, "".join(json.dumps(e) + "\n" for e in events))
         # one window for both sessions: what either did before the opening is outside
         self.transcript([says(-5, "x", tokens=50000), says(0, "x", tokens=1000)])
-        self.transcript([says(-5, "x", tokens=70000), says(1001, "y", tokens=2000)], sid=ID_B)
-        self.ok("close", CLAUDE_CODE_SESSION_ID=ID_B)
+        # nor is what the second one did, itself or through an agent, before it joined
+        self.transcript([says(-5, "x", tokens=70000), human(400, "something else"), says(500, "x", tokens=500000), says(1001, "y", tokens=2000)], sid=ID_B)
+        self.transcript([says(600, "x", tokens=40000)], sid=ID_B, agent="scout-x")
+        self.assertIn(said := "sessions: 2; bbbbbbbb joined at ", self.ok("close", CLAUDE_CODE_SESSION_ID=ID_B))
         [r] = self.rows()
+        self.assertEqual((r["user_messages"], r["agents"]), (0, 1))
+        self.assertRegex(r["joined"], r"^sessions: 2; bbbbbbbb joined at \d\d-\d\d \d\d:\d\d, counted from there$")
+        self.assertIn(said, self.read(os.path.join(self.folder, "summary.md")))
+        self.assertIn(said, self.ok("show"))
         self.assertEqual((r["main_weighted_k"], r["agents_weighted_k"], r["sessions"]), (3, 3, [ID_A, ID_B]))
 
 
 class Messages(Base):
     """run_numbers.py on the messages of a run."""
 
-    def numbers(self, main, agent):
+    def numbers(self, main, agent, end=10000):
         self.transcript(main)
         self.transcript(agent, agent="builder-api")
-        return run_numbers.collect([ID_A], T0, T0 + 10000)
+        return run_numbers.collect([(ID_A, T0)], T0, T0 + end)
 
     def test_a_reminder_to_a_busy_agent(self):
         n = self.numbers(
@@ -717,6 +796,17 @@ class Messages(Base):
             n = self.numbers([], [given(0, "build"), says(60, "", ("t", "Bash", {})), inside, says(1200, "done", end=True)])
             self.assertEqual(n["agent_running_min"], 20)
 
+    def test_a_call_without_a_result_at_the_end_is_running(self):
+        main = [send(400, "builder-api", "and the logo", "s1"), human(410, "well?")]
+        agent = [given(0, "build"), says(100, "", ("a", "Read", {})), result(110, "a"), says(150, "", ("t", "Bash", {}), ("u", "Bash", {})), result(160, "u"),
+                 result(600, "t"), says(700, "built", end=True), given(701, "and the logo")]
+        n = self.numbers(main, agent, end=420)
+        self.assertEqual((n["agent_running_min"], n["messages_to_busy"], n["user_messages_agent_running"], n["returns"]), (7, 1, 1, 0))
+        self.assertEqual(n["not_seen"], [{"ts": T0 + 400, "to": "builder-api", "busy": True}])
+        # with every result in, silence at the end is not work
+        n = self.numbers(main, [*agent[:5], result(170, "t")], end=420)
+        self.assertEqual((n["agent_running_min"], n["messages_to_busy"]), (3, 0))
+
     def test_a_message_that_waited_for_an_idle_agent(self):
         n = self.numbers([send(600, "builder-api", "fix it", "s1")], [given(0, "build"), says(500, "built", end=True), given(660, "fix it")])
         self.assertEqual((n["messages_to_busy"], n["busy_wait_max_min"]), (0, None))
@@ -724,7 +814,8 @@ class Messages(Base):
     def test_a_message_nobody_was_seen_to_read(self):
         late = send(700, "builder-api", "and the logo", "s2")
         for name, agent, busy in (("still at work", [given(501, "fix it"), says(800, "", ("t", "Bash", {}))], 2),
-                                  ("silent since", [given(501, "fix it"), says(600, "", ("t", "Bash", {}))], 1),
+                                  ("in a long call", [given(501, "fix it"), says(600, "", ("t", "Bash", {}))], 2),
+                                  ("silent since", [given(501, "fix it"), says(600, "", ("t", "Bash", {})), result(610, "t")], 1),
                                   ("idle since", [given(501, "fix it"), says(600, "fixed", end=True)], 1)):
             with self.subTest(name):
                 n = self.numbers([send(100, "builder-api", "fix it", "s1"), late], [given(0, "build"), says(500, "built", end=True), *agent])
@@ -783,8 +874,9 @@ class Messages(Base):
         self.assertEqual((n["user_messages"], n["user_messages_agent_running"]), (3, 1))
 
     def test_findings_of_a_reviewer(self):
-        for said, count in ((["1. a\n2. b"], 2), (["1. a", "FINDINGS: 0"], 0), (["FINDINGS: 2", "**FINDINGS: 5**"], 5), (["No defects or AC gaps found."], 0),
-                            (["**No defects found:** criteria 2.\n1. a\n2. b"], 2), (["looks good"], None), (["2. b\n3. c"], None)):
+        for said, count in ((["1. a\n2. b\nFINDINGS: 7\n"], 7), (["1. a", "FINDINGS: 0"], 0), (["FINDINGS: 2", "**FINDINGS: 5**"], 5), (["FINDINGS: 3", "the file is there"], 3),
+                            (["1. a\n2. b"], None), (["What I read: 1. the diff\n2. the callers\nAll fine."], None), (["No defects or AC gaps found."], None),
+                            (["I end with\nFINDINGS: 4\nas you asked"], None), (["FINDINGS: some 3"], None), ([], None)):
             with self.subTest(said):
                 self.assertEqual(run_numbers.findings(said), count)
 

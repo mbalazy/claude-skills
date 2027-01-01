@@ -6,16 +6,20 @@ against: read it before the questions.
 
 ## Before the questions
 
-- "open since its last event" in the output: the session did not run
-  `recorder.py close` after it. That is the first finding; the numbers reach to
-  that event. With the user's ack run
-  `python3 <orchestrating>/scripts/recorder.py close --run <run folder>`. The
-  close is an event too and moves the end of the run to now, so do it only
-  when the session did nothing else since.
+- "open since its last event" in the output: the session did not close the run
+  after it. That is the first finding; the numbers reach to that event. Never
+  close it yourself, not as a fix and not as a proposal: a close is an event of
+  the run and moves its end to now. The output carries the command for a user
+  who asks for it.
+- "joined at": more than one session held the run. A later one is counted from
+  the moment the line names.
 - "includes idle time": the run has gaps over 6 hours, or was closed more than
   once. Say it next to every time and token number you quote.
-- "run.json does not say when the run was opened": the record is damaged and
-  nobody knows how long the run was. Report the notes, and no number.
+- "run.json does not say when the run was opened": the record is damaged. With
+  a row of an earlier close, quote its numbers and say when it was written;
+  without one report the notes, and no number.
+- "at least <n>": only noted rounds are known, the reviewers' names were not
+  read. Draw no conclusion from a round that is missing there.
 - "not recorded": the run is from before the recorder, or the session skipped
   it. The questions below are then answered from transcript numbers alone, and
   each says which half is missing.
