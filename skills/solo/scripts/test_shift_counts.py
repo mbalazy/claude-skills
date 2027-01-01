@@ -518,6 +518,22 @@ class Scripts(Base):
                 self.assertEqual(self.open_(self.state(f"open {DAY} 10:00", name=ID_A + "-2")).returncode, 0)
                 self.sh("shift-close.sh", ID_A)
 
+    def test_a_closed_heading_is_enough(self):
+        ended = ["10:00 task-start vega-1 epoch=1", "11:00 task-end vega-1 done ok"]
+        for name, events in (("closed before there were events", ()), ("the events say it goes on", (("armed", "10:00", {}),)),
+                             ("the sweep ended it, a hand closed it", (("armed", "10:00", {}), ("off", "20:00", {"how": "stale"})))):
+            with self.subTest(name):
+                self.write(os.path.join(self.solo, "events.jsonl"), "")
+                st = self.state(CLOSED, log=ended)
+                for ev, clock, more in events:
+                    self.event(ev, clock, st, **more)
+                files = lambda: {str(p): p.read_bytes() for p in Path(self.home).rglob("*") if p.is_file()}
+                before = files()
+                r = self.open_(st, ID_B, "--source", "pm")
+                self.assertEqual((r.returncode, files()), (1, before))
+                self.assertIn("belongs to a closed shift: a new shift takes a new file name", r.stderr)
+        self.assertEqual(self.open_(self.state(f"open {DAY} 10:00 (was closed by hand)", log=ended), ID_B).returncode, 0)
+
     def stale(self, state, sid=ID_A, started=1, suffix=""):
         return self.write(os.path.join(self.solo, f"{sid}.active{suffix}"), f"SHIFT_ID={sid}\nSTATE_FILE={state}\nMAX_HOURS=4\nSTARTED={started}\n")
 

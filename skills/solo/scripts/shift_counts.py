@@ -185,13 +185,18 @@ def log_start(text):
 
 def opening(state_path):
     """What arming this state file now is: "first"; a "resume", the events know it;
-    "closed", its shift is over; or "late", the shift was under way before its first event."""
+    "closed", its shift is over; or "late", the shift was under way before its first event.
+    A heading that says closed is enough: shifts from before the events have only that."""
     state = os.path.realpath(state_path)
+    text = read_text(state) if os.path.isfile(state) else ""
+    heading = re.search(r"(?m)^## Status:[ \t]*(\w*)", text)
+    if heading and heading.group(1) == "closed":
+        return "closed"
     found = stretches(state)
     if found:
         # Not the last event: the marker a resume left behind may be closed while the shift goes on.
         return "closed" if found[-1].ended in CLOSES else "resume"
-    return "late" if os.path.isfile(state) and log_start(read_text(state)) else "first"
+    return "late" if log_start(text) else "first"
 
 
 def read_text(path):
