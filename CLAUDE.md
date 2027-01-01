@@ -25,6 +25,8 @@ those sessions the main source of leaks.
   (`~/.config/claude-skills/denylist.txt`), so this file and the script never contain them.
   When it reports a hit, fix the text; never commit with `--no-verify`. A FICTIONAL value
   that looks real (a fake udid in a test) goes into `.leak-allow`.
+- Every push runs the same check through `.githooks/pre-push` on each new commit, its message
+  and every line it added (test: `scripts/test-pre-push.sh`).
 
 ## Testing the tooling on the user's Mac
 

@@ -1,0 +1,71 @@
+#!/bin/sh
+# Audit what a push is about to publish in this PUBLIC repo: every commit the remote does not
+# have yet, its message and each line it adds. The history, not the final tree: a value removed
+# by a later commit is published all the same. Installed by install.sh (core.hooksPath = .githooks).
+#
+# usage (git calls it so): pre-push <remote> <url>, one line per pushed ref on stdin:
+#   <local ref> <local sha> <remote ref> <remote sha>; an all-zero sha = a deleted or a new ref
+set -uf
+exec >&2
+ROOT=$(git rev-parse --show-toplevel) || exit 1
+
+TIPS=""; KNOWN=""
+while read -r _ new _ old; do
+  case "$new" in *[!0]*) TIPS="$TIPS $new" ;; *) continue ;; esac
+  # A commit the remote has and this clone has not cannot be named in a range.
+  case "$old" in *[!0]*) git cat-file -e "$old^{commit}" 2>/dev/null && KNOWN="$KNOWN $old" ;; esac
+done
+[ -n "$TIPS" ] || exit 0
+# No space in front: gitleaks would pass an empty argument to git.
+RANGE="${TIPS# } --not${1:+ --remotes=$1}$KNOWN"
+
+refuse() {
+  echo "pre-push: nothing was pushed: $1. The range: git log -p $RANGE"
+  exit 1
+}
+
+COUNT=$(git rev-list --count $RANGE) || refuse "the commits could not be listed"
+if [ "$COUNT" = 0 ]; then echo "pre-push: no new commits to audit"; exit 0; fi
+
+TMP=$(mktemp -d) || refuse "no temp folder"
+trap 'rm -rf "$TMP"' EXIT
+
+# -c: what a merge adds that none of its parents has, which a plain log leaves out.
+# The message is indented, so no line of it can pass for a header of the diff.
+git -c core.quotePath=false -c log.showRoot=true log -p -c -U0 --no-color --no-ext-diff --no-textconv \
+  --src-prefix=a/ --dst-prefix=b/ --format='commit %h%n%w(0,1,1)%B' $RANGE > "$TMP/log" || refuse "the commits could not be read"
+
+# The diff marks go: with its "+" a decorator reads as an e-mail address. In a merge there is one
+# mark per parent. Where each line stands is kept apart, for the report.
+perl -ne '
+  BEGIN { open W, ">", "$ARGV[0]/where" or die; open T, ">", "$ARGV[0]/text" or die; shift }
+  sub out { print W "$_[0]\n"; print T "$_[1]\n" }
+  chomp;
+  if (/^commit (\S+)$/) { ($c, $n, $m) = ($1, 0, 0) }
+  elsif (/^diff /) { ($f, $n) = ("", 0) }
+  elsif (!$n && /^\+\+\+ "?(?:b\/)?(.*?)"?\t?$/) { $f = $1 }
+  elsif (/^(@@+) .*?\+(\d+)(?:,\d+)? @@/) { ($n, $at) = (length($1) - 1, $2) }
+  elsif ($n) {
+    my $marks = substr($_, 0, $n);
+    next if $marks =~ /[-\\]/;
+    # .leak-allow is where values that only look real are listed; the pre-commit check skips it too
+    out("$c $f:$at", substr($_, $n)) if $marks eq "+" x $n && $f ne ".leak-allow";
+    $at++;
+  }
+  elsif (/^ (.*)$/) { $m++; out("$c message:$m", $1) }
+  END { close W or die; close T or die }
+' "$TMP" "$TMP/log" || refuse "the commits could not be read"
+
+BAD=""
+"$ROOT/scripts/check-leaks.sh" --stdin < "$TMP/text" > "$TMP/hits" || BAD="check-leaks.sh did not pass"
+perl -pe 'BEGIN { open W, "<", shift or die; @w = <W>; chomp @w } s/^stdin:(\d+):/$w[$1 - 1]:/' "$TMP/where" "$TMP/hits"
+
+if command -v gitleaks >/dev/null 2>&1; then
+  # It exits 0 when its own git log failed and it read nothing; only its log says so.
+  if ! gitleaks git --no-banner --no-color --redact -v --log-opts="$RANGE" "$ROOT" > "$TMP/gitleaks" 2>&1 \
+    || grep -q ' ERR ' "$TMP/gitleaks"; then
+    cat "$TMP/gitleaks"; BAD="${BAD:+$BAD, }gitleaks found a secret or could not read the range"
+  fi
+fi
+[ -z "$BAD" ] || refuse "$BAD"
+echo "pre-push: $COUNT new commit(s) audited, clean"
