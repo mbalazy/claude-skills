@@ -51,6 +51,14 @@ def attempt(what, otherwise, do, *args):
         return otherwise
 
 
+def log_entries(text):
+    """(word, rest, line) of each Log line: what it is about stands right after
+    the stamp, and a note may quote any of these words further on."""
+    for line in section(text, "Log"):
+        m = re.match(r"- \d{4}-\d{2}-\d{2} \d{2}:\d{2} (\S+) ?(.*)", line)
+        yield (m.group(1), m.group(2), line) if m else ("", "", line)
+
+
 def from_state(state):
     with open(state, encoding="utf-8", errors="replace") as f:
         text = f.read()
@@ -68,8 +76,9 @@ def from_state(state):
             final[parts[0]] = {"id": parts[0], "outcome": outcome, "min": mins}
     tasks = list(final.values())
     log = section(text, "Log")
-    workers = [l for l in log if re.search(r"\d\d:\d\d worker ", l)] or section(text, "Workers")
-    resumes = [l for l in log if " resume: " in l]
+    entries = list(log_entries(text))
+    workers = [l for word, _, l in entries if word == "worker"] or section(text, "Workers")
+    ended = lambda how: sum(word == "task-end" and how in rest.split() for word, rest, _ in entries)
     return {
         "project": first("project"), "repo": first("repo"),
         "runtime": first("runtime"), "mode": (field("mode").split() or [""])[0], "window": field("window"),
@@ -80,10 +89,10 @@ def from_state(state):
         "untouched": sum(t["outcome"] == "untouched" for t in tasks),
         "workers_started": len(workers),
         "shape": "launch" if "workers: subagents" in head else "session",
-        "resumes": len(resumes) or sum("resumed" in w for w in workers),
-        "worker_lost": sum("task-end" in l and "WORKER-LOST" in l for l in log),
-        "review_missing": sum("task-end" in l and "REVIEW-MISSING" in l for l in log),
-        "user_stop": sum("task-end" in l and "USER-STOP" in l for l in log),
+        "resumes": sum(word == "resume:" for word, _, _ in entries) or sum("resumed" in w for w in workers),
+        "worker_lost": ended("WORKER-LOST"),
+        "review_missing": ended("REVIEW-MISSING"),
+        "user_stop": ended("USER-STOP"),
         "recoveries": sum("recover" in l.lower() for l in section(text, "Decisions")),
         "first_log": log[0][2:18] if log else "", "last_log": log[-1][2:18] if log else "",
     }

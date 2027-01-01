@@ -82,8 +82,9 @@ For each task in the queue:
 3. **Per-task budget: 120 minutes** (or the marker's `BUDGET`, set at
    Step 0 for a queue of one) from `note.sh <state> task-start <id>`;
    `tick.sh <state>` at the top of every step says where you are. Over
-   budget: commit what is green, write the brief honestly (`Stan:
-   częściowo` / `nie naprawione`, why, next step), park the task, move on.
+   budget: note it (kind `budget`, form: `prompts/task.md` step 1), commit what
+   is green, write the brief honestly (`Stan: częściowo` / `nie naprawione`,
+   why, next step), park the task, move on.
    A parked task is a result, a task that ate the night is not. **The
    budget is never extended from inside the loop** - not for a queue of
    one, not for "almost there": a run that reasons its way past a tick is

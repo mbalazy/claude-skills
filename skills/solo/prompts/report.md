@@ -47,7 +47,9 @@ found for you. So here, before the report:
    and line: note the incident again in the right format; the bad line stays
    and keeps being reported.
 2. An incident you know of that is not in the list (a lost worker, a budget
-   overrun, a hang): note it now, in the form below, with `shift` as the task
+   overrun, a hang): note it now, typed exactly as below (no interpreter in
+   front, nothing indented: only in that form does the guard take the text as
+   data), with `shift` as the task
    id when it belongs to none (kinds: `prompts/task.md` step 1). Events
    only: cost and time per task belong in report section 4. Rig incidents go
    to the rig journal (`prompts/runtime.md`), never here.

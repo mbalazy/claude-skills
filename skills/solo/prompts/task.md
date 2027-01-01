@@ -37,8 +37,8 @@ header, step 11 does not apply, and after step 10 you take the next id.
    `scripts/note.sh <state-file> task-start <id>` - the budget (120 min, or
    the marker's `BUDGET` for a queue of one) counts from here, and
    `scripts/tick.sh <state-file>` at the top of steps 4, 5, 6 and 7 tells
-   you where you stand (exit 1 = over budget: go to step 8 as parked, then
-   9-11; no exceptions, the budget was decided when the shift opened).
+   you where you stand (exit 1 = over budget: note it, kind `budget`, form below,
+   then step 8 as parked and 9-11; no exceptions, the shift's opening decided it).
 4. Scope check. Something outside the repo that the task does not provide
    (credentials, a device, another team's API) parks it now (step 9, `Stan:
    nie naprawione`, the missing thing named). A PRODUCT decision the AC does
@@ -59,14 +59,14 @@ header, step 11 does not apply, and after step 10 you take the next id.
   nothing - when the section or the task id is not there.
 - **This session's Bash tool is zsh, not your fish shell.** `set X`, `and`,
   `or`, `string ...` fail here. Write POSIX: `VAR=value`, `&&`, `||`, `$(...)`.
-- **An incident is noted the moment it happens, or it is lost**, in the form
-  below: one line per field, `EOF` at the left margin; a note that does not fit
-  is refused whole. Kinds: `hang` (a command hung or hit its timeout),
-  `false-pass` (a reading you took as evidence and later refuted), `bad-call`
-  (a decision you reversed), `compaction` (a step redone or skipped after one),
-  `budget` (`tick.sh` says over: what ate the time), `denied` (the permission
-  mode refused a call), `stall`. The close finds the guard's blocks itself. A
-  rig that lied goes to the rig journal (`prompts/runtime.md`).
+- **An incident is noted the moment it happens, or it is lost**, typed exactly
+  as below, no interpreter in front and nothing indented: only in that form does
+  the guard take the text as data. Kinds: `hang` (a command hung or hit its
+  timeout), `false-pass` (a reading you took as evidence and later refuted),
+  `bad-call` (a decision you reversed), `compaction` (a step redone or skipped
+  after one), `budget` (`tick.sh` says over: what ate the time), `denied` (the
+  permission mode refused a call), `stall`. The close finds the guard's blocks
+  itself. A rig that lied goes to the rig journal (`prompts/runtime.md`).
 ```
 scripts/note.sh <state> incident <id> <kind> <minutes lost> <<'EOF'
 symptom: the app didn't start, `npm run dev` printed nothing

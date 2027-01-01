@@ -33,8 +33,10 @@ open_tasks() {
   local state="$1"
   [ -f "$state" ] || return 0
   awk '
-    /^- .* task-start [^ ]+/ { for (i=1;i<=NF;i++) if ($i=="task-start") { started[$(i+1)]=1; order[++n]=$(i+1) } }
-    /^- .* task-end [^ ]+/   { for (i=1;i<=NF;i++) if ($i=="task-end")   { delete started[$(i+1)] } }
+    # right after the stamp: a note may quote either word
+    !/^- [0-9-]+ [0-9:]+ task-(start|end) [^ ]/ { next }
+    $4=="task-start" { started[$5]=1; order[++n]=$5 }
+    $4=="task-end"   { delete started[$5] }
     END { for (i=1;i<=n;i++) if (order[i] in started) { print order[i]; delete started[order[i]] } }
   ' "$state"
 }
@@ -80,8 +82,11 @@ close_one() {
       if [ "$FORCE" = "1" ]; then
         while IFS= read -r id; do
           [ -n "$id" ] || continue
-          "$SCRIPT_DIR/note.sh" "$state" task-end "$id" parked "$why" >/dev/null
-          echo "task-end written for open task: $id (parked, $why)"
+          if "$SCRIPT_DIR/note.sh" "$state" task-end "$id" parked "$why" >/dev/null; then
+            echo "task-end written for open task: $id (parked, $why)"
+          else
+            echo "WARNING: no task-end written for open task: $id" >&2
+          fi
         done <<< "$open"
       else
         while IFS= read -r id; do

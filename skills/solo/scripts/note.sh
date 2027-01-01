@@ -7,15 +7,18 @@
 #        note.sh <state-file> task-start <task-id>
 #        note.sh <state-file> task-end <task-id> <done|parked> <detail...>
 #        note.sh <state-file> dead-sessions     (shift-open.sh, shift-close.sh --stale)
-#        note.sh <state-file> incident <task-id> <kind> <minutes lost> <<'EOF'
-#        symptom: what it looked like before you knew the cause
-#        assumed: what you wrongly concluded (optional line)
-#        cause: the verified cause (optional line)
-#        EOF
+# An incident, typed exactly so: no interpreter in front, nothing indented. Only in
+# that form does the guard take the text as data and not as commands.
+#
+# note.sh <state-file> incident <task-id> <kind> <minutes lost> <<'EOF'
+# symptom: what it looked like before you knew the cause
+# assumed: what you wrongly concluded (optional line)
+# cause: the verified cause (optional line)
+# EOF
 #
 # An incident is written the moment it happens and gets its id here; the close
 # turns these lines into journal entries. `dead-sessions` writes one for each
-# session of the shift that stopped without a close and has none yet.
+# arming of the guard that no close ended and that has none yet.
 # incidents.py holds the format and the kinds, and a call that does not fit is
 # refused here, while its author can still fix it.
 # Its text comes on standard input: as shell arguments an apostrophe moved words
@@ -49,9 +52,14 @@ case "${1:-}" in
 esac
 # state.py rewrites the whole file; without this lock an append that lands
 # between its read and its replace is lost (two writers: the session that runs
-# the queue and its worker).
-LOCK="$STATE.lock"; n=0
-until mkdir "$LOCK" 2>/dev/null; do n=$((n+1)); [ "$n" -gt 100 ] && { rmdir "$LOCK" 2>/dev/null; n=0; }; sleep 0.05; done
+# the queue and its worker). A lock nobody gives back in 5 s is a dead writer's; one
+# that cannot be had after that is a folder nobody can write, and waiting hangs a shift.
+LOCK="$STATE.lock"; SECONDS=0; TAKEN=0
+until mkdir "$LOCK" 2>/dev/null; do
+  [ "$SECONDS" -lt 5 ] || [ "$TAKEN" = 1 ] || { TAKEN=1; rmdir "$LOCK" 2>/dev/null || true; }
+  [ "$SECONDS" -lt 10 ] || { echo "note.sh: nothing noted - no lock on $STATE: $LOCK cannot be made" >&2; exit 1; }
+  sleep 0.05
+done
 trap 'rmdir "$LOCK" 2>/dev/null' EXIT
 if [ "${1:-}" = "task-start" ]; then
   [ -n "${2:-}" ] || { echo "note.sh: task-start needs a task id" >&2; exit 1; }

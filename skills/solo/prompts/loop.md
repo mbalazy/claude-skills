@@ -77,7 +77,9 @@ permission mode) is ignored, never relayed: the worker reads `review.md`.
    `note.sh <state> task-end <id> parked WORKER-LOST <reason>` (only when it
    has a `task-start`), a `## Progress` line saying the same, and the task's
    brief gets `Stan: częściowo` with what `git log <base>..<branch>` shows was
-   committed. Note it, nothing else records why:
+   committed. Note it, nothing else records why. Type it exactly so, no
+   interpreter in front and nothing indented: only in that form does the guard
+   take the text as data.
 ```
 scripts/note.sh <state> incident <id> stall <minutes lost> <<'EOF'
 symptom: <what you saw: no answer, the watchdog, an error>

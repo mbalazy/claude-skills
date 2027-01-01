@@ -5,14 +5,14 @@ usage: incidents.py <state-file>            print what the close would journal
        incidents.py <state-file> --write    journal it (the close does this through runlog.py)
        incidents.py --format <task-id> <kind> <minutes> < one line per field
                                                          the Log line of one incident (for note.sh)
-       incidents.py --dead-sessions <state-file>     the same for each session of the shift that died (for note.sh)
+       incidents.py --dead-sessions <state-file>     the same for each arming of the guard no close ended (for note.sh)
 
 An incident is one of two things, each with a key it is born with:
   noted         a Log line of note.sh, written when it happened by whoever was
-                there; the key is the id in the line. Of a dead session nobody
-                can tell, so shift-open.sh (a resume) and the --stale sweep have
-                it noted, with the epoch of its arming as the id: whoever comes
-                second writes the same id.
+                there; the key is the id in the line. A dead session cannot, so
+                shift-open.sh and the --stale sweep have the arming no close
+                ended noted, with its epoch as the id: whoever comes second
+                writes the same id.
   guard-block   a call the guard refused, found in the transcripts inside the
                 shift's window; the key is the id of that call.
 Nothing is concluded from what the state file says in prose. What nobody noted
@@ -20,8 +20,9 @@ is not journaled.
 
 One journal entry per incident: symptom, false_conclusion, cause, cost_min, the
 kind as its tag, session = the shift's id, fix empty (an open entry). The symptom
-ends with [<first 8 characters of the shift's id>:<key>], and an incident is
-journaled when an entry ends with its mark. Texts and times are never compared.
+ends with [<shift>:<key>], and an incident is journaled when an entry ends with
+its mark. <shift> is the state file's name with the session id cut to 8
+characters: one session can run several shifts. Texts and times are never compared.
 
 A line that says "incident" and does not parse is printed with its file and
 line and counted as found. A project that declares no `solo` journal gets one
@@ -56,7 +57,8 @@ GUARD_BLOCK = "guard-block"
 FORGE_GROUPS = {"pr", "mr", "issue", "release", "repo", "run", "workflow", "secret", "variable", "label", "gist"}
 NOTE = re.compile(r"- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) incident ([0-9a-f]{8}) (\S+) (\S+) (\d+) min (\{.*\})$")
 FIELD = re.compile(r"\s*[-*]?\s*(symptom|assumed|cause)\s*:(.*)$", re.I)
-FORM = """Nothing was noted. The form (one line per field, EOF at the left margin with nothing after it):
+MAX_MINUTES = 100000
+FORM = """Nothing was noted. Type it exactly so (no interpreter in front, nothing indented, nothing after EOF):
 note.sh <state-file> incident <task-id> <kind> <minutes lost> <<'EOF'
 symptom: what it looked like before you knew the cause
 assumed: what you wrongly concluded (no such thing: leave the line out)
@@ -99,6 +101,11 @@ def log_text(key, task, kind, minutes, fields):
     return f"incident {key} {task} {kind} {minutes} min {json.dumps(fields, ensure_ascii=False)}"
 
 
+def minutes_ok(text):
+    """More than any shift can lose is a typing mistake, and pm refuses a number it cannot store at every close."""
+    return bool(re.fullmatch(r"0*[0-9]{1,6}", text, re.A)) and int(text) <= MAX_MINUTES
+
+
 def format_note(argv, text):
     if len(argv) != 3:
         return None, "takes <task-id> <kind> <minutes>; the text comes on standard input, never as an argument"
@@ -107,8 +114,8 @@ def format_note(argv, text):
         return None, "a call the guard refused is taken from the transcript at the close - do not note it"
     if kind not in KINDS:
         return None, f"unknown kind '{kind}' - one of: {', '.join(KINDS)}"
-    if not re.fullmatch(r"[0-9]+", minutes):
-        return None, f"minutes lost must be a whole number, got '{minutes}'"
+    if not minutes_ok(minutes):
+        return None, f"minutes lost must be a whole number from 0 to {MAX_MINUTES}, got '{minutes[:40]}'"
     if not re.fullmatch(r"\S+", task):
         return None, f"'{task}' is not a task id"
     fields, why = read_fields(text)
@@ -118,13 +125,16 @@ def format_note(argv, text):
 
 
 def dead_sessions(state_path):
-    """The Log text for each dead session that has no incident there yet."""
+    """The Log text for each arming of the guard no close ended and the Log has no
+    incident of. It says what the events show: whether the session died, they do not."""
     with open(state_path, encoding="utf-8", errors="replace") as f:
         have = {e["key"] for e in noted(f.read(), state_path)[0]}
-    dead = {f"{s.start:08x}": s for s in shift_counts.stretches(state_path) if s.ended in ("armed", "stale")}
-    return [log_text(key, "shift", "stall", 0, {"symptom": "the session that armed the guard at "
-                     f"{datetime.fromtimestamp(s.start):%Y-%m-%d %H:%M:%S} stopped without closing the shift"})
-            for key, s in dead.items() if key not in have]
+    known = {"armed": "armed again with no close in between: the session stopped, or shift-open.sh was run again",
+             "stale": "taken off by the --stale sweep with no close before: the session stopped, or the shift ran past its hours"}
+    left = {f"{s.start:08x}": s for s in shift_counts.stretches(state_path) if s.ended in known}
+    return [log_text(key, "shift", "stall", 0, {"symptom": "the guard armed at "
+                     f"{datetime.fromtimestamp(s.start):%Y-%m-%d %H:%M:%S} was {known[s.ended]}"})
+            for key, s in left.items() if key not in have]
 
 
 def entry(key, at, task, kind, what, cost=0, false="", cause=""):
@@ -144,6 +154,7 @@ def noted(text, path):
         except ValueError:
             note, said = None, {}
         why = ("not the format note.sh writes" if not note else f"unknown kind '{note.group(4)}'" if note.group(4) not in KINDS
+               else f"minutes not from 0 to {MAX_MINUTES}" if not minutes_ok(note.group(5))
                else "the symptom is missing" if not said.get("symptom") else None)
         if why:
             bad.append(f"{path}:{n}: malformed incident ({why}): {line[2:]}")
@@ -198,8 +209,14 @@ def collect(state_path, shift_window=None, places=None):
     for e in found + guard_blocks(events or []):
         unique.setdefault(e["key"], e)
     for e in unique.values():
-        e["mark"] = f"[{session_of(state_path)[:8]}:{e['key']}]"
+        e["mark"] = f"{mark_start(state_path)}{e['key']}]"
     return list(unique.values()), bad, events is not None
+
+
+def mark_start(state_path):
+    """What the marks of this shift's entries begin with, and no other shift's."""
+    name = os.path.basename(state_path)[:-len(".md")]
+    return f"[{re.sub(shift_counts.UUID, lambda m: m.group(0)[:8], name)}:"
 
 
 def session_of(state_path):
@@ -228,12 +245,11 @@ def journaled(project):
 
 
 def numbers(state_path, shift_window=None, places=None):
-    """The run log's two numbers. found is None when the transcripts are
-    missing; written counts this shift's incidents that are in the journal."""
+    """The run log's two numbers. found is None when the transcripts are missing;
+    written is read off the journal alone, so it does not shrink when they go."""
     found, bad, complete = collect(state_path, shift_window, places)
-    have = journaled(project_of(state_path))
     return {"incidents_found": len(found) + len(bad) if complete else None,
-            "incidents_written": sum(e["mark"] in have for e in found)}
+            "incidents_written": sum(mark.startswith(mark_start(state_path)) for mark in journaled(project_of(state_path)))}
 
 
 def pm(*args):

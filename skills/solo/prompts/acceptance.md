@@ -54,7 +54,9 @@ so. Push only as section 2 point 6 says.
 4. Every CONFIRMED screen claim: open its evidence and check that it shows the
    claim and its negative control. Repeat on the runtime the ones whose
    evidence does not settle it, under the rules of `prompts/runtime.md`.
-   A CONFIRMED that proves false is an incident of the shift:
+   A CONFIRMED that proves false is an incident of the shift. Type it exactly
+   so, no interpreter in front and nothing indented: only in that form does the
+   guard take the text as data.
 ```
 scripts/note.sh <state> incident <id> false-pass <minutes lost> <<'EOF'
 symptom: <what the evidence seemed to show>

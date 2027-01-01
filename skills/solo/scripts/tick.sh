@@ -21,13 +21,14 @@ if [ -z "$BUDGET" ]; then
 fi
 NOW=$(date +%s)
 OVER=0
-LINE=$(grep -E '^- .* task-start [^ ]+ epoch=[0-9]+' "$STATE" | tail -1 || true)
+LINE=$(grep -E '^- [0-9-]+ [0-9:]+ task-start [^ ]+ epoch=[0-9]+' "$STATE" | tail -1 || true)
 if [ -n "$LINE" ]; then
-  TASK=$(echo "$LINE" | sed -E 's/.* task-start ([^ ]+) epoch=.*/\1/')
-  EPOCH=$(echo "$LINE" | sed -E 's/.*epoch=([0-9]+).*/\1/')
+  TASK=$(echo "$LINE" | cut -d' ' -f5)
+  EPOCH=$(echo "$LINE" | sed -E 's/^[^=]* epoch=([0-9]+).*/\1/')
   MIN=$(( (NOW - EPOCH) / 60 ))
   if [ "$MIN" -ge "$BUDGET" ]; then
     echo "TASK $TASK: ${MIN} min - OVER BUDGET (${BUDGET}); commit what is green, park it, move on"; OVER=1
+    echo "note what ate the time: note.sh $STATE incident $TASK budget <minutes lost> (its text: prompts/task.md step 1)"
   else
     echo "task $TASK: ${MIN} min of ${BUDGET}"
   fi
