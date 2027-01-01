@@ -24,8 +24,8 @@ against: read it before the questions.
 - "run.json does not say when the run was opened": the record is damaged. With
   a row of an earlier close, quote its numbers and say when it was written;
   without one report the notes, and no number.
-- "at least <n>": only some rounds are known, the reviewers' names were not read
-  or never given. Draw no conclusion from a round that is missing there.
+- "at least <n>": only some rounds or reviewers are known, the names of agents
+  were not read or never given. Draw no conclusion from one that is missing.
 - "agents_without_a_name" above 0: each may have been a review round that
   cannot be placed. Say so next to roles, reviewers and rounds; "unknown" there
   is not "none".

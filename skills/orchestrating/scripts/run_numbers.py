@@ -27,7 +27,8 @@ How the approximate numbers are made:
                        work sent at such a moment looks the same and is counted
   an agent without a name  a version of the Agent tool takes none. Its type
                        gives the role, unless that is one that does any work;
-                       then it may be a reviewer, and nobody knows. Its returns
+                       then it may be a reviewer, and nobody knows: the number
+                       of reviewers is a lower bound. Its returns
                        count as those of an agent that is none
   findings             the last line `FINDINGS: <n>` of the reviewer's final message
 """
@@ -50,6 +51,8 @@ REACTION_S = 300
 RESENT_S = 120
 # Types that do any work: without a name nothing says what the agent was for.
 ANY_WORK = ("general-purpose", "claude", "fork", "workflow-subagent", "unknown")
+# The agent types that review, by how they end: diff-reviewer, code-reviewer and their kind.
+REVIEWER_TYPES = ("-reviewer",)
 REVIEWER = re.compile(r"reviewer-(?:(.+)-)?r(\d+)$")
 
 
@@ -86,6 +89,13 @@ def loads_skill(record, skill=SKILL):
                 or re.match(rf"\s*Base directory for this skill: \S*/{skill}\s", text))
 
 
+def is_reviewer(name, kind):
+    """The one rule for it; None when a missing name leaves it open."""
+    if (name or "").startswith("reviewer-") or kind.endswith(REVIEWER_TYPES):
+        return True
+    return None if not name and kind in ANY_WORK else False
+
+
 def resumes(record):
     """Whether a user record with text is a message to the agent, and not what a tool, a hook or a compaction put into its turn."""
     content = (record.get("message") or {}).get("content")
@@ -114,8 +124,9 @@ def read_agents(places):
         if not records:
             continue
         meta = shift_counts.agent_meta(path)
-        kind = meta.get("customAgentType") or meta.get("agentType") or "unknown"
+        kind = str(meta.get("customAgentType") or meta.get("agentType") or "unknown")
         name = meta.get("name")
+        reviewer = is_reviewer(name, kind)
         turns, start, last, said, received, ended, waiting = [], None, None, [], [], None, set()
         for r, ts in records:
             # One message is a record per content block, each with the stop reason.
@@ -141,11 +152,9 @@ def read_agents(places):
                 start, ended, waiting = None, (r.get("message") or {}).get("id"), set()
         if start is not None:
             turns.append((start, max(last, own[0][3] - 1) if waiting else last, False))
-        untold = not name and kind in ANY_WORK
         out.append({"name": name or f"({kind})", "id": os.path.basename(path)[len("agent-"):-len(".jsonl")], "path": path,
-                    "role": re.split(r"[-\d]", name)[0] or name if name else None if untold else kind,
-                    "reviewer": None if untold else (name or "").startswith("reviewer") or kind == "diff-reviewer",
-                    "nameless": untold or not name and kind == "diff-reviewer",
+                    "role": re.split(r"[-\d]", name)[0] or name if name else None if reviewer is None else kind,
+                    "reviewer": reviewer, "nameless": not name and reviewer is not False,
                     "turns": turns, "received": received, "said": said})
     return out
 

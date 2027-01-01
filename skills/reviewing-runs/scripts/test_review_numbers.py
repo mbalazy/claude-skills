@@ -330,6 +330,18 @@ class Review(Helpers):
                 shutil.rmtree(os.path.join(self.home, ".claude"))
             self.assertEqual(self.review(self.folder)["rounds_told"], "at least 1 in 1 (reviewer names not known)")
 
+    def test_reviewers_are_a_lower_bound_next_to_an_agent_without_a_name(self):
+        self.transcript([LOADED, says(1000, "end", end=True)])
+        self.transcript([given(10, "review"), says(300, "FINDINGS: 2", end=True)], agent="reviewer-api-r1")
+        self.assertIn("| reviewers | 1 |", self.text(ID_A))
+        self.transcript([given(10, "work"), says(300, "done", end=True)], agent="a1", name=None, agentType="general-purpose")
+        self.assertIn("| reviewers | at least 1 |", self.text(ID_A))
+        self.open_()
+        self.since()
+        self.ok("close")
+        shutil.rmtree(os.path.join(self.home, ".claude"))
+        self.assertIn("| reviewers | at least 1 |", self.text(self.folder))
+
     def test_a_delivery_not_seen(self):
         self.transcript([LOADED, send(100, "builder-api", "fix it", "s1"), says(1000, "end", end=True)])
         self.transcript([given(0, "build"), says(150, "", ("t", "Bash", {}))], agent="builder-api")

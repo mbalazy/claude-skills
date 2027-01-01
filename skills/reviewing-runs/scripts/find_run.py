@@ -10,8 +10,9 @@ each kind, one line each, to choose from.
 
 A line is: start | kind | topic | file to follow | argument to pass on. The
 kinds, each told by what is on disk:
-  solo shift       a state file, found by solo-retro's own lookup or by the
-                   sessions solo's event log names for it
+  solo shift       a state file (it has a "## Status:" heading), found by
+                   solo-retro's own lookup, by being the newest one, or by
+                   the sessions solo's event log names for it
   executor run     a line of a project's .executor/journal.jsonl, or the state
                    file of a task from before there was a journal
   orchestrated     the recorder knows it, else the session loaded the skill
@@ -52,7 +53,10 @@ def solo_run(path):
     if not path or not os.path.isfile(path) or path.endswith(shift_counts.SIDECARS) or not path.endswith(".md"):
         return None
     path = os.path.realpath(path)
-    state = retro.read_state(path)
+    try:
+        state = retro.read_state(path)
+    except (OSError, ValueError):
+        return None
     if state["status"] == "?":
         return None
     window = shift_counts.window(path)
@@ -66,17 +70,24 @@ def solo_run(path):
                f"{shift} --project {project}" if own else f"--state {path}", shift_counts.session_of(shift))
 
 
+def newest_shift(project, part=""):
+    """The state file written last whose name holds `part`. Other files lie in
+    the same folder, and retro.find_state takes the newest whatever it is."""
+    files = glob.glob(os.path.join(retro.PM_ROOT, project or "*", ".shift", f"*{part}*.md"))
+    return next((r for r in map(solo_run, sorted(files, key=os.path.getmtime, reverse=True)) if r), None)
+
+
 def solo_of(target, project):
     """The newest shift a shift id or a session names."""
     if not SHIFT_ID.fullmatch(target):
         return None
     # a second shift of one session on one day is <session>-2, and a resumed one may carry another session's name
-    exact = solo_run(retro.find_state(target, project))
+    exact = solo_run(retro.find_state(target, project)) or newest_shift(project, target)
     if exact and target != exact["session"]:
         return exact
     resumed = {e["state"] for e in shift_counts.read_events()[0] or [] if e["session"].startswith(target)
                and (not project or os.path.basename(os.path.dirname(os.path.dirname(e["state"]))) == project)}
-    return newest([exact, solo_run(retro.find_state(f"{target}-", project)), *map(solo_run, sorted(resumed))])
+    return newest([exact, newest_shift(project, f"{target}-"), *map(solo_run, sorted(resumed))])
 
 
 # ---- executor
@@ -130,7 +141,7 @@ def newest(runs):
 
 def newest_of_each(project):
     other_kind = lambda session: solo_of(session, None) or executor_of(session, None)
-    return [r for r in (solo_run(retro.find_state("latest", project)), newest(executor_runs(project)),
+    return [r for r in (newest_shift(project), newest(executor_runs(project)),
                         *map(session_run, review_numbers.newest_of_each(project, other_kind))) if r]
 
 

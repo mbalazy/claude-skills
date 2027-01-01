@@ -309,7 +309,7 @@ def show(r):
     if r.get("after_last_close"):
         out += ["", f"after the last close: {len(r['after_last_close'])} event(s)", *(f"- {x}" for x in r["after_last_close"])]
     hidden = ("returns", "returns_then_own_command") if r["mode"] == "session" else ()
-    out += ["", *table(("number", "value"), [(k, "none" if recorder.no_wait(k, r["numbers"]) else known(v)) for k, v in r["numbers"].items() if k not in hidden])]
+    out += ["", *table(("number", "value"), [(k, "none" if recorder.no_wait(k, r["numbers"]) else known(v)) for k, v in {**r["numbers"], "reviewers": recorder.reviewers_told(r["numbers"])}.items() if k not in hidden])]
     if r["mode"] != "session":
         out += ["", "## Review rounds", ""]
         rounds = r["rounds"]

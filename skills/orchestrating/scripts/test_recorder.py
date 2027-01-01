@@ -889,6 +889,33 @@ class Messages(Base):
         got = run_numbers.collect([(ID_A, T0)], T0, T0 + 1000)
         self.assertEqual((got["agents_without_a_name"], got["reviewers"], got["rounds_by_name"]), (1, 1, None))
 
+    def test_the_types_of_a_reviewer(self):
+        self.transcript([says(0, "start"), says(900, "end", end=True)])
+        review = [given(0, "review"), says(60, "FINDINGS: 1", end=True)]
+        for kind, is_one in (("diff-reviewer", True), ("code-reviewer", True), ("plugin:cv-reviewer", True), ("reviewer-of-nothing", False), ("Explore", False)):
+            for name in (None, "check-api"):
+                with self.subTest(kind=kind, name=name):
+                    self.transcript(review, agent="a1", name=name, agentType=kind)
+                    got = run_numbers.collect([(ID_A, T0)], T0, T0 + 1000)
+                    self.assertEqual((got["reviewers"], got["returns"], got["agents_without_a_name"]), (int(is_one), int(not is_one), int(is_one and not name)))
+                    self.assertEqual(got["rounds_by_name"], None if is_one and not name else {})
+                    self.assertEqual(recorder.found_by(got["agent_list"][0]), 1 if is_one else "")
+        # by its name, whatever its type
+        for name, is_one in (("reviewer-api-r1", True), ("reviewer-final", True), ("reviewers-list", False)):
+            self.transcript(review, agent="a1", name=name, agentType="general-purpose")
+            self.assertEqual(run_numbers.collect([(ID_A, T0)], T0, T0 + 1000)["reviewers"], int(is_one), name)
+
+    def test_reviewers_are_a_lower_bound_next_to_an_agent_without_a_name(self):
+        self.transcript([says(0, "start"), says(900, "end", end=True)])
+        for agent, kind in (("a1", "general-purpose"), ("a2", "general-purpose"), ("a3", "diff-reviewer")):
+            self.transcript([given(0, "review"), says(60, "FINDINGS: 1", end=True)], agent=agent, name=None, agentType=kind)
+        self.open_()
+        self.since()
+        self.ok("close")
+        self.assertEqual(self.rows()[0]["reviewers"], 1)
+        self.assertIn("| 3 (at least 1) |", self.ok("show"))
+        self.assertIn("| reviewers | at least 1 |", self.read(os.path.join(self.folder, "summary.md")))
+
     def test_messages_to_agents_without_names_are_not_mixed_up(self):
         self.transcript([says(0, "start"), send(100, "a1", "fix it", "s1"), send(520, "a2", "start", "s2"), says(900, "end", end=True)])
         self.transcript([given(0, "build"), says(500, "built", end=True), given(501, "fix it"), says(800, "x", end=True)], agent="a1", name=None, agentType="general-purpose")

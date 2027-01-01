@@ -107,6 +107,24 @@ class Find(Helpers):
         for target in (report, other, self.home, os.path.join(self.home, "nothing.md")):
             self.assertIn("Nothing found for", self.find(target, code=2)[1])
 
+    def test_other_files_of_the_folder_are_skipped(self):
+        path = self.shift(ID_A)
+        folder = os.path.dirname(path)
+        self.write(os.path.join(folder, "takeover-decisions.md"), "# decisions\n")
+        self.write(os.path.join(folder, f"2020-09-13-{ID_A}-notes.md"), "# notes\n")
+        with open(os.path.join(folder, "odd.md"), "wb") as f:
+            f.write(b"\xff\xfe## Status: closed\n")
+        os.utime(path, (T0, T0))
+        expected = [(find_run.SOLO, f"{ID_A} --project vega")]
+        for args in ((), ("latest",), ("latest", "--project", "vega"), (ID_A,), (ID_A[:8],)):
+            with self.subTest(args):
+                self.assertEqual(self.find(*args)[0], expected)
+        # of two shifts still the newer one
+        second = self.shift(f"{ID_A}-2")
+        os.utime(second, (T0 + 9, T0 + 9))
+        for args in ((), ("latest",), (ID_A[:8],)):
+            self.assertEqual(self.find(*args)[0], [(find_run.SOLO, f"{ID_A}-2 --project vega")], args)
+
     def test_an_executor_run(self):
         self.epic()
         for target in ("orbit-1", "orbit-2", ID_D, ID_D[:8], ID_C, "latest"):

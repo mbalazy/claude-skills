@@ -580,6 +580,12 @@ def names_known(numbers):
     return bool(numbers) and not numbers.get("numbers_unknown") and not numbers.get("agents_without_a_name")
 
 
+def reviewers_told(numbers):
+    """The count of reviewers, None when unknown."""
+    n = numbers.get("reviewers")
+    return f"at least {n}" if n is not None and numbers.get("agents_without_a_name") else n
+
+
 def rounds_told(rounds, names):
     """The count of rounds on one line."""
     if rounds is None:
@@ -755,7 +761,7 @@ def summary(row, numbers, entries, state):
     out = [f"# {row['topic']}: the run in numbers", "", f"Closed {datetime.fromtimestamp(row['closed']):%Y-%m-%d %H:%M}. "
            "Tokens are weighted (input 1, cache write 1.25, cache read 0.1, output 5), in thousands.",
            *(f"- {r}" for r in remarks(row)), "", "| | |", "|---|---|"]
-    out += [f"| {k} | {'none' if no_wait(k, row) else show_(v)} |" for k, v in {**row, "rounds": rounds_told(row["rounds"], names_known(row))
+    out += [f"| {k} | {'none' if no_wait(k, row) else show_(v)} |" for k, v in {**row, "reviewers": reviewers_told(row), "rounds": rounds_told(row["rounds"], names_known(row))
             + (f": {show_(row['rounds'])}" if row["rounds"] else "")}.items() if k not in ("closed", "close", "topic", "numbers_unknown", "idle_time", "joined")]
     if numbers:
         out += ["", "## Agents", "", "| agent | weighted k | calls | running min | compactions | peak context k | findings |", "|---|---|---|---|---|---|---|"]
@@ -826,7 +832,7 @@ def state_of(row):
 def line_of(row):
     v = lambda k: "?" if row.get(k) is None else row[k]
     return [datetime.fromtimestamp(row["closed"]).strftime("%Y-%m-%d %H:%M"), str(v("project"))[:18] or "-", str(v("topic")).replace("|", "/")[:30],
-            f"{v('wall_min')}/{v('agent_running_min')}", f"{v('agents')} ({v('reviewers')})", rounds_told(row.get("rounds"), names_known(row)),
+            f"{v('wall_min')}/{v('agent_running_min')}", f"{v('agents')} ({'?' if reviewers_told(row) is None else reviewers_told(row)})", rounds_told(row.get("rounds"), names_known(row)),
             f"{v('main_weighted_k')}+{v('agents_weighted_k')}", f"{v('compactions_main')}+{v('compactions_agents')}",
             f"{v('messages')} ({v('messages_to_busy')})", f"{v('user_messages')} ({v('user_messages_agent_running')})", str(v("reports_sent_back")),
             f"{v('incidents_found')}/{v('incidents_written')}", "; ".join([state_of(row), *remarks({**row, "idle_time": (row.get("idle_time") or "").split(";")[0]})])]
