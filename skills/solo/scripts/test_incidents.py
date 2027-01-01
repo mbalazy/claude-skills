@@ -112,10 +112,10 @@ class Notes(Journal):
 
     def test_every_prompt_shows_the_form_that_works(self):
         skill = os.path.join(HERE, "..")
-        for name in ("prompts/task.md", "prompts/report.md", "prompts/loop.md", "agents/solo-worker.md"):
+        for name in ("prompts/task.md", "prompts/report.md", "prompts/loop.md", "prompts/acceptance.md", "agents/solo-worker.md"):
             text = " ".join(self.read(os.path.join(skill, name)).split())
-            self.assertRegex(text, r"note\.sh <state> incident <id> <kind> <minutes lost> <<'EOF'", name)
-            self.assertNotRegex(text, r"incident <id> <kind> <minutes lost> '")
+            self.assertRegex(text, r"note\.sh <state> incident <id> (<kind>|false-pass) <minutes lost> <<'EOF'", name)
+            self.assertNotRegex(text, r"incident <id> \S+ <minutes( lost)?> '")
         call = re.search(r"(?s)```\n(scripts/note\.sh <state> incident.*?\nEOF\n)```", self.read(os.path.join(skill, "prompts/task.md"))).group(1)
         st = self.state(CLOSED)
         call = call.replace("scripts/", HERE + "/").replace("<state>", st).replace("<id> <kind> <minutes lost>", "vega-1 hang 5")

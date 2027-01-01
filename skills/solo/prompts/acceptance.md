@@ -55,9 +55,14 @@ so. Push only as section 2 point 6 says.
    claim and its negative control. Repeat on the runtime the ones whose
    evidence does not settle it, under the rules of `prompts/runtime.md`.
    A CONFIRMED that proves false is an incident of the shift:
-   `scripts/note.sh <state> incident <id> false-pass <minutes> '<symptom>'
-   '<false conclusion>' '<cause>'`; shift closed already: then also
-   `scripts/incidents.py <state> --write`.
+   ```
+   scripts/note.sh <state> incident <id> false-pass <minutes lost> <<'EOF'
+   symptom: <what the evidence seemed to show>
+   assumed: <what was wrongly concluded from it>
+   cause: <only when verified; else no such line>
+   EOF
+   ```
+   Shift closed already: then also `scripts/incidents.py <state> --write`.
    UNVERIFIED claims: try them when the runtime is up, else they stay a manual
    check for the user.
 5. `REVIEW-MISSING`: do that review now.
