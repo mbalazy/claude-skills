@@ -91,9 +91,9 @@ class Base(unittest.TestCase):
         return subprocess.run([sys.executable, os.path.join(HERE, script), *args], capture_output=True, text=True,
                               env=dict(self.env, **env))
 
-    def counts(self, state, *args):
+    def counts(self, state):
         """(compactions coordinator, agents, guard blocks coordinator, agents)"""
-        r = self.run_("shift_counts.py", state, *args, "--json")
+        r = self.run_("shift_counts.py", state, "--json")
         return tuple(json.loads(r.stdout).values())
 
 
@@ -103,6 +103,7 @@ CLOSED = f"closed {DAY} 12:00 (opened {DAY} 10:00)"
 class Window(Base):
     def test_only_inside_the_window(self):
         st = self.state(CLOSED)
+        self.state(f"open {DAY} 11:30", name=ID_B)                  # another session's shift cuts nothing
         self.transcript([compaction("09:59:59"), compaction("10:00:00"), compaction("11:00"), compaction("12:00:59"),
                          compaction("12:01:00"), compaction("11:00", day="2030-01-03")])
         self.assertEqual(self.counts(st), (3, 0, 0, 0))
@@ -136,14 +137,46 @@ class Window(Base):
         self.transcript([compaction("10:30"), compaction("11:30", uuid="old-session-went-on")])
         self.transcript([compaction("10:40", uuid="before-it-took-over"), compaction("11:40"), compaction("11:50")], sid=ID_B)
         self.assertEqual(self.counts(st), (3, 0, 0, 0))
-        self.assertEqual(self.counts(st, ID_B), (3, 0, 0, 0))       # shift-close passes the new id
+
+    def test_resumed_after_another_shift_of_the_session(self):
+        self.transcript([compaction("10:30"), compaction("12:10"), compaction("12:40"), compaction("13:30"), compaction("14:00"),
+                         result("14:10", REFUSED)])
+        for line in (f"13:00 resume: {ID_A} picked up the shift", f"13:00 guard armed: {ID_A}"):
+            for second in (f"closed {DAY} 12:30 (opened {DAY} 12:00)", f"open {DAY} 12:00"):
+                with self.subTest(line=line, second=second):
+                    st = self.state(f"closed {DAY} 15:00 (opened {DAY} 10:00)", log=["10:00 shift opened", line])
+                    other = self.state(second, name=f"{ID_A}-2", project="lyra")
+                    self.assertEqual(self.counts(st), (3, 0, 1, 0))
+                    # left open, it ends where the session went back to the first
+                    self.assertEqual(self.counts(other), (1 if "closed" in second else 2, 0, 0, 0))
+
+    def test_a_session_takes_over_another_ones_shift(self):
+        taken = self.state(f"closed {DAY} 15:00 (opened {DAY} 10:00)", log=["10:00 shift opened", f"13:00 guard armed: {ID_B}"])
+        own = self.state(f"open {DAY} 12:00", name=ID_B, project="lyra")
+        self.transcript([compaction("10:30")])
+        self.transcript([compaction("12:30", uuid="own"), compaction("13:30", uuid="taken")], sid=ID_B)
+        self.assertEqual(self.counts(taken), (2, 0, 0, 0))
+        self.assertEqual(self.counts(own), (1, 0, 0, 0))
+
+    def test_a_missing_stamp_is_unknown(self):
+        self.transcript([compaction("10:30"), compaction("11:30")])
+        self.transcript([compaction("11:40")], sid=ID_B)
+        self.assertEqual(self.counts(self.state(CLOSED, log=[f"10:00 guard armed: {ID_A}", f"12:00 guard off: {ID_A} closed the shift"])),
+                         (2, 0, 0, 0))
+        for why, log in (("closed by a session never armed", [f"12:00 guard off: {ID_B} closed the shift"]),
+                         ("closed by one that was not armed last", [f"11:00 guard armed: {ID_B}", f"12:00 guard off: {ID_A} closed the shift"]),
+                         ("armed again after the close", [f"12:30 guard armed: {ID_A}"])):
+            with self.subTest(why):
+                self.assertEqual(self.counts(self.state(CLOSED, log=log)), (None,) * 4)
+        st = self.state(CLOSED)
+        self.state(f"closed {DAY} 11:20 (opened {DAY} 11:00)", name=f"{ID_A}-2")
+        self.assertEqual(self.counts(st), (None,) * 4)              # closed after another shift, never armed again
 
     def test_unknown_is_never_zero(self):
         none = (None,) * 4
         self.assertEqual(self.counts(self.state(CLOSED)), none)     # no transcript
         self.transcript([compaction("11:00")])
         self.assertEqual(self.counts(self.state("open")), none)     # no stamp anywhere
-        self.assertEqual(self.counts(self.state(CLOSED), ID_B), none)   # a session the file does not name
         self.assertEqual(self.run_("shift_counts.py", self.state("open")).returncode, 2)
 
     def test_every_config_dir_once(self):
@@ -284,6 +317,33 @@ class Source(Base):
 
 
 class RunLogAndRetro(Base):
+    def everywhere(self, state):
+        """What the run-log row, the retro and the command line say of one shift."""
+        keys = ("compactions_coordinator", "compactions_agents", "guard_blocks_coordinator", "guard_blocks_agents")
+        with open(os.path.join(self.solo, "runs.jsonl"), encoding="utf-8") as f:
+            row = json.loads(f.readlines()[-1])
+        out = [tuple(row[k] for k in keys)]
+        for shift in (ID_A, "latest"):
+            retro = json.loads(self.run_(RETRO, shift, "--json").stdout)
+            out.append(tuple(retro["counts"][k] for k in keys))
+        return out + [self.counts(state)]
+
+    def test_closed_by_another_session_without_a_resume_line(self):
+        self.transcript([compaction("10:30", "2020-01-01")])
+        sh = lambda script, *args: subprocess.run([os.path.join(HERE, script), *args], capture_output=True, text=True, env=self.env)
+        # armed by the script: its stamp names the session, whatever the model forgot
+        st = self.state("open 2020-01-01 10:00")
+        sh("shift-open.sh", "--project", "vega", "--shift", ID_B, "--state", st, "--source", "pm")
+        now = datetime.now()
+        self.transcript([compaction(now.strftime("%H:%M:%S"), now.strftime("%Y-%m-%d"))], sid=ID_B)
+        self.assertEqual(sh("shift-close.sh", ID_B).returncode, 0)
+        self.assertEqual(self.everywhere(st), [(2, 0, 0, 0)] * 4)
+        # armed before shift-open.sh wrote that stamp: unknown, for every reader
+        st = self.state("open 2020-01-01 10:00")
+        self.write(os.path.join(self.solo, f"{ID_B}.active"), f"SHIFT_ID={ID_B}\nSTATE_FILE={st}\nMAX_HOURS=4\nSTARTED=1\n")
+        self.assertEqual(sh("shift-close.sh", ID_B).returncode, 0)
+        self.assertEqual(self.everywhere(st), [(None,) * 4] * 4)
+
     def test_close_log_and_retro_agree(self):
         st = self.state(f"open {DAY} 10:00", header=["source: pm", "flags: --max-hours 9"],
                         log=["10:00 task-start vega-1 epoch=" + str(int(datetime(2030, 1, 2, 10).timestamp())),

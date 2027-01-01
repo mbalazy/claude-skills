@@ -1,7 +1,7 @@
 #!/bin/bash
 # Close a solo run: refuse while a task is still open, set the state file's
-# heading to `## Status: closed <ts>`, record the shift's compactions and guard
-# blocks (shift_counts.py), write its incidents to the project's solo journal
+# heading to `## Status: closed <ts>` and log who closed it, record the shift's
+# compactions and guard blocks (shift_counts.py), write its incidents to the project's solo journal
 # (incidents.py), then remove the run's per-session marker and print
 # how long it ran. (--stale leaves the
 # heading `open`: a dead run is still one `/solo resume` continues.)
@@ -90,10 +90,12 @@ new, n = re.subn(r"(?m)^## Status: open[ \t]*(.*)$",
 if n:
     open(path, "w", encoding="utf-8").write(new)
 PY
+      # shift_counts.py compares it with the session that was armed last.
+      "$SCRIPT_DIR/note.sh" "$state" "guard off: $shift_id closed the shift" >/dev/null || true
     fi
     # The transcripts' counts, into the state file, also when 0. After the
     # heading: the closing stamp is the end of the window they are taken in.
-    out=$("$SCRIPT_DIR/shift_counts.py" "$state" "$shift_id" 2>&1 | tail -1)
+    out=$("$SCRIPT_DIR/shift_counts.py" "$state" 2>&1 | tail -1)
     "$SCRIPT_DIR/state.py" "$state" append "Compactions noticed" "${out:-shift_counts.py failed}" || true
     # Before the run-log line, which counts what reached the journal.
     "$SCRIPT_DIR/incidents.py" "$state" "$shift_id" --write 2>&1 || echo "note: not every incident reached the journal; after a fix: $SCRIPT_DIR/incidents.py \"$state\" --write" >&2

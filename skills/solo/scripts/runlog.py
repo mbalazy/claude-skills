@@ -60,7 +60,7 @@ def record(state, shift):
     log = section(text, "Log")
     workers = [l for l in log if re.search(r"\d\d:\d\d worker ", l)] or section(text, "Workers")
     resumes = [l for l in log if " resume: " in l]
-    places = shift_counts.sources(state, shift)
+    places = shift_counts.sources(state)
     rec = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "shift": shift,
         "project": first("project"), "repo": first("repo"),

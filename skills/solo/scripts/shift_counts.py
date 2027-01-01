@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """shift_counts.py - what ONE shift left in the transcripts: compactions, guard blocks, API calls.
 
-usage: shift_counts.py <state-file> [<shift-id>] [--json]
+usage: shift_counts.py <state-file> [--json]
 
 Prints compactions and guard blocks, each for the coordinator (the session
 itself) and for its agents (every transcript under <session>/subagents/:
-workers, reviewers). Exit 2 when they cannot be known: no transcript, no open
-stamp in the state file, or a <shift-id> the state file does not name.
+workers, reviewers). Exit 2 when they cannot be known: no transcript, or a
+state file whose stamps do not give the whole window.
 runlog.py, incidents.py, shift-close.sh and solo-retro's retro.py read the
 transcripts only through this module, token totals included, so the run log and
 the retro cannot disagree.
@@ -19,9 +19,15 @@ before and after a shift and can run several:
   closed   the "## Status: closed <ts>" stamp, else the Log line "shift closed"
   no close stamp: MAX_HOURS + 2h after the shift was opened or last resumed,
            the age at which the guard calls a marker stale
-  a later shift of the same session ends the window in every case
-  a shift resumed under a new session id is read from both sessions, the old
-           one up to the "resume:" Log line, the new one from it
+  armed    "guard armed: <session>", which shift-open.sh writes at the open and
+           at every resume: from there on that session's transcript is read.
+           The "resume: <session>" line counts the same; files older than the
+           armed line have only that one
+  a session's stretch ends where the next armed line of this shift, or the same
+           session's start on another shift, begins
+  closer   "guard off: <session>", written by shift-close.sh. A close outside
+           the last stretch, or by another session, means a stamp is missing:
+           the whole shift is then unknown, never a low number
 """
 import glob
 import json
@@ -49,6 +55,9 @@ GUARD_BLOCK = re.compile(r"PreToolUse:\S+ hook error: \[.*?\]: solo guard \((?:s
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?")
 TIME_ONLY = re.compile(r"\b(\d{2}:\d{2})\b")
 LOG_LINE = re.compile(r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) (.*)$", re.M)
+
+CARRIED_BY = re.compile(rf"(?:guard armed|resume): (?:session )?({UUID})")
+CLOSED_BY = re.compile(rf"guard off: ({UUID})")
 
 
 def parse_ts(s):
@@ -116,52 +125,68 @@ def open_close(text):
     return opened, closed
 
 
-def next_shift(state_path, session_id, opened):
-    """When the same session opened its next shift, in any project, or None."""
+def same_session(a, b):
+    """Some state files are named by the first 8 characters of the id."""
+    return bool(a and b) and (a.startswith(b) or b.startswith(a))
+
+
+def starts(path, text):
+    """[(session id, epoch)] in time order: each moment a session began to carry
+    the shift. The first is the open, by the session the file is named after."""
+    opened = open_close(text)[0]
+    if opened is None:
+        return []
+    name = os.path.basename(path)[:-len(".md")]
+    first = session_of(name) if re.match(r"\d{4}-\d{2}-\d{2}-", name) else ""
+    return sorted([(first, opened)] + [(m.group(1), parse_stamp(stamp)) for stamp, rest in LOG_LINE.findall(text)
+                                       for m in [CARRIED_BY.match(rest)] if m], key=lambda s: s[1])
+
+
+def other_shifts(state_path):
+    """starts() of every other state file, in any project."""
     pm_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(state_path))))
-    later = []
-    for path in glob.glob(os.path.join(pm_root, "*", ".shift", f"*-{session_id}*.md")):
+    out = []
+    for path in glob.glob(os.path.join(pm_root, "*", ".shift", "*.md")):
         if path.endswith(SIDECARS) or os.path.realpath(path) == os.path.realpath(state_path):
             continue
         with open(path, encoding="utf-8", errors="replace") as f:
-            other = open_close(f.read())[0]
-        if other and other > opened:
-            later.append(other)
-    return min(later, default=None)
+            out += starts(path, f.read())
+    return out
 
 
 def segments(state_path, shift_id=None):
-    """[(session id, start, end)] - the shift's window, one piece per session
-    that carried it; [] when the state file does not say when it opened."""
+    """[(session id, start, end)] - the shift's window, one piece per stretch a
+    session carried it; [] when the state file's stamps do not give the whole.
+
+    Everything comes from the file, so every reader gets the same answer:
+    shift_id is accepted for callers that have one and changes nothing."""
     with open(state_path, encoding="utf-8", errors="replace") as f:
         text = f.read()
-    opened, closed = open_close(text)
-    if opened is None:
+    begun = starts(state_path, text)
+    if not begun:
         return []
-    name = os.path.basename(state_path)
-    dated = re.match(r"\d{4}-\d{2}-\d{2}-.+\.md$", name)
-    pieces = [[session_of(name[:-len(".md")] if dated else (shift_id or "")), opened]]
-    restarted = opened
-    for stamp, rest in LOG_LINE.findall(text):
-        m = re.match(rf"resume: (?:session )?({UUID})", rest)
-        if not m:
-            continue
-        restarted = max(restarted, parse_stamp(stamp))
-        if m.group(1) != pieces[-1][0]:
-            pieces.append([m.group(1), parse_stamp(stamp)])
-    # Closed by a session the file never names (its "resume:" line was not
-    # written): part of the shift lies in a transcript nobody can place.
-    if re.fullmatch(UUID, shift_id or "") and not any(s and shift_id.startswith(s) for s, _ in pieces):
-        return []
+    closed = open_close(text)[1]
     if closed:
         end = closed + 60           # stamps have no seconds: the closing minute belongs to the shift
     else:
         hours = re.search(r"^flags:.*--max-hours[ =](\d+)", text, re.M)
-        end = restarted + (int(hours.group(1)) if hours else 4) * 3600 + 2 * 3600
+        end = begun[-1][1] + (int(hours.group(1)) if hours else 4) * 3600 + 2 * 3600
+    others = other_shifts(state_path)
     out = []
-    for i, (session, start) in enumerate(pieces):
-        stop = pieces[i + 1][1] if i + 1 < len(pieces) else end
-        out.append((session, start, min(stop, next_shift(state_path, session, start) or stop)))
+    for i, (session, start) in enumerate(begun):
+        stop = min([end] + [t for _, t in begun[i + 1:i + 2]]
+                   + [t for s, t in others if t > start and same_session(s, session)])
+        if out and out[-1][0] == session and out[-1][2] == start:
+            out[-1] = (session, out[-1][1], stop)
+        else:
+            out.append((session, start, stop))
+    # The close must lie in the last piece and be its session's. Otherwise a
+    # stamp is missing, and part of the shift would be left out without a word.
+    if closed:
+        session, start, stop = out[-1]
+        closer = next((m.group(1) for _, rest in reversed(LOG_LINE.findall(text)) for m in [CLOSED_BY.match(rest)] if m), session)
+        if not start < end or stop < closed or (closer != session and not same_session(closer, session)):
+            return []
     return out
 
 
@@ -286,23 +311,23 @@ def totals(found):
 
 def main(argv):
     args = [a for a in argv if a != "--json"]
-    if len(args) not in (1, 2) or args[0].startswith("-"):
+    if len(args) != 1 or args[0].startswith("-"):
         print(__doc__, file=sys.stderr)
         return 2
     if not os.path.isfile(args[0]):
         print(f"shift_counts.py: no state file: {args[0]}", file=sys.stderr)
         return 2
-    t = totals(events(sources(*args)))
+    t = totals(events(sources(args[0])))
     if "--json" in argv:
         print(json.dumps(t))
     elif None not in t.values():
-        pieces = segments(*args)
+        pieces = segments(args[0])
         clock = lambda ts: datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
         print(f"compactions: {t[NUMBERS[0]]} in the coordinator, {t[NUMBERS[1]]} in its agents; "
               f"guard blocks: {t[NUMBERS[2]]} in the coordinator, {t[NUMBERS[3]]} in its agents "
               f"(from {clock(pieces[0][1])} to {clock(pieces[-1][2] - 1)})")
     if None in t.values():
-        print("shift_counts.py: unknown - no transcript of the shift, no open stamp in its state file, or a session id it does not name", file=sys.stderr)
+        print("shift_counts.py: unknown - no transcript of the shift, or an open, armed or close stamp is missing in its state file", file=sys.stderr)
         return 2
     return 0
 

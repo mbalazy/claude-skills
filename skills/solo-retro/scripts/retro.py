@@ -205,7 +205,7 @@ def main():
     project = a.project or os.path.basename(os.path.dirname(os.path.dirname(state_path)))
     state = read_state(state_path)
     tasks = state["tasks"]
-    places = shift_counts.sources(state_path, shift_id, a.transcript)
+    places = shift_counts.sources(state_path, transcript=a.transcript)
     tr = read_transcripts(places) if places else None
     found = shift_counts.events(places)
     counts = shift_counts.totals(found)

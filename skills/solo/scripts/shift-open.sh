@@ -7,6 +7,8 @@
 # --source: where the queue came from, one of solo-prep | conversation | pm | intake | mixed
 #           (state.py set-source explains them); goes into the state file's header once,
 #           so a resume needs no --source and cannot change it
+# Every run adds "guard armed: <session-id>" to the state file's Log: the transcripts of
+# a shift are read by these stamps (shift_counts.py), not by what a model remembers to note.
 # --budget: the per-task budget tick.sh enforces (default 120; a queue of one gets the shift's ceiling minus the close, see SKILL.md)
 # The shift id MUST be this session's id (`pm session-id`): the guard matches
 # the marker against the session_id Claude Code passes to the hook.
@@ -56,6 +58,9 @@ BUDGET=$BUDGET
 SCOPE=$SCOPE
 STARTED=$(date +%s)
 EOF
+# After the marker: a resume is recognised by this line, so a run that armed nothing must not leave it.
+"$(dirname "$0")/note.sh" "$STATE" "guard armed: $SHIFT" >/dev/null \
+  || echo "WARNING: no 'guard armed' line in $STATE - its counts may say 'unknown'" >&2
 echo "solo run open: $SHIFT project=$PROJECT push=$PUSH pr=$PR max_hours=$MAX_HOURS budget=${BUDGET}min marker=$MARKER"
 OTHERS=$( { ls "$DIR"/*.active 2>/dev/null || true; } | { grep -v "$SHIFT.active" || true; } | wc -l | tr -d ' ')
 [ "$OTHERS" = "0" ] || echo "note: $OTHERS other marker(s) in $DIR (other sessions' runs; they do not affect this one)"
