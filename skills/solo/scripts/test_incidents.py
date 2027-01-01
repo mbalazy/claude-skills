@@ -158,6 +158,17 @@ class Derived(Journal):
             ("stall", "11:00 shift: the shift had stopped and was picked up again")])
 
 
+    def test_early_end_and_forced_close(self):
+        st = self.state(CLOSED, log=["11:50 task-start vega-1 epoch=1", "12:00 task-end vega-1 parked shift-close --force"])
+        with open(st, encoding="utf-8") as f:
+            text = f.read()
+        self.write(st, text.replace("## Progress\n", "## Progress\n- vega-2 · untouched: max-hours\nvega-3 · untouched: max-hours\n"
+                                                     "vega-4 · untouched: removed by the user\n"))
+        self.assertEqual(self.found(st), [
+            ("stall", "10:00 shift: --max-hours ended the shift with tasks not started: vega-2, vega-3"),
+            ("stall", "12:00 vega-1: the shift was closed while this task was still open")])
+
+
 class Close(Journal):
     def test_close_journals_then_records(self):
         now = time.strftime("%Y-%m-%d %H:%M")

@@ -151,7 +151,7 @@ correction to it.
    checkout goes back exactly where the header's `start:` says - that branch,
    or detached at that sha - because the user was working there before the
    shift and is back in this session after it. Every queued task with a
-   final `## Progress` line (never started: `<id> · untouched: <reason>`),
+   final `## Progress` line (never started: `<id> · untouched: <reason>`, `max-hours` when the clock ended the shift),
    the tracker's Log line. Then section 1b: run `scripts/incidents.py
    <state>`, read its list, note what is missing. A worker's incidents are
    already in the state file; step 4 writes the journal.

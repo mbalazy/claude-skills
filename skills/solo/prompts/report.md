@@ -10,7 +10,8 @@
   started only if the config says it is throwaway. Either way the report
   names the state left behind.
 - State file: every queued task has a final `## Progress` line (for a task
-  never started: `<id> · untouched: <reason>`). `## Status` is left alone:
+  never started: `<id> · untouched: <reason>`; the clock ended the shift:
+  `untouched: max-hours`, which the journal counts). `## Status` is left alone:
   `shift-close.sh` writes it.
 - Tracker Log (or each task's, for an id list): `solo <shift-id>
   closed <ts>: <n> done, <m> parked, <k> untouched; report <path>;
