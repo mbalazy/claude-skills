@@ -22,8 +22,8 @@ renamed, merged or demoted heading reads as missing.
 
 - **Fields:** `status` (only `todo` / `doing` run; `waiting` runs once its
   `waiting_for` is empty), `order`, `depends_on`, `branch`, `links`, `model` (a
-  worker of `/solo launch` runs on it, else on opus; `/solo <queue>` runs on the
-  session's own).
+  worker of `/solo launch` runs on it, else on `--model`, else on opus; `/solo
+  <queue>` runs on the session's own).
   The title starts with the ticket key: the report names the task by it.
 - **Links:** the worker reads a live ticket (Linear, Jira) with its comments,
   and it beats every local copy. Any other live page is read only where the sub
@@ -32,20 +32,22 @@ renamed, merged or demoted heading reads as missing.
   repo's own full check. A sub that needs more names the command.
 - **In the tracker's Spec**, at the start of a line: `shots: <dir> | off` and
   `report-to: <id> <name> | off` (`/solo <queue>` only). In its `## Context`:
-  `DECIDED: runtime <--web|--sim|--no-runtime>, ...` and
-  `DECIDED: base <branch>, ...`, which hold when the command gives no such flag.
+  `DECIDED: runtime <--web|--sim|--no-runtime>, <who>, <date>` and
+  `DECIDED: base <branch>, <who>, <date>`, each alone on its line. They hold
+  when the command gives no such flag, and win over pm's profile.
 - The brief is overwritten with the runner's four lines and each run adds its
   `record.md`. What must survive belongs in the Spec.
 
 ## Order and branches
 
-- Subs run one at a time by `order`, each after every id its `depends_on`
-  names. `depends_on`, not `order`, decides the branch: the sub forks from the
+- Subs run one at a time by `order` (`todo` first, then the `waiting` ones that
+  can run), each after every id its `depends_on` names. `depends_on`, not `order`, decides the branch: the sub forks from the
   head of its dependency's branch, a sub without it from `origin/<base>`.
   Several dependencies: from the first one in queue order, the others merged in.
 - A dependency that ends parked, red or untouched leaves its dependents
   untouched, so a false one costs real work. Outside the queue it counts when it is
-  in the base, or when its branch exists with a green outcome in its brief;
+  `done` / `merged` and in the base, or when its branch exists with a green
+  outcome in its brief or Log;
   `depends_on override: <id> counts as satisfied (user, <date>)` at the start
   of a line in the sub's Spec counts regardless. A cycle or an unknown id
   leaves the sub untouched.
@@ -69,20 +71,23 @@ that fits. A QA round or a list of remarks = one task per remark.
   control reacts.
 - A claim is CONFIRMED only with a positive AND a negative control read through
   a named channel (measured value, element tree, text; a screenshot only for
-  presence). Anything else is UNVERIFIED with the reason: runtime off, rig down,
-  no negative control, screen not reached. UNVERIFIED does not park the task;
-  the user checks that by hand.
+  presence). Anything else is UNVERIFIED with the reason: runtime off,
+  no negative control, screen not reached. That does not park the task; the
+  user checks it by hand.
+- **A dead rig parks.** With the runtime on and the rig down, a task with a
+  criterion about a screen ends PARKED, and its dependents stay untouched. One
+  cold start per shift is tried; after it the rig stays down for every later task.
 - A screen is reached only by a path the runtime config documents
   (`.web-verify/config.md`, `.simulator-verify/config.md`), at most ten
-  minutes. No path there = UNVERIFIED, unless the sub adds the route.
-- One cold start of a dead rig per shift, then the runtime is off for the rest.
+  minutes. No path there = UNVERIFIED.
 
 ## Decided without you
 
 A product question the sub leaves open never stops the run: the simplest
-reversible reading is taken and listed in `Przed PR-em:`. Only a missing outside thing
+reversible reading is taken and listed in `Przed PR-em:`. A missing outside thing
 (credentials, a device, somebody's API) parks, so such a sub is `waiting`
-before the start, with `waiting_for`.
+before the start, with `waiting_for`. What else parks: the budget, a red gate, a
+dead rig, a wide merge conflict with the base, a review that failed twice, a lost worker.
 
 ## Never in a sub
 
