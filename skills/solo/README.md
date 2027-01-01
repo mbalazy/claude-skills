@@ -53,7 +53,8 @@ worker agent linked into the config dir (`install.sh` does it):
 
 Every closed shift is recorded in `~/.claude/solo/runs.jsonl`
 (`scripts/runlog.py --show`). Its compactions and guard blocks, and those
-`/solo-retro` prints, are counted by `scripts/shift_counts.py`. Tests:
+`/solo-retro` prints, are counted by `scripts/shift_counts.py` over the time the
+guard was in force, which the scripts log in `~/.claude/solo/events.jsonl`. Tests:
 `python3 scripts/test_guard.py`, `test_report_back.py`, `test_shift_counts.py`,
 `test_incidents.py`. `scripts/incidents.py` turns what went wrong in a shift into
 entries of the project's `solo` journal at the close.
