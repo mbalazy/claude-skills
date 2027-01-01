@@ -80,8 +80,9 @@ within the task's scope and AC, keep everything local. Explicitly:
   **An argument may also be a ticket key, a Linear / Jira / Slack / GitHub
   link, or pasted text** - `prompts/intake.md` turns each into a pm task
   first, before the guard is armed.
-- **Runtime**: default ON when `pm executor show <project>` declares a runtime
-  skill; `--sim`/`--web` force the kind, `--no-runtime` skips the pass and
+- **Runtime**: a flag, else the tracker's `DECIDED: runtime <flag>` line, else
+  ON when `pm executor show <project>` declares a runtime skill.
+  `--sim`/`--web` force the kind, `--no-runtime` skips the pass and
   every visual claim is reported UNVERIFIED with the reason.
 - `--push`: push each task's branch after its review. `--pr` implies `--push`
   and opens a draft PR per task with the repo's PR template - for a stacked
@@ -93,8 +94,9 @@ within the task's scope and AC, keep everything local. Explicitly:
   real ceiling is the account's usage window, not the clock: a shift that
   exhausts it stalls silently until the window resets, and only a human can
   `resume` it.
-- `--base`: the branch every task forks from (default: `executor.base_branch`
-  from `pm executor show`, else the repo's default branch).
+- `--base`: the branch every task forks from (default: the tracker's
+  `DECIDED: base <branch>` line, else `executor.base_branch` from `pm
+  executor show`, else the repo's default branch).
 - `--report-to` (only `/solo <queue>`): the running Claude Code session that
   gets ONE message when the shift ends and does the acceptance of the whole
   run. Default: the `report-to:` line in the tracker's Spec, which names the
@@ -143,6 +145,7 @@ shifts run on one project at the same time. You are in a slot when
 | `/solo launch`: the tasks, a resume, the close (again after a compaction) | `prompts/loop.md` |
 | `/solo <queue>`: Step 0, the loop, Step Z, Resume | `prompts/session.md`, `templates/state.md` |
 | an argument that is not a pm id, or a plan to write down | `prompts/intake.md` |
+| what a queue must satisfy for the runner (`solo-prep` reads it) | `prompts/queue-contract.md` |
 | start of EVERY task (a worker, or you in `/solo <queue>`) | `prompts/task.md` |
 | the runtime pass of a task | `prompts/runtime.md` |
 | the acceptance: the coordinator before its report, or the session that gets the closing message | `prompts/acceptance.md` |

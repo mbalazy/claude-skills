@@ -32,7 +32,8 @@ systems or message people unless the user tells YOU to in this conversation.
 - **Two defaults are settled and are never a question to the user.** The
   live check is ON, its kind from the runtime skill `pm executor show
   <project>` names (off only when the project declares none, or the user
-  said so here or with `--no-runtime`); each worker decides per task whether
+  said so: here, with `--no-runtime`, or in the tracker's `DECIDED: runtime`
+  line); each worker decides per task whether
   there is anything to look at. Workers run on opus unless the task's
   `model` field, `--model` or the user in this conversation names another.
   Say what you run with in the queue message and start.
