@@ -20,9 +20,10 @@ where the shift stands; your memory of it is not.
 
 ## B. Start the worker
 
-ONE Agent call: `subagent_type: solo-worker`, `run_in_background: true`,
-`name: w-<task-id>`, `model:` the task's `model` field, else `--model`, else
-`opus`. The prompt, verbatim with the values filled in and nothing added:
+ONE Agent call: `subagent_type: solo-worker`, `model:` the task's `model`
+field, else `--model`, else `opus`; `run_in_background: true` and
+`name: w-<task-id>` when the Agent tool has those parameters, else as the tool
+runs it (no count needs the name). The prompt, verbatim with the values filled in and nothing added:
 
 ```
 Task: <task-id>
@@ -40,8 +41,8 @@ Then, in the same turn:
 
 1. A watchdog: Bash with `run_in_background: true`,
    `sleep $(( (<budget> + 20) * 60 )); echo "WATCHDOG <task-id>"`
-   (`<budget>` = the header's `budget:`). It is the only clock you have over
-   a worker that hangs; one sleeping process, not a poll.
+   (`<budget>` = the header's `budget:`). One sleeping process,
+   not a poll.
 2. `<skill>/scripts/note.sh <state> worker <task-id> <agent id the Agent call returned>`.
    After this session is killed and resumed, the id is the only thing that
    reaches the worker; its name does not.

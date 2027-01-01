@@ -221,6 +221,7 @@ RULES = [
     ("Parked (budget, scope, red gate, rig down with a visual AC)", ["solo/prompts/task.md"]),
     ("A dead rig parks", ["solo/prompts/queue-contract.md", "solo/prompts/runtime.md", "solo/prompts/task.md"]),
     ("the verdict text as the reason", ["solo/prompts/runtime.md"]),
+    ("when the Agent tool has those parameters", ["solo/prompts/loop.md"]),
     ("a task with a criterion about a screen ends", ["solo/prompts/queue-contract.md", "solo/prompts/task.md"]),
 ]
 
