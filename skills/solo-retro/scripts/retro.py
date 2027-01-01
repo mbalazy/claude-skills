@@ -42,6 +42,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "solo", "scripts"))
 import incidents
 import shift_counts
+import state as state_file
 from shift_counts import SIDECARS, parse_ts
 
 RATES = dict(inp=5.0, cw=6.25, cr=0.5, out=25.0)
@@ -76,14 +77,8 @@ def wall_of(shift_window):
 def read_state(path):
     text = open(path).read()
     tasks = []  # ordered list of dicts: id, start, end, outcome
-    log_lines = []
-    for line in text.splitlines():
-        m = re.match(r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) (.*)$", line)
-        if not m:
-            continue
-        stamp, rest = m.groups()
-        log_lines.append((stamp, rest))
-        ms = re.match(r"task-start (\S+) epoch=(\d+)", rest)
+    for e in state_file.log_entries(text):
+        ms = e.word == "task-start" and re.match(r"(\S+) epoch=(\d+)", e.rest)
         if ms:
             # A second task-start with no task-end between is the same task
             # picked up after a resume, not a second task.
@@ -91,9 +86,9 @@ def read_state(path):
                 continue
             tasks.append({"id": ms.group(1), "start": int(ms.group(2)), "end": None, "outcome": None, "detail": ""})
             continue
-        me = re.match(r"task-end (\S+)\s*(\S*)\s*(.*)", rest)
+        me = e.word == "task-end" and re.match(r"(\S+)\s*(\S*)\s*(.*)", e.rest)
         if me:
-            epoch = shift_counts.parse_stamp(stamp)
+            epoch = shift_counts.parse_stamp(e.stamp)
             if epoch is None:           # typed by hand, a time that does not exist
                 continue
             epoch += 30                 # the stamp has no seconds: take mid-minute
@@ -107,7 +102,7 @@ def read_state(path):
         mm = re.search(rf"^{key}: (.*)$", text, re.M)
         if mm:
             header[key] = mm.group(1).strip()
-    return {"tasks": tasks, "log": log_lines, "status": status.group(1) if status else "?", "header": header, "text": text}
+    return {"tasks": tasks, "status": status.group(1) if status else "?", "header": header, "text": text}
 
 
 def read_transcripts(places):

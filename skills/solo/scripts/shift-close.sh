@@ -32,13 +32,13 @@ STALE=0
 open_tasks() {
   local state="$1"
   [ -f "$state" ] || return 0
-  awk '
-    # right after the stamp: a note may quote either word
-    !/^- [0-9-]+ [0-9:]+ task-(start|end) [^ ]/ { next }
-    $4=="task-start" { started[$5]=1; order[++n]=$5 }
-    $4=="task-end"   { delete started[$5] }
+  "$SCRIPT_DIR/state.py" "$state" log | awk -F'\t' '
+    { split($3, arg, " "); id=arg[1] }
+    id=="" { next }
+    $2=="task-start" { started[id]=1; order[++n]=id }
+    $2=="task-end"   { delete started[id] }
     END { for (i=1;i<=n;i++) if (order[i] in started) { print order[i]; delete started[order[i]] } }
-  ' "$state"
+  '
 }
 
 # state_of <marker> - the state file it names.
@@ -77,7 +77,10 @@ close_one() {
   fi
   if [ -n "$state" ] && [ -f "$state" ]; then
     local why="shift-close --force"
-    open=$(open_tasks "$state")
+    if ! open=$(open_tasks "$state"); then
+      echo "shift-close: the Log of $state cannot be read, so nothing says which tasks are open" >&2
+      [ "$FORCE" = "1" ] || { echo "shift-close: $shift_id NOT closed, marker kept" >&2; return 1; }
+    fi
     if [ -n "$open" ]; then
       if [ "$FORCE" = "1" ]; then
         while IFS= read -r id; do

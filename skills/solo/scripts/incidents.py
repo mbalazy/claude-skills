@@ -40,6 +40,7 @@ from datetime import datetime
 
 import guard
 import shift_counts
+import state as state_file
 
 JOURNAL = "solo"
 KINDS = {
@@ -55,7 +56,7 @@ KINDS = {
 GUARD_BLOCK = "guard-block"
 # The gh and glab commands that have subcommands of their own.
 FORGE_GROUPS = {"pr", "mr", "issue", "release", "repo", "run", "workflow", "secret", "variable", "label", "gist"}
-NOTE = re.compile(r"- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) incident ([0-9a-f]{8}) (\S+) (\S+) (\d+) min (\{.*\})$")
+NOTE = re.compile(r"([0-9a-f]{8}) (\S+) (\S+) (\d+) min (\{.*\})$")
 FIELD = re.compile(r"\s*[-*]?\s*(symptom|assumed|cause)\s*:(.*)$", re.I)
 MAX_MINUTES = 100000
 FORM = """Nothing was noted. Type it exactly so (no interpreter in front, nothing indented, nothing after EOF):
@@ -145,22 +146,22 @@ def entry(key, at, task, kind, what, cost=0, false="", cause=""):
 def noted(text, path):
     """(entries, malformed) of the Log's incident lines."""
     out, bad = [], []
-    for n, line in enumerate(text.split("\n"), 1):
-        if not re.match(r"- \d{4}-\d{2}-\d{2} \d{2}:\d{2} incident\b", line, re.I):
+    for e in state_file.log_entries(text):
+        if e.word.lower() not in ("incident", "incident:"):       # the second is how one typed by hand begins
             continue
-        note = NOTE.match(line)
+        note = NOTE.match(e.rest) if e.word == "incident" else None
         try:
-            said = json.loads(note.group(6)) if note else {}
+            said = json.loads(note.group(5)) if note else {}
         except ValueError:
             note, said = None, {}
-        why = ("not the format note.sh writes" if not note else f"unknown kind '{note.group(4)}'" if note.group(4) not in KINDS
-               else f"minutes not from 0 to {MAX_MINUTES}" if not minutes_ok(note.group(5))
+        why = ("not the format note.sh writes" if not note else f"unknown kind '{note.group(3)}'" if note.group(3) not in KINDS
+               else f"minutes not from 0 to {MAX_MINUTES}" if not minutes_ok(note.group(4))
                else "the symptom is missing" if not said.get("symptom") else None)
         if why:
-            bad.append(f"{path}:{n}: malformed incident ({why}): {line[2:]}")
+            bad.append(f"{path}:{e.n}: malformed incident ({why}): {e.stamp} {e.word} {e.rest}")
             continue
-        at, key, task, kind, minutes, _ = note.groups()
-        out.append(entry(key, at, task, kind, said["symptom"], int(minutes), said.get("assumed", ""), said.get("cause", "")))
+        key, task, kind, minutes, _ = note.groups()
+        out.append(entry(key, e.stamp, task, kind, said["symptom"], int(minutes), said.get("assumed", ""), said.get("cause", "")))
     return out, bad
 
 

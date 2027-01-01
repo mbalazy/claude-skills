@@ -273,7 +273,7 @@ class Docs(unittest.TestCase):
             self.assertTrue(accepted(ROOT, script), script)
         called = {s for rel in files(ROOT, ".md") for s, args in calls(read(ROOT, rel)) if args.strip()}
         self.assertLessEqual(set(SUBCOMMANDS), called)
-        self.assertEqual(subcommands(ROOT, "state.py"), {"append", "set-queue", "set-header", "set-source", "sections"})
+        self.assertEqual(subcommands(ROOT, "state.py"), {"append", "set-queue", "set-header", "set-source", "sections", "log"})
         self.assertEqual(subcommands(ROOT, "report_to.py"), {"line", "resolve"})
         self.assertEqual(subcommands(ROOT, "note.sh") - NOTED, {"task-start", "task-end", "incident", "dead-sessions"})
         links = [m for rel in files(ROOT, ".md") for m in LINKED.findall(read(ROOT, rel))]

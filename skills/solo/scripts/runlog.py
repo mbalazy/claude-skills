@@ -33,7 +33,7 @@ def usage(calls):
 
 def section(text, name):
     m = re.search(rf"(?ms)^## {re.escape(name)}[^\n]*\n(.*?)(?=^## |\Z)", text)
-    return [l.strip() for l in (m.group(1) if m else "").splitlines() if l.strip().startswith("-")]
+    return [l.strip() for l in (m.group(1) if m else "").split("\n") if l.strip().startswith("-")]
 
 
 STATE_KEYS = ("project", "repo", "runtime", "mode", "window", "flags", "source", "tasks", "done", "parked", "untouched",
@@ -49,14 +49,6 @@ def attempt(what, otherwise, do, *args):
     except Exception as e:
         print(f"{what}: not computed: {e!r}", file=sys.stderr)
         return otherwise
-
-
-def log_entries(text):
-    """(word, rest, line) of each Log line: what it is about stands right after
-    the stamp, and a note may quote any of these words further on."""
-    for line in section(text, "Log"):
-        m = re.match(r"- \d{4}-\d{2}-\d{2} \d{2}:\d{2} (\S+) ?(.*)", line)
-        yield (m.group(1), m.group(2), line) if m else ("", "", line)
 
 
 def from_state(state):
@@ -75,10 +67,9 @@ def from_state(state):
             mins = next((int(m.group(1)) for p in parts for m in [re.search(r"(\d+) min", p)] if m), None)
             final[parts[0]] = {"id": parts[0], "outcome": outcome, "min": mins}
     tasks = list(final.values())
-    log = section(text, "Log")
-    entries = list(log_entries(text))
-    workers = [l for word, _, l in entries if word == "worker"] or section(text, "Workers")
-    ended = lambda how: sum(word == "task-end" and how in rest.split() for word, rest, _ in entries)
+    log = state_file.log_entries(text)
+    workers = [e.rest for e in log if e.word == "worker"] or section(text, "Workers")
+    ended = lambda how: sum(e.word == "task-end" and how in e.rest.split() for e in log)
     return {
         "project": first("project"), "repo": first("repo"),
         "runtime": first("runtime"), "mode": (field("mode").split() or [""])[0], "window": field("window"),
@@ -89,12 +80,12 @@ def from_state(state):
         "untouched": sum(t["outcome"] == "untouched" for t in tasks),
         "workers_started": len(workers),
         "shape": "launch" if "workers: subagents" in head else "session",
-        "resumes": sum(word == "resume:" for word, _, _ in entries) or sum("resumed" in w for w in workers),
+        "resumes": sum(e.word == "resume:" for e in log) or sum("resumed" in w for w in workers),
         "worker_lost": ended("WORKER-LOST"),
         "review_missing": ended("REVIEW-MISSING"),
         "user_stop": ended("USER-STOP"),
         "recoveries": sum("recover" in l.lower() for l in section(text, "Decisions")),
-        "first_log": log[0][2:18] if log else "", "last_log": log[-1][2:18] if log else "",
+        "first_log": log[0].stamp if log else "", "last_log": log[-1].stamp if log else "",
     }
 
 

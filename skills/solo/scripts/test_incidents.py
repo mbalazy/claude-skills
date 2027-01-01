@@ -348,6 +348,129 @@ class LogWords(Journal):
         self.assertEqual([row[k] for k in ("workers_started", "resumes", "worker_lost")], [1, 1, 1])
 
 
+    LINES = [f"{DAY} 10:20 task-end vega-1 done all green", f"{DAY} 10:21 task-start vega-9 epoch=1700000000", f"{DAY} 10:22 worker vega-1 a9",
+             f"{DAY} 10:23 resume: x picked up the shift", f"{DAY} 10:24 incident of vega-1: x", f'{DAY} 10:25 incident 0000dddd vega-1 hang 5 min {{"symptom": "x"}}']
+
+    def readers(self, state):
+        """What every reader of the Log makes of the file, with one task running."""
+        row = json.loads(self.sh("runlog.py", state, ID_A).returncode == 0 and self.read(os.path.join(self.solo, "runs.jsonl")).splitlines()[-1])
+        retro = json.loads(self.run_(RETRO, "--state", state, "--json").stdout)
+        marker = self.write(os.path.join(self.solo, f"{ID_A}.active"), f"SHIFT_ID={ID_A}\nSTATE_FILE={state}\nMAX_HOURS=4\nSTARTED={int(time.time())}\n")
+        close = self.sh("shift-close.sh", ID_A)
+        if os.path.exists(marker):
+            os.remove(marker)
+        return {"row": {k: row[k] for k in ("workers_started", "resumes", "worker_lost", "incidents_found", "first_log", "last_log")},
+                "retro": [(t["id"], t["outcome"]) for t in retro["tasks"]], "tick": self.sh("tick.sh", state).stdout.splitlines()[0],
+                "close": (close.returncode, re.findall("open task: .*", close.stderr)), "incidents": self.run_("incidents.py", state).stdout,
+                "opening": self.sh("shift_counts.py", "--opening", state).stdout}
+
+    def running(self):
+        st = self.state(f"open {DAY} 10:00", log=["10:00 worker vega-1 a1"])
+        self.sh("note.sh", st, "task-start", "vega-1")
+        return st
+
+    def test_a_note_that_quotes_log_lines_is_one_line(self):
+        want = self.readers(self.running())
+        self.assertEqual(want["close"], (1, ["open task: vega-1"]))
+        for gap in ("\n", "\r\n", "\r", "\n\n", "\x0b", "\x0c", "\x85", "\u2028"):
+            for args in ((gap.join(["its log so far:"] + [f"- {l}" for l in self.LINES]),), ("gate", "vega-1", "exit", "0", gap + gap.join(f"- {l}" for l in self.LINES)),
+                         ("task-end", "vega-0", "done", f"ok{gap}- {self.LINES[0]}")):
+                with self.subTest(gap=gap, first=args[0][:10]):
+                    st = self.running()
+                    before = self.read(st).count("\n")
+                    r = self.sh("note.sh", st, *args)
+                    self.assertEqual((r.returncode, self.read(st).count("\n")), (0, before + 1))
+                    self.sh("state.py", st, "append", "Decisions" if "## Decisions" in self.read(st) else "Progress", "x")     # rewrites the whole file
+                    self.assertEqual(self.read(st).count("\n"), before + 2)
+                    got = self.readers(st)
+                    got["row"]["last_log"] = want["row"]["last_log"] = ""
+                    self.assertEqual(got, want)
+
+    def test_a_stamped_line_of_another_section_is_no_log_line(self):
+        want = self.readers(self.running())
+        for section in ("Progress", "Decisions"):
+            for write in ("state.py", "by hand"):
+                with self.subTest(section, write=write):
+                    st = self.running()
+                    self.write(st, self.read(st).replace("## Compactions", "## Decisions\n\n## Compactions") + "\n## Report\n" + "".join(f"- {l}\n" for l in self.LINES))
+                    if write == "by hand":
+                        self.write(st, self.read(st).replace(f"## {section}\n", f"## {section}\n" + "".join(f"- {l}\n" for l in self.LINES)))
+                    for line in self.LINES if write == "state.py" else ():
+                        self.assertEqual(self.sh("state.py", st, "append", section, line).returncode, 0)
+                    self.assertEqual(self.readers(st), want)
+
+    def test_a_note_lands_in_the_log_wherever_it_stands(self):
+        for tail in ("\n## Gate\nexit 0\n\n## After\n- x\n", "## Gate\n"):
+            with self.subTest(tail):
+                st = self.running()
+                text = self.read(st)
+                self.write(st, text + tail)
+                r = self.sh("note.sh", st, "task-end", "vega-1", "done", "ok")
+                self.assertRegex(r.stdout, r"^- \S+ \S+ task-end vega-1 done ok\n$")
+                self.assertTrue(self.read(st).startswith(text.rstrip("\n")) and self.read(st).endswith(tail.lstrip("\n")))
+                self.assertEqual(self.readers(st)["close"], (0, []))
+        st = self.state(f"open {DAY} 10:00", log=[])
+        self.write(st, self.read(st).split("## Log")[0])
+        self.sh("note.sh", st, "task-start", "vega-1")
+        self.sh("note.sh", st, "worker", "vega-1", "a1")
+        self.assertEqual((self.read(st).count("## Log\n"), self.readers(st)["close"]), (1, (1, ["open task: vega-1"])))
+
+    def test_task_start_keeps_the_form_the_clock_reads(self):
+        st = self.state(f"open {DAY} 10:00", log=[])
+        self.sh("note.sh", st, "task-start", "vega-1", "the title", "of it")
+        self.assertRegex(self.read(st), r"task-start vega-1 epoch=\d+\n")
+        self.assertIn("task vega-1: 0 min", self.sh("tick.sh", st).stdout)
+
+    def test_a_close_that_cannot_read_the_log_closes_nothing(self):
+        st = self.running()
+        marker = self.write(os.path.join(self.solo, f"{ID_A}.active"), f"SHIFT_ID={ID_A}\nSTATE_FILE={st}\nMAX_HOURS=4\nSTARTED={int(time.time())}\n")
+        os.chmod(st, 0)
+        r = self.sh("shift-close.sh", ID_A)
+        os.chmod(st, 0o600)
+        self.assertEqual((r.returncode, os.path.exists(marker)), (1, True))
+        self.assertIn("cannot be read", r.stderr)
+
+    def test_state_py_writes_one_line(self):
+        st = self.running()
+        want = self.readers(st)
+        before = self.read(st).count("\n")
+        for args in (("append", "Progress", "a\n## Log\n- " + "\n- ".join(self.LINES)), ("append", "Compactions", "a\r\n\tb")):
+            self.assertEqual(self.sh("state.py", st, *args).returncode, 0)
+        self.assertEqual(self.read(st).count("\n"), before + 2)
+        self.sh("state.py", st, "set-queue", "vega-1", "vega-1 · a\n## Log\n- " + self.LINES[0])
+        self.sh("state.py", st, "set-header", "mode", "auto\n## Log\n- " + self.LINES[0])
+        self.assertEqual(self.read(st).count("\n"), before + 2)
+        self.assertEqual(self.readers(st), want)
+
+    def test_the_first_word_is_compared_whole(self):
+        want = self.readers(self.running())
+        want["row"]["last_log"] = ""
+        for text in ("incident-free so far", "incidents: none", "worker-less since 10:00", "resume:d by hand", "task-ended vega-1 done", "task-end: vega-1 done",
+                     "task-starts vega-9 epoch=1", "  task-end vega-1 done"):
+            with self.subTest(text):
+                st = self.running()
+                if text[0] == " ":
+                    self.write(st, self.read(st) + f"- {DAY} 10:30 {text}\n")
+                else:
+                    self.sh("note.sh", st, text)
+                got = self.readers(st)
+                got["row"]["last_log"] = ""
+                self.assertEqual(got, want)
+        for typed in ("incident vega-1 hang", "incident: the sim died", "Incident: the sim died"):      # somebody meant one
+            st = self.running()
+            self.write(st, self.read(st) + f"- {DAY} 10:30 {typed}\n")
+            self.assertIn("1 found, 1 malformed", self.readers(st)["incidents"])
+
+    def test_the_log_as_the_shell_scripts_get_it(self):
+        st = self.state(CLOSED, log=["10:00 task-start vega-1 epoch=5", "10:01 x", "10:02 worker  two  spaces"])
+        self.write(st, self.read(st) + "- not stamped\n- 2020-01-02 10:03\n\n## After\n- 2020-01-02 10:04 y\n")
+        self.assertEqual(self.sh("state.py", st, "log").stdout,
+                         f"{DAY} 10:00\ttask-start\tvega-1 epoch=5\n{DAY} 10:01\tx\t\n{DAY} 10:02\tworker\t two  spaces\n")
+        self.write(st, "no sections\n")
+        r = self.sh("state.py", st, "log")
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+
 class Budget(Journal):
     def test_the_tick_names_the_note(self):
         st = self.state(f"open {DAY} 10:00", log=["10:00 task-start vega-1 epoch=1"])

@@ -6,7 +6,8 @@
 # The run's marker is the one naming this state file (resume-safe), else the one
 # named by the state file's <date>-<session-id>.md.
 set -euo pipefail
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/real-path.sh"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPT_DIR/real-path.sh"
 STATE=$(real_path "$1"); BUDGET="${2:-}"
 # The marker: the newest one whose STATE_FILE is this state file (a resumed
 # shift runs under a NEW session id, so the file name's id may be the old one).
@@ -21,10 +22,10 @@ if [ -z "$BUDGET" ]; then
 fi
 NOW=$(date +%s)
 OVER=0
-LINE=$(grep -E '^- [0-9-]+ [0-9:]+ task-start [^ ]+ epoch=[0-9]+' "$STATE" | tail -1 || true)
+LINE=$("$SCRIPT_DIR/state.py" "$STATE" log | awk -F'\t' '$2=="task-start" && $3 ~ /^[^ ]+ epoch=[0-9]+/ { last=$3 } END { print last }' || true)
 if [ -n "$LINE" ]; then
-  TASK=$(echo "$LINE" | cut -d' ' -f5)
-  EPOCH=$(echo "$LINE" | sed -E 's/^[^=]* epoch=([0-9]+).*/\1/')
+  TASK=${LINE%% *}
+  EPOCH=$(echo "${LINE#* epoch=}" | sed -E 's/^([0-9]+).*/\1/')
   MIN=$(( (NOW - EPOCH) / 60 ))
   if [ "$MIN" -ge "$BUDGET" ]; then
     echo "TASK $TASK: ${MIN} min - OVER BUDGET (${BUDGET}); commit what is green, park it, move on"; OVER=1

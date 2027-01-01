@@ -6,6 +6,7 @@ usage: state.py <state-file> append     <Section> <text...>
        state.py <state-file> set-header <key> <value...>
        state.py <state-file> set-source <solo-prep|conversation|pm|intake|mixed>
        state.py <state-file> sections
+       state.py <state-file> log
 
   append      adds "- <text>" as the LAST line of "## <Section>" (before the
               next "## " heading). Refused for "## Log" - that one is note.sh's.
@@ -27,6 +28,11 @@ usage: state.py <state-file> append     <Section> <text...>
               solo-prep's checker demands in each sub.
   sections    prints every section with its line count - run it after an
               append to see that the line landed where you meant.
+  log         prints the Log as every script reads it, one line per stamped
+              line: <stamp> TAB <first word> TAB <rest>. Writes nothing and
+              takes no lock. In python: log_entries(text).
+
+Every text is stored as one line: a control character in it becomes a space.
 
 A section name matches exactly, or as an unambiguous case-insensitive prefix
 ("Status" finds "## Status: closed ..."). Every command prints
@@ -43,10 +49,16 @@ import os
 import re
 import sys
 import tempfile
+from collections import namedtuple
 
 USAGE = __doc__.split("\n\n")[1].strip()
 SOURCES = ("solo-prep", "conversation", "pm", "intake", "mixed")
 PREPARED_MARK = "<!-- solo-prep:shared:start -->"
+
+# A line note.sh wrote: where it stands in the file (from 1), its stamp to the minute, the word
+# right after it, which says what the line is, and everything after the space that follows.
+Entry = namedtuple("Entry", "n stamp word rest")
+LOG_LINE = re.compile(r"- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) (\S+)(?: (.*))?$", re.S)
 
 
 def die(msg):
@@ -82,7 +94,9 @@ def read_lines(path):
         die(f"no state file: {path}")
     lock(path)
     with open(path, encoding="utf-8") as f:
-        return f.read().splitlines()
+        text = f.read()
+    # not splitlines(): it also breaks at characters a note may hold, and the file is written back
+    return (text[:-1] if text.endswith("\n") else text).split("\n") if text else []
 
 
 def write_lines(path, lines):
@@ -120,6 +134,16 @@ def sections_of(lines):
                 break
         out.append((heading_name(line), i, i + 1, end))
     return out
+
+
+def log_entries(text):
+    """[Entry] of the stamped lines of "## Log", the only reader of them. Compare a
+    word whole: a note may begin with a longer one and quote any of them further on.
+    A line of another section is not the Log's, whatever it looks like."""
+    lines = text.split("\n")
+    _, _, start, end = next((s for s in sections_of(lines) if re.match(r"Log\b", s[0])), (None, 0, 0, 0))
+    found = ((n, LOG_LINE.match(lines[n])) for n in range(start, end))
+    return [Entry(n + 1, m.group(1), m.group(2), m.group(3) or "") for n, m in found if m]
 
 
 def body_count(lines, start, end):
@@ -283,12 +307,22 @@ def cmd_sections(path, argv):
         print(f"## {name} ({body_count(lines, start, end)} lines)")
 
 
+def cmd_log(path, argv):
+    if argv:
+        usage("log takes no arguments")
+    if not os.path.isfile(path):
+        die(f"no state file: {path}")
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for e in log_entries(f.read()):
+            print(e.stamp, e.word, e.rest, sep="\t")
+
+
 def main(argv):
     if len(argv) < 2:
         usage("need <state-file> <command>")
-    path, command, rest = argv[0], argv[1], argv[2:]
+    path, command, rest = argv[0], argv[1], [re.sub(r"[\x00-\x1f\x7f]", " ", a) for a in argv[2:]]
     handlers = {"append": cmd_append, "set-queue": cmd_set_queue,
-                "set-header": cmd_set_header, "set-source": cmd_set_source, "sections": cmd_sections}
+                "set-header": cmd_set_header, "set-source": cmd_set_source, "sections": cmd_sections, "log": cmd_log}
     if command not in handlers:
         usage(f"unknown command: {command}")
     handlers[command](path, rest)

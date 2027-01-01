@@ -57,6 +57,7 @@ from collections import namedtuple
 from datetime import datetime
 
 import guard
+import state as state_file
 
 NUMBERS = ("compactions_coordinator", "compactions_agents", "guard_blocks_coordinator", "guard_blocks_agents")
 
@@ -177,9 +178,8 @@ def read_events():
 
 
 def log_start(text):
-    """The first line of a state file's Log, None when nothing was noted yet."""
-    m = re.search(r"^## Log\b[^\n]*\n(?:(?!- |## ).*\n)*(- .*)", text, re.M)
-    return m and m.group(1)
+    """The stamp of the first line of a state file's Log, None when nothing was noted yet."""
+    return next((e.stamp for e in state_file.log_entries(text)), None)
 
 
 def opening(state_path):
@@ -226,7 +226,7 @@ def window(state_path):
     heading = LEGACY_HEADING.search(text)
     name = os.path.basename(state_path)[:-len(".md")]
     closed = parse_stamp(heading.group(1)) if heading else None
-    opened = parse_stamp(heading.group(2) or (log_start(text) or "")[2:18]) if heading else None
+    opened = parse_stamp(heading.group(2) or log_start(text)) if heading else None
     if closed is None or opened is None or opened > closed or not re.match(r"\d{4}-\d{2}-\d{2}-", name):
         return Window([], None, malformed)
     # stamps have no seconds: the closing minute belongs to the shift

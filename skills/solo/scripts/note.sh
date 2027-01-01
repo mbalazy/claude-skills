@@ -1,7 +1,7 @@
 #!/bin/bash
-# Append one timestamped line to the state file's Log (the last section).
-# The Log is the ONLY part of the state file this script touches; the sections
-# above it are edited with state.py.
+# Append one timestamped line to the state file's Log.
+# The Log is the ONLY part of the state file this script touches; the other
+# sections are edited with state.py.
 #
 # usage: note.sh <state-file> <text...>
 #        note.sh <state-file> task-start <task-id>
@@ -24,6 +24,9 @@
 # Its text comes on standard input: as shell arguments an apostrophe moved words
 # into the wrong field, and a backtick ran.
 #
+# Any other note is stored as ONE line, a control character in it as a space: a
+# quoted Log line after a newline would be read as a real one.
+#
 # task-start / task-end and their arguments are SEPARATE shell arguments:
 #   note.sh "$ST" task-start vega-1            <- right
 #   note.sh "$ST" "task-start vega-1"          <- wrong, refused below
@@ -40,15 +43,19 @@ case "${1:-}" in
     exit 1 ;;
 esac
 TS=$(date '+%Y-%m-%d %H:%M')
+one_line() { printf '%s' "$*" | LC_ALL=C tr '\001-\037\177' ' '; }
+TEXT=$(one_line "$@")
 case "${1:-}" in
   incident)
     shift
-    LINE=$("$(dirname "$0")/incidents.py" --format "$@") || exit 1
-    set -- "$LINE" ;;
+    TEXT=$("$(dirname "$0")/incidents.py" --format "$@") || exit 1 ;;
   dead-sessions)
     LINE=$("$(dirname "$0")/incidents.py" --dead-sessions "$STATE") || exit 1
     [ -n "$LINE" ] || exit 0
-    set -- "${LINE//$'\n'/$'\n'- $TS }" ;;
+    TEXT="${LINE//$'\n'/$'\n'- $TS }" ;;
+  task-start)
+    [ -n "${2:-}" ] || { echo "note.sh: task-start needs a task id" >&2; exit 1; }
+    TEXT="task-start $(one_line "$2") epoch=$(date +%s)" ;;
 esac
 # state.py rewrites the whole file; without this lock an append that lands
 # between its read and its replace is lost (two writers: the session that runs
@@ -61,10 +68,17 @@ until mkdir "$LOCK" 2>/dev/null; do
   sleep 0.05
 done
 trap 'rmdir "$LOCK" 2>/dev/null' EXIT
-if [ "${1:-}" = "task-start" ]; then
-  [ -n "${2:-}" ] || { echo "note.sh: task-start needs a task id" >&2; exit 1; }
-  echo "- $TS task-start $2 epoch=$(date +%s)" >> "$STATE"
+# Readers take the Log's own lines only, so a note goes to the end of that section,
+# not of the file: a shift may have written a section of its own after it.
+NEXT=$(awk '/^## Log([^A-Za-z0-9_]|$)/ && !log_at { log_at=NR; next }
+            log_at && /^## / { print NR; exit }
+            END { if (!log_at) print 0 }' "$STATE")
+if [ -z "$NEXT" ]; then
+  printf '%s\n' "- $TS $TEXT" >> "$STATE"
+elif [ "$NEXT" = 0 ]; then
+  printf '\n## Log\n%s\n' "- $TS $TEXT" >> "$STATE"
 else
-  printf '%s\n' "- $TS $*" >> "$STATE"
+  { head -n $((NEXT - 1)) "$STATE"; printf '%s\n\n' "- $TS $TEXT"; tail -n "+$NEXT" "$STATE"; } > "$STATE.new"
+  mv "$STATE.new" "$STATE"
 fi
-tail -1 "$STATE"
+printf '%s\n' "- $TS $TEXT" | tail -1
