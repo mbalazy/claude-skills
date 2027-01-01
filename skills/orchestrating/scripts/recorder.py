@@ -23,6 +23,9 @@ close   the run's numbers into one row of runs.jsonl, summary.md into the run
         folder, its incidents into a pm journal. Running it again (a report the
         Stop hook sent back, more work) adds a newer row that replaces the
         older one for every reader, and journals nothing twice.
+        The numbers cover the time from the first open to the last event of
+        any kind, this close included. A note made later moves that end, and
+        the run is open again until the next close.
 show    the last runs as a table.
 
 note, ledger and close act on the run this session opened last; --run <folder>
@@ -42,6 +45,7 @@ import secrets
 import select
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime
 
@@ -64,14 +68,17 @@ KINDS = {
     "veto": ((), (), "a prohibition or condition of the user, word for word"),
     "incident": ((), ("piece", "agent", "n"), "anything else that went wrong, --n = minutes lost"),
 }
+# An option nobody gave, by its type.
+NONE = {"piece": "", "agent": "", "key": "", "n": 0}
 CLOSES = {"gate-lifted": "gate", "dropin-done": "dropin"}
 JOURNALED = ("incident", "refuted", "inline", "redesign")
 NAME = re.compile(r"[\w.]+(?:-[\w.]+)*")
 REMINDER_NOTE = "each may be new work sent at that moment and not a reminder; only reading the message tells."
 # Together, so a journal that hangs cannot hold the close.
 PM_BUDGET_S = 60
-# run.json while it is being written.
-UNFINISHED = "run.json.tmp"
+# Between two events of a run: nobody worked on it all that time.
+IDLE_S = 6 * 3600
+NO_WINDOW = "run.json does not say when the run was opened"
 
 
 class Refused(Exception):
@@ -99,8 +106,21 @@ def append(path, row):
         os.close(fd)
 
 
+def write_whole(path, text):
+    """The file is there whole or not at all, also when two commands write it at once."""
+    fd, part = tempfile.mkstemp(prefix=os.path.basename(path) + ".", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(part, 0o644)
+        os.replace(part, path)
+    except BaseException:
+        os.unlink(part)
+        raise
+
+
 def read_lines(path, fits):
-    """([row], [(number, text) of a line that is not one])"""
+    """([row], [number of a line that is not one])"""
     good, bad = [], []
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -115,7 +135,7 @@ def read_lines(path, fits):
                 if ok:
                     good.append(row)
                 else:
-                    bad.append((n, line))
+                    bad.append(n)
     except FileNotFoundError:
         pass
     return good, bad
@@ -130,15 +150,18 @@ def is_event(e):
         return False
     if e["kind"] in ("open", "close"):
         return all(isinstance(e.get(k) or "", str) for k in ("topic", "task", "project"))
-    need, _, _ = KINDS[e["kind"]]
-    said = (isinstance(e["fields"], dict) and isinstance(e["fields"][LABELS[e["kind"]][0]], str)
-            and all(isinstance(v, str) for v in e["fields"].values())) if e["kind"] in LABELS else isinstance(e["text"], str)
-    return (said and all(e.get(k) is not None for k in need) and all(isinstance(e.get(k) or "", str) for k in ("piece", "agent", "key"))
-            and isinstance(e.get("n") or 0, int))
+    need, may, _ = KINDS[e["kind"]]
+    labels = LABELS.get(e["kind"])
+    said = (isinstance(e["fields"][labels[0]], str) and all(isinstance(e["fields"].get(k) or "", str) for k in labels)) if labels else isinstance(e["text"], str)
+    return (said and all(e.get(k) is not None for k in need)
+            and all(isinstance(e.get(k) or NONE[k], type(NONE[k])) for k in need + may))
 
 
 def read_events(folder):
-    return read_lines(os.path.join(folder, "events.jsonl"), is_event)
+    """What a kind does not have is left out here, so no reader meets it."""
+    events, bad = read_lines(os.path.join(folder, "events.jsonl"), is_event)
+    own = lambda kind: ("topic", "task", "project") if kind in ("open", "close") else KINDS[kind][0] + KINDS[kind][1] + (("fields",) if kind in LABELS else ("text",))
+    return [{k: e[k] for k in ("id", "epoch", "kind", "session", *own(e["kind"])) if k in e} for e in events], bad
 
 
 def openings():
@@ -175,56 +198,42 @@ def stored_meta(folder):
 
 
 def meta_of(folder, events):
-    """What the run is called and who held it: run.json, and what it does not
-    say from the open events and the registry, so a line that cannot be read in
-    one of them loses nothing."""
+    """What the run is called, when it was opened and who held it: run.json, and
+    what it does not say from the open events and the registry. The opening
+    alone is never rebuilt: a later one taken for it would make every number wrong."""
     run = os.path.realpath(folder)
     stored = stored_meta(folder)
     opens = sorted([e for e in events if e["kind"] == "open"] + [o for o in openings() if o["run"] == run], key=lambda e: e["epoch"])
     said = lambda k: [e[k] for e in opens if isinstance(e.get(k), str) and e[k]]
-    times = [t for t in [stored.get("opened")] + [e["epoch"] for e in opens] if t]
     return {"run": run, "topic": stored.get("topic") or (said("topic") or [""])[0],
-            **{k: stored.get(k) or (said(k) or [""])[-1] for k in ("task", "project")}, "opened": min(times) if times else None,
+            **{k: stored.get(k) or (said(k) or [""])[-1] for k in ("task", "project")}, "opened": stored.get("opened"),
             "sessions": list(dict.fromkeys(stored.get("sessions", []) + [e["session"] for e in opens]))}
 
 
-def window_lost(bad):
-    """Why the run's window cannot be known, or None. A line that cannot be read
-    is harmless only when it says it is another kind: without an opening or a
-    close the window comes out shorter or longer, and every number with it."""
-    lines = []
-    for n, line in bad:
-        kinds = set(re.findall(r'"kind":\s*"([^"]*)"', line))
-        if not kinds or kinds - set(KINDS):
-            lines.append(n)
-    return (f"an open event could not be read (line {', '.join(map(str, lines[:10]))} of events.jsonl may be an open or a close)" if lines else None)
+def window_of(meta, events):
+    """(start, end) of the run: its opening in run.json and its last event, of
+    any kind. Never until now: what a session does after its last note may
+    belong to something else. None when run.json does not hold the opening."""
+    if meta["opened"] is None:
+        return None
+    return meta["opened"], max([meta["opened"]] + [e["epoch"] for e in events])
 
 
 def standing(events):
-    """"open" (never closed), "closed", or "reopened" (an opening after the last close)."""
-    last = [e["kind"] for e in events if e["kind"] in ("open", "close")]
-    return "closed" if last[-1:] == ["close"] else "reopened" if "close" in last else "open"
+    if events and events[-1]["kind"] == "close":
+        return "closed"
+    return "open since its last event" + (f" at {clock(events[-1]['epoch'])}" if events else "")
 
 
-def stretches(events):
-    """[(session, start, end)] the run was held by. A session holds it from its
-    opening to another session's opening or to the last close. What was opened
-    after the last close has no end yet and is left out; a close passes its own
-    event along. A run never closed at all ends now."""
-    if standing(events) == "reopened":
-        events = events[:max(i for i, e in enumerate(events) if e["kind"] == "close") + 1]
-    out, held, closed = [], None, None
-    for e in events:
-        if e["kind"] == "close":
-            closed = e["epoch"]
-        elif e["kind"] == "open":
-            if held and (closed or e["session"] != held[0]):
-                out.append((*held, closed or e["epoch"]))
-                held = None
-            held, closed = held or (e["session"], e["epoch"]), None
-    if held:
-        out.append((*held, closed or time.time()))
-    return [(session, start, max(start, stop)) for session, start, stop in out]
+def idle_time(meta, events):
+    """What the one window costs, said next to the numbers, or None."""
+    times = sorted([meta["opened"]] * (meta["opened"] is not None) + [e["epoch"] for e in events])
+    gaps = sum(b - a > IDLE_S for a, b in zip(times, times[1:]))
+    closes = sum(e["kind"] == "close" for e in events)
+    if not gaps and closes < 2:
+        return None
+    return (f"includes idle time: {gaps} gap(s) over {IDLE_S // 3600} h" + (f", closed {closes} times" if closes > 1 else "")
+            + "; the wall time and anything the session did in between are inside the numbers")
 
 
 def find_run(given, session):
@@ -260,14 +269,16 @@ def flat(text):
 
 
 def read_text(kind, text):
-    """{"text": ...} or {"fields": {label: text}}; Refused says what is wrong."""
+    """{"text": ...} or {"fields": {label: text}}; Refused says what is wrong.
+    What is stored is what was given, without the newline the here-document
+    ends with: a quoted command must read back as it was run."""
     lines = text.replace("\r\n", "\n").split("\n")
     if any(line.strip() == "EOF" for line in lines):
         raise Refused("the shell did not see the end of the text: EOF has spaces around it, and what followed it did not run")
     if kind not in LABELS:
         if not flat(text):
             raise Refused("the text is missing")
-        return {"text": re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", "\n".join(lines)).strip("\n")}
+        return {"text": text[:-1] if text.endswith("\n") else text}
     labels, fields = LABELS[kind], {}
     named = ", ".join(f"'{label}:'" for label in labels)
     for line in lines:
@@ -279,10 +290,10 @@ def read_text(kind, text):
         label = m.group(1).lower()
         if label in fields:
             raise Refused(f"'{label}:' stands there twice")
-        fields[label] = flat(m.group(2))
-    if not fields.get(labels[0]):
+        fields[label] = m.group(2).lstrip(" \t")
+    if not flat(fields.get(labels[0], "")):
         raise Refused(f"the '{labels[0]}:' line is missing")
-    return {"fields": {k: v for k, v in fields.items() if v}}
+    return {"fields": {k: v for k, v in fields.items() if flat(v)}}
 
 
 def form(kind):
@@ -349,7 +360,8 @@ def cmd_open(a, extra):
                       "To continue that run: the same command with --resume. For a new run: another folder, of its own")
     if a.resume and not known:
         raise Refused(f"{folder} holds no run to resume. Nothing was written. For a new run leave --resume out")
-    if not known and os.path.isdir(folder) and set(os.listdir(folder)) - {UNFINISHED}:
+    # run.json.<anything> is what an open that was cut off left behind
+    if not known and os.path.isdir(folder) and any(not name.startswith("run.json.") for name in os.listdir(folder)):
         raise Refused(f"{folder} holds files of something else: name a folder of this run only")
     events, _ = read_events(folder)
     meta = meta_of(folder, events)
@@ -359,13 +371,11 @@ def cmd_open(a, extra):
     if meta["topic"] and topic and topic != meta["topic"]:
         print(f"the topic stays: {meta['topic']}")
     now = int(time.time())
-    meta.update(topic=meta["topic"] or topic, opened=meta["opened"] or now, sessions=list(dict.fromkeys(meta["sessions"] + [a.session])),
+    meta.update(topic=meta["topic"] or topic, opened=meta["opened"] if known else now, sessions=list(dict.fromkeys(meta["sessions"] + [a.session])),
                 **{k: flat(getattr(a, k) or "") or meta[k] for k in ("task", "project")})
     os.makedirs(folder, exist_ok=True)
     # run.json first and whole: cut off anywhere from here on, the folder is a run that --resume continues.
-    with open(os.path.join(folder, UNFINISHED), "w", encoding="utf-8") as f:
-        json.dump(meta, f, indent=1, ensure_ascii=False)
-    os.replace(os.path.join(folder, UNFINISHED), os.path.join(folder, "run.json"))
+    write_whole(os.path.join(folder, "run.json"), json.dumps(meta, indent=1, ensure_ascii=False))
     append(os.path.join(folder, "events.jsonl"), {"id": secrets.token_hex(4), "epoch": now, "kind": "open", "session": a.session,
                                                   **{k: meta[k] for k in ("topic", "task", "project")}})
     append(os.path.join(home(), "opened.jsonl"), {"epoch": now, "session": a.session, "run": folder,
@@ -407,9 +417,9 @@ def ledger(folder, events, bad):
     meta = meta_of(folder, events)
     about = ", ".join(f"{k} {meta[k]}" for k in ("project", "task") if meta[k])
     out = [f"# Run: {meta['topic']}" + (f" ({about})" if about else ""),
-           f"{folder} - opened {clock(meta['opened']) if meta['opened'] else '?'}, {len(events)} events, {len(meta['sessions'])} session(s)"]
+           f"{folder} - opened {clock(meta['opened']) if meta['opened'] else '?'}, {len(events)} events, {len(meta['sessions'])} session(s); {standing(events)}"]
     if bad:
-        out.append(f"{len(bad)} malformed line(s) of events.jsonl skipped: {', '.join(str(n) for n, _ in bad[:10])}")
+        out.append(f"{len(bad)} malformed line(s) of events.jsonl skipped: {', '.join(map(str, bad[:10]))}")
 
     def group(title, items):
         out.extend(["", f"## {title}" + ("" if items else ": none"), *items])
@@ -449,26 +459,40 @@ def attempt(what, otherwise, do, *args):
         return otherwise
 
 
-def transcript_numbers(held):
+def transcript_numbers(sessions, window):
     # Here and not at the top: a solo skill that is missing or broken must not stop a note.
     import run_numbers
-    found = run_numbers.collect(held)
+    found = run_numbers.collect(sessions, *window)
     if found is None:
         print("numbers from the transcripts: unknown, a transcript of the run is not on disk")
     return found
 
 
 def rounds_of(events, numbers):
-    """{piece: {findings: [per round], from: events | names}}: what was noted, and the reviewers' names for the rest.
-    None when neither can tell: no round was noted and no transcript was read."""
-    if numbers is None and not any(e["kind"] == "round" for e in events):
+    """{piece: {findings: [per round], from: [per round]}}: every round that was
+    noted or that a reviewer's name shows, in the order they came back. from:
+    note, reviewer (the count is from the reviewer's own text) or name (nobody
+    gave a count: None). None when no round was noted and no transcript was read."""
+    notes = [e for e in events if e["kind"] == "round"]
+    if numbers is None and not notes:
         return None
+    named = (numbers or {}).get("rounds_by_name") or {}
     out = {}
-    for e in events:
-        if e["kind"] == "round":
-            out.setdefault(e["piece"], {"findings": [], "from": "events"})["findings"].append(e["n"])
-    for piece, found in ((numbers or {}).get("rounds_by_name") or {}).items():
-        out.setdefault(piece, {"findings": list(found.values()), "from": "names"})
+    for piece in dict.fromkeys([e["piece"] for e in notes] + list(named)):
+        seen, left, place = [], [dict(r, place=r["returned"] or float("inf")) for r in named.get(piece, [])], float("inf")
+        for r, later in reversed(list(zip(left, left[1:]))):
+            r["place"] = min(r["place"], later["place"])
+        # The newest note first, each takes the last reviewer that had returned by
+        # then: a round nobody noted stays over, whichever one it was.
+        for e in reversed([e for e in notes if e["piece"] == piece]):
+            own = [r for r in left if r["name"] == e.get("agent")] or [r for r in left if r["returned"] and r["returned"] <= e["epoch"] + 1][-1:]
+            if own:
+                left.remove(own[0])
+            place = own[0]["place"] if own else min(e["epoch"], place)
+            seen.append((place, e["n"], "note"))
+        seen += [(r["place"], r["findings"], "name" if r["findings"] is None else "reviewer") for r in reversed(left)]
+        seen = sorted(reversed(seen), key=lambda r: r[0])
+        out[piece] = {"findings": [n for _, n, _ in seen], "from": [source for _, _, source in seen]}
     return out
 
 
@@ -486,8 +510,8 @@ def incidents(meta, events, numbers):
     for e in events:
         if e["kind"] in JOURNALED:
             f = e.get("fields") or {}
-            out.append(entry(e["id"], e["kind"], e["epoch"], e.get("piece") or e.get("agent") or "run", f.get("symptom") or flat(e.get("text") or ""),
-                             f.get("assumed", ""), f.get("cause", ""), e.get("n") or 0))
+            out.append(entry(e["id"], e["kind"], e["epoch"], e.get("piece") or e.get("agent") or "run", flat(f.get("symptom") or e.get("text") or ""),
+                             flat(f.get("assumed", "")), flat(f.get("cause", "")), e.get("n") or 0))
     for r in (numbers or {}).get("sent_back") or []:
         out.append(entry(r["key"], "report-sent-back", r["ts"], "run", "the Stop hook sent a report back: "
                          + re.sub(r"^Stop hook feedback:\s*", "", r["text"])[:300]))
@@ -555,10 +579,11 @@ FROM_TRANSCRIPTS = (
     "user_messages", "user_messages_agent_running", "returns", "returns_then_own_command")
 
 
-def make_row(meta, events, numbers, closed, held, lost):
+def make_row(meta, events, numbers, closed, window):
     got = numbers or {}
     return {**meta, "closed": closed, **{k: got.get(k) for k in FROM_TRANSCRIPTS},
-            "wall_min": round(sum(end - start for _, start, end in held) / 60) if held else None, "window_unknown": lost,
+            "wall_min": round((window[1] - window[0]) / 60) if window else None, "window_unknown": None if window else NO_WINDOW,
+            "idle_time": idle_time(meta, events),
             "late_reminders": len(got["late_reminders"]) if numbers else None,
             "reports_sent_back": len(got["sent_back"]) if numbers else None,
             "rounds": rounds_of(events, numbers),
@@ -568,8 +593,9 @@ def make_row(meta, events, numbers, closed, held, lost):
 def summary(row, numbers, entries, state):
     show_ = lambda v: "unknown" if v is None else json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else str(v)
     out = [f"# {row['topic']}: the run in numbers", "", f"Closed {datetime.fromtimestamp(row['closed']):%Y-%m-%d %H:%M}. "
-           "Tokens are weighted (input 1, cache write 1.25, cache read 0.1, output 5), in thousands.", "", "| | |", "|---|---|"]
-    out += [f"| {k} | {show_(v)} |" for k, v in row.items() if k not in ("closed", "topic")]
+           "Tokens are weighted (input 1, cache write 1.25, cache read 0.1, output 5), in thousands." + (f" The time {row['idle_time']}." if row["idle_time"] else ""),
+           "", "| | |", "|---|---|"]
+    out += [f"| {k} | {show_(v)} |" for k, v in row.items() if k not in ("closed", "topic", "idle_time")]
     if numbers:
         out += ["", "## Agents", "", "| agent | weighted k | calls | running min | compactions | peak context k | findings |", "|---|---|---|---|---|---|---|"]
         out += [f"| {a['name']} | {a['weighted_k']} | {a['calls']} | {a['running_min']} | {a['compactions']} | {a['peak_ctx_k']} | "
@@ -589,14 +615,15 @@ def cmd_close(a, extra):
     closed = int(time.time())
     meta = meta_of(folder, events)
     closing = {"id": secrets.token_hex(4), "epoch": closed, "kind": "close", "session": a.session or ""}
-    lost = window_lost(bad)
-    held = [] if lost else stretches(events + [closing])
-    if held:
-        numbers = attempt("numbers from the transcripts", None, transcript_numbers, held)
+    events = events + [closing]
+    window, numbers = window_of(meta, events), None
+    if window:
+        numbers = attempt("numbers from the transcripts", None, transcript_numbers, meta["sessions"], window)
     else:
-        lost, numbers = lost or "the run has no open event", None
-        print(f"numbers of the run: unknown, {lost}")
-    row = make_row(meta, events, numbers, closed, held, lost)
+        print(f"numbers of the run: unknown, {NO_WINDOW}")
+    row = make_row(meta, events, numbers, closed, window)
+    if row["idle_time"]:
+        print(f"numbers of the run: {row['idle_time']}")
     entries = attempt("incidents", [], incidents, meta, events, numbers)
     name, project = attempt("the journal's name", (None, None), journal_of, a)
     written = attempt("the journal", None, write_journal, name, project, entries, meta["project"], a.dry_run)
@@ -611,14 +638,19 @@ def cmd_close(a, extra):
     attempt("the close event", None, append, os.path.join(folder, "events.jsonl"), closing)
 
     def write_summary():
-        with open(os.path.join(folder, "summary.md"), "w", encoding="utf-8") as f:
-            f.write(summary(row, numbers, entries, ledger(folder, events, bad)))
+        write_whole(os.path.join(folder, "summary.md"), summary(row, numbers, entries, ledger(folder, events, bad)))
         print(f"summary: {os.path.join(folder, 'summary.md')}")
     attempt("summary.md", None, write_summary)
     return 0
 
 
 # ---- show
+
+def state_of(row):
+    if not holds_run(row["run"]):
+        return "closed, run folder gone"
+    return standing(read_events(row["run"])[0])
+
 
 def line_of(row):
     v = lambda k: "?" if row.get(k) is None else row[k]
@@ -628,11 +660,11 @@ def line_of(row):
             f"{v('wall_min')}/{v('agent_running_min')}", f"{v('agents')} ({v('reviewers')})", "?" if rounds is None else f"{sum(map(len, found))} in {len(found)}",
             f"{v('main_weighted_k')}+{v('agents_weighted_k')}", f"{v('compactions_main')}+{v('compactions_agents')}",
             f"{v('messages')} ({v('messages_to_busy')})", f"{v('user_messages')} ({v('user_messages_agent_running')})", str(v("reports_sent_back")),
-            f"{v('incidents_found')}/{v('incidents_written')}"]
+            f"{v('incidents_found')}/{v('incidents_written')}", state_of(row) + (f"; {row['idle_time'].split(';')[0]}" if row.get("idle_time") else "")]
 
 
 HEAD = ["closed", "project", "topic", "min wall/agents", "agents (rev.)", "rounds in pieces", "weighted k", "compactions",
-        "messages (busy)", "user (mid-run)", "sent back", "incidents found/journaled"]
+        "messages (busy)", "user (mid-run)", "sent back", "incidents found/journaled", "state"]
 
 
 def cmd_show(a, extra):

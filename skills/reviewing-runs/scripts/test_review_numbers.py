@@ -28,14 +28,6 @@ class Helpers(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
-    def closed_at(self, end):
-        """The run as if it had been opened at T0 and closed at T0 + end."""
-        self.since()
-        self.ok("close")
-        events = self.events()
-        events[-1]["epoch"] = T0 + end
-        self.write(os.path.join(self.folder, "events.jsonl"), "".join(json.dumps(e) + "\n" for e in events))
-
 
 class Review(Helpers):
     def recorded(self):
@@ -47,7 +39,11 @@ class Review(Helpers):
         self.note("dropin", text="the font")
         self.note("promise", text="the size")
         self.note("inline", text="a typo")
-        self.closed_at(505)
+        # closed, sent back by the Stop hook, closed again
+        self.since()
+        self.ok("close")
+        self.ok("close")
+        self.at(0, 20, 20, 30, 40, 50, 505, 525)
 
     def test_a_recorded_run(self):
         self.recorded()
@@ -55,14 +51,16 @@ class Review(Helpers):
             with self.subTest(target):
                 r = self.review(*target)
                 self.assertEqual((r["mode"], r["folder"], r["numbers_from"]), ("recorded", self.folder, "transcripts"))
-        # the closing turn is part of the run, what the user asked next is not
+        # the numbers end with the last event, the final report is what the session said after it
         self.assertEqual((r["end"] - T0, r["last_message"], r["numbers"]["reports_sent_back"], r["numbers"]["main_weighted_k"]),
-                         (900, "the final report", 1, 1))
-        self.assertEqual(r["rounds"], {"api": {"findings": [2], "from": "names"}})
+                         (525, "the final report", 1, 1))
+        self.assertEqual(r["state"], "closed")
+        self.assertEqual(r["rounds"], {"api": {"findings": [2], "from": ["reviewer"]}})
         self.assertEqual((r["recorded"]["dropin"], r["recorded"]["gate"], r["promises"]), (2, 0, ["the size"]))
         self.assertEqual([(d["text"], d["minutes_to_done"]) for d in r["dropins"]], [("the logo", 0), ("the font", None)])
         said = self.text()
-        for part in ("a topic: orchestrated run, recorded", "the logo - done after 0 min", "the font - no done noted", "- the size", "[inline]", "| reviewer-api-r1 | 3 |"):
+        for part in ("a topic: orchestrated run, recorded", "the logo - done after 0 min", "the font - no done noted", "- the size", "[inline]", "| reviewer-api-r1 | 3 |",
+                     "State: closed.", "includes idle time: 0 gap(s) over 6 h"):
             self.assertIn(part, said)
         self.assertEqual(self.text("--last-message"), "the final report\n")
 
@@ -70,21 +68,26 @@ class Review(Helpers):
         self.recorded()
         shutil.rmtree(os.path.join(self.home, ".claude"))
         r = self.review(ID_A)
-        self.assertEqual((r["numbers_from"], r["numbers"]["agents"], r["rounds"]["api"]["findings"], r["promises"], r["agents"]),
+        self.assertEqual((r["numbers_from"][:20], r["numbers"]["agents"], r["rounds"]["api"]["findings"], r["promises"], r["agents"]),
                          ("the row of the close", 1, [2], ["the size"], None))
         said = self.text(ID_A)
         self.assertIn("## Reports the Stop hook sent back\n\nunknown", said)
         shutil.rmtree(self.folder)
-        r = self.review(ID_A)
-        self.assertEqual((r["recorded"]["promise"], r["promises"], r["numbers"]["agents"]), (1, "unknown: the run folder is gone", 1))
-        self.text(ID_A)
+        for target in (ID_A, self.folder, self.folder + "/", "latest"):
+            r = self.review(target)
+            self.assertEqual((r["recorded"]["promise"], r["promises"], r["numbers"]["agents"]), (1, "unknown: the run folder is gone", 1))
+            self.assertIn("The run folder is gone", self.text(target))
+        self.assertEqual(self.script("review_numbers.py", self.folder + "x").returncode, 2)
 
     def test_a_run_never_closed(self):
         self.transcript([LOADED, says(600, "the end", end=True)])
         self.open_()
-        self.since()
+        self.note("promise")
+        self.at(0, 300)
         r = self.review()
-        self.assertEqual((r["state"], r["end"] - T0, r["numbers"]["wall_min"], r["incidents"]["found"]), ("open", 601, 10, None))
+        self.assertEqual((r["end"] - T0, r["numbers"]["wall_min"], r["incidents"]["found"], r["last_message"]), (300, 5, None, "the end"))
+        self.assertIn("open since its last event at ", r["state"])
+        self.assertIn("State: open since its last event at ", self.text())
         self.assertIn("never closed", self.text())
         shutil.rmtree(os.path.join(self.home, ".claude"))
         r = self.review()
@@ -92,33 +95,54 @@ class Review(Helpers):
         self.assertIsNone(r["rounds"])
         self.assertIn("## Review rounds\n\nnot known", self.text())
 
-    def test_reopened_and_never_closed(self):
-        self.recorded()
-        self.ok("open", self.folder, "--resume")
-        for reopened, end in ((86400, 900), (600, 600)):
-            events = self.events()
-            events[-1]["epoch"] = T0 + reopened
-            self.write(os.path.join(self.folder, "events.jsonl"), "".join(json.dumps(e) + "\n" for e in events))
-            r = self.review()
-            self.assertEqual((r["state"], r["end"] - T0, r["numbers"]["wall_min"]), ("reopened", end, end // 60))
-        said = self.text()
-        self.assertIn("reopened and never closed", said)
-        self.assertNotIn("The run was never closed", said)
+    def test_the_next_run_of_the_session_is_not_in_it(self):
+        self.transcript([LOADED, says(300, "one", tokens=1000), says(390, "the report of one"), says(500, "two", tokens=90000), says(900, "the report of two", end=True)])
+        self.open_()
+        self.note("promise")
+        self.at(0, 310)
+        first, self.folder = self.folder, os.path.join(self.home, "second")
+        self.open_()
+        self.at(400)
+        path = os.path.join(self.state, "opened.jsonl")
+        self.write(path, "".join(json.dumps(dict(o, epoch=T0 + s)) + "\n" for o, s in zip(self.lines(path), (0, 400))))
+        r = self.review(first)
+        self.assertEqual((r["end"] - T0, r["numbers"]["wall_min"], r["numbers"]["main_weighted_k"], r["last_message"]), (310, 5, 2, "the report of one"))
 
-    def test_an_opening_that_cannot_be_read(self):
+    def test_work_after_the_close(self):
         self.recorded()
-        path = os.path.join(self.folder, "events.jsonl")
-        text = self.read(path)
-        self.write(path, text[:40] + text[text.index("\n"):])
+        self.note("dropin", text="one more")
+        self.at(0, 20, 20, 30, 40, 50, 505, 525, 905 + 7 * 3600)
+        r = self.review()
+        self.assertEqual((r["end"] - T0, r["numbers"]["main_weighted_k"]), (905 + 7 * 3600, 91))
+        said = self.text()
+        for part in ("State: open since its last event at ", "older than that", "includes idle time: 1 gap(s) over 6 h"):
+            self.assertIn(part, said)
+        self.assertNotIn("never closed", said)
+        # an older row does not hold what came later
+        shutil.rmtree(os.path.join(self.home, ".claude"))
+        self.assertIn("Numbers from: the row of the close at ", self.text())
+
+    def test_an_opening_that_is_lost(self):
+        self.recorded()
+        self.write(os.path.join(self.folder, "run.json"), "{")
         r = self.review(ID_A)
         self.assertEqual((set(r["numbers"].values()), r["rounds"], r["topic"], r["project"], r["sessions"]), ({None}, None, "a topic", "vega", [ID_A]))
-        self.assertIn("an open event could not be read", r["numbers_from"])
+        self.assertIn("run.json does not say when the run was opened", r["numbers_from"])
         self.assertEqual(r["promises"], ["the size"])
-        self.assertIn("an open event could not be read", self.text(ID_A))
+        self.text(ID_A)
+
+    def test_unknown_findings_are_not_none(self):
+        self.transcript([LOADED, says(1000, "end", end=True)])
+        for piece, *said in (("api", "FINDINGS: 3", "it was long"), ("web", "FINDINGS: 2", "FINDINGS: 1"), ("db", "FINDINGS: 2", "FINDINGS: 0"), ("cli", "FINDINGS: 1")):
+            for n, text in enumerate(said, 1):
+                self.transcript([given(10 * n, "review"), says(10 * n + 5, text, end=True)], agent=f"reviewer-{piece}-r{n}")
+        said = self.text(ID_A)
+        self.assertIn("| api | 3 -> unknown | reviewer -> name |", said)
+        self.assertIn("4 piece(s) reviewed, 3 went to a second round, 1 of those still had findings in the last one, unknown for 1.", said)
 
     def test_a_delivery_not_seen(self):
         self.transcript([LOADED, send(100, "builder-api", "fix it", "s1"), says(1000, "end", end=True)])
-        self.transcript([given(0, "build"), says(50, "", ("t", "Bash", {}))], agent="builder-api")
+        self.transcript([given(0, "build"), says(150, "", ("t", "Bash", {}))], agent="builder-api")
         said = self.text(ID_A)
         self.assertIn("| messages_to_busy | 1 |", said)
         self.assertRegex(said, r"## Messages: delivery not seen\n\n- [^\n]* to builder-api, working then")

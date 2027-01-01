@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Tests for recorder.py and run_numbers.py. Run: python3 test_recorder.py"""
+import contextlib
+import io
 import json
 import os
 import re
@@ -8,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from unittest import mock
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 RECORDER = os.path.join(HERE, "recorder.py")
@@ -47,7 +50,7 @@ def stamp(s):
 
 
 def user(s, text, **more):
-    return {"type": "user", "uuid": f"u{s}-{abs(hash(text)) % 10 ** 6}", "timestamp": stamp(s), "message": {"role": "user", "content": text}, **more}
+    return {"type": "user", "uuid": f"u{s}-{abs(hash(str(text))) % 10 ** 6}", "timestamp": stamp(s), "message": {"role": "user", "content": text}, **more}
 
 
 def human(s, text):
@@ -152,12 +155,17 @@ class Base(unittest.TestCase):
         if config:
             self.write(os.path.join(self.state, "config.json"), json.dumps({"journal": "method", "journal_project": "orbit"}))
 
-    def since(self, start=0):
-        """The run as if it had been opened at T0 + start."""
-        path = os.path.join(self.folder, "events.jsonl")
+    def at(self, *times):
+        """The run as if its first events had happened at T0 + these seconds."""
         events = self.events()
-        events[0]["epoch"] = T0 + start
-        self.write(path, "".join(json.dumps(e) + "\n" for e in events))
+        for e, s in zip(events, times):
+            e["epoch"] = T0 + s
+        self.write(os.path.join(self.folder, "events.jsonl"), "".join(json.dumps(e) + "\n" for e in events))
+        path = os.path.join(self.folder, "run.json")
+        self.write(path, json.dumps(dict(json.loads(self.read(path)), opened=T0 + times[0])))
+
+    def since(self):
+        self.at(0)
 
 
 class Open(Base):
@@ -231,12 +239,48 @@ class Open(Base):
                 self.ok("close")
                 self.folder += "x"
         # before run.json was whole there is no run yet: the same command again starts it
-        self.write(os.path.join(self.folder, "run.json.tmp"), '{"topic": "a')
+        left = os.path.basename(self.write(os.path.join(self.folder, "run.json.x1"), '{"topic": "a'))
         self.open_()
-        self.assertEqual(sorted(os.listdir(self.folder)), ["events.jsonl", "run.json"])
+        self.assertEqual(sorted(os.listdir(self.folder)), ["events.jsonl", "run.json", left])
         # a run.json that is damaged later
         self.write(os.path.join(self.folder, "run.json"), "{")
         self.assertIn("# Run: a topic", self.ok("ledger"))
+
+    def test_a_resume_in_the_middle_of_another(self):
+        self.open_()
+        replace, inside = os.replace, []
+
+        def after_another(*args):
+            if not inside:
+                inside.append(self.rec("open", self.folder, "--resume", CLAUDE_CODE_SESSION_ID=ID_B))
+            replace(*args)
+        with mock.patch("os.replace", after_another), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(recorder.main(["open", self.folder, "--resume", "--session", "c"]), 0)
+        self.assertEqual((inside[0].returncode, inside[0].stderr), (0, ""))
+        self.assertEqual([e["session"] for e in self.events()], [ID_A, ID_B, "c"])
+        self.assertIn("3 session(s)", self.ok("ledger"))
+
+    def test_commands_at_the_same_time(self):
+        self.open_()
+        ids = [f"{i:08x}-0000-4000-8000-000000000003" for i in range(12)]
+        for args, text in ((("open", self.folder, "--resume"), ""), (("note", "promise", "--run", self.folder), "p"), (("close", "--run", self.folder), "")):
+            with self.subTest(args[0]):
+                running = [subprocess.Popen([sys.executable, RECORDER, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                            env=dict(self.env, CLAUDE_CODE_SESSION_ID=i)) for i in ids]
+                for p in running:
+                    p.stdin.write(text)
+                    p.stdin.close()
+                said = [(p.stdout.read(), p.stderr.read(), p.wait()) for p in running]
+                for p in running:
+                    p.stdout.close()
+                    p.stderr.close()
+                self.assertEqual([(err, code) for _, err, code in said], [("", 0)] * len(ids))
+                self.assertNotIn("not computed", "".join(out for out, _, _ in said))
+        kinds = [e["kind"] for e in self.events()]
+        self.assertEqual({k: kinds.count(k) for k in ("open", "promise", "close")}, {"open": 13, "promise": 12, "close": 12})
+        # the session whose run.json was written over is not lost
+        self.assertEqual(set(self.rows()[-1]["sessions"]), {ID_A, *ids})
+        self.assertEqual(sorted(os.listdir(self.folder)), ["events.jsonl", "run.json", "summary.md"])
 
     def test_an_empty_folder_made_before(self):
         os.makedirs(self.folder)
@@ -283,6 +327,24 @@ class Notes(Base):
                 self.assertEqual(read(self.events()[-1]), text)
         self.assertFalse(os.path.exists(os.path.join(self.home, "RAN")))
 
+    def test_text_is_stored_as_given(self):
+        text = "  a   b\t\tc \x1b[1m \x00 \x0b \u2028 d  \r\n\n  e\n"
+        for kind, args in (("veto", ()), ("check", ("--piece", "api"))):
+            self.note(kind, *args, text=text + "\n")
+            self.assertEqual(self.last()["text"], text)
+        self.note("decision", text="chosen: grep  'a   b'\t| x \x01 \nwhy:  c\n")
+        self.assertEqual(self.last()["fields"], {"chosen": "grep  'a   b'\t| x \x01 ", "why": "c"})
+        self.note("incident", text="symptom: grep  'a   b'\n")
+        self.assertEqual(self.last()["fields"], {"symptom": "grep  'a   b'"})
+        self.declare()
+        self.ok("ledger")
+        self.ok("close")
+        [e] = self.entries()
+        self.assertRegex(e["symptom"], r": grep 'a b' \[[^ ]+\]$")
+
+    def last(self):
+        return json.loads(self.read(os.path.join(self.folder, "events.jsonl")).split("\n")[-2])
+
     def test_what_does_not_fit_is_refused_whole(self):
         before = self.read(os.path.join(self.folder, "events.jsonl"))
         for why, args, text in (
@@ -313,11 +375,12 @@ class Notes(Base):
         import incidents
         for text in ("symptom: x y\nassumed: a: b\ncause: c\n", "  - Symptom:x y\n\n * ASSUMED : a: b\n\t-cause:   c", "symptom: x\nassumed: -\ncause:",
                      "cause:c\r\nsymptom:\x0bx\x00y\u2028\r\n-assumed:a: b", "", "symptom: -", "cause: y", "symptom: x\nmore", "symptom: x\nsymptom: y",
-                     "symptom: x\n EOF", "symptom: x\nEOF; ls", "chosen: x"):
+                     "symptom: x\n EOF", "symptom: x\nEOF; ls", "chosen: x", "symptom: a   b"):
             with self.subTest(text):
                 theirs, _ = incidents.read_fields(text)
                 try:
-                    ours = recorder.read_text("incident", text)["fields"]
+                    # the grammar is one, the spaces inside a value are kept here
+                    ours = {k: recorder.flat(v) for k, v in recorder.read_text("incident", text)["fields"].items()}
                 except recorder.Refused:
                     ours = None
                 self.assertEqual(ours, theirs and {k: v for k, v in theirs.items() if v})
@@ -351,6 +414,36 @@ class Ledger(Base):
             self.assertIn(part, said)
         self.assertNotIn("planned", said)
 
+    def test_any_extra_key_on_a_line(self):
+        self.open_()
+        self.declare()
+        good = {"id": "0000aaaa", "epoch": T0, "session": ID_A, "piece": "api", "text": "fine"}
+        odd = [dict({"agent": "x", "n": 1}, **good, kind=k, key=["y"], fields=f, later={"a": [1]})
+               for k in ("check", "piece", "round", "redesign", "refuted", "inline", "veto", "promise", "gate", "dropin") for f in ({"a": "b"}, "text", 7, [1])]
+        odd += [dict(good, kind="incident", fields={"symptom": "s", "later": 1}), dict(good, kind="decision", n="x", fields={"chosen": "c", "later": [1]}),
+                dict(good, kind="open", fields=3, later=1), dict(good, kind="close", text=3)]
+        with open(os.path.join(self.folder, "events.jsonl"), "a", encoding="utf-8") as f:
+            f.write("".join(json.dumps(e) + "\n" for e in odd))
+        said = self.ok("ledger")
+        self.assertNotIn("malformed", said)
+        self.assertIn("fine", said)
+        self.assertEqual(said.count("\n- api"), 1)
+        self.assertNotIn("not computed", self.ok("close"))
+
+    def test_the_state_says_whether_something_came_after_the_close(self):
+        self.open_()
+        self.assertIn("open since its last event at ", self.ok("ledger"))
+        self.ok("close")
+        self.assertIn("; closed", self.ok("ledger"))
+        self.assertIn("| closed", self.ok("show"))
+        self.assertIn("; closed", self.read(os.path.join(self.folder, "summary.md")))
+        for more in (("note", "promise"), ("open", self.folder, "--resume")):
+            self.ok(*more, text="p")
+            self.assertIn("open since its last event at ", self.ok("ledger"))
+            self.assertIn("| open since its last event at ", self.ok("show"))
+            self.ok("close")
+            self.assertIn("| closed", self.ok("show"))
+
     def test_malformed_lines_are_skipped_and_named(self):
         self.open_()
         good = {"id": "0000aaaa", "epoch": T0, "kind": "check", "session": ID_A, "piece": "api", "text": "fine"}
@@ -369,21 +462,26 @@ class Ledger(Base):
         self.assertEqual(self.rows()[-1]["malformed_events"], len(bad) + 1)
 
 
-class Stretches(unittest.TestCase):
-    def held(self, *events):
-        return recorder.stretches([{"kind": k, "session": s, "epoch": t} for k, s, t in events])
+class Window(unittest.TestCase):
+    def test_from_the_opening_to_the_last_event(self):
+        def window(opened, *events):
+            return recorder.window_of({"opened": opened}, [{"kind": k, "epoch": t} for k, t in events])
+        self.assertEqual(window(1, ("open", 1), ("open", 5), ("close", 9)), (1, 9))
+        self.assertEqual(window(1, ("open", 1), ("close", 9), ("dropin", 12)), (1, 12))
+        # the opening is run.json's, whatever the events say
+        self.assertEqual(window(1, ("check", 7)), (1, 7))
+        self.assertEqual(window(1), (1, 1))
+        self.assertEqual(window(9, ("close", 3)), (9, 9))
+        self.assertIsNone(window(None, ("open", 1), ("close", 9)))
 
-    def test_who_held_the_run(self):
-        self.assertEqual(self.held(("open", "a", 1), ("open", "a", 5), ("close", "a", 9)), [("a", 1, 9)])
-        self.assertEqual(self.held(("open", "a", 1), ("open", "b", 5), ("close", "b", 9)), [("a", 1, 5), ("b", 5, 9)])
-        # work went on after a close: the next opening starts a stretch of its own
-        self.assertEqual(self.held(("open", "a", 1), ("close", "a", 3), ("open", "a", 7), ("close", "a", 9)), [("a", 1, 3), ("a", 7, 9)])
-        # a close again without an opening takes what came in between
-        self.assertEqual(self.held(("open", "a", 1), ("close", "a", 3), ("close", "a", 6)), [("a", 1, 6)])
-        # opened again and not closed: that part has no end yet
-        self.assertEqual(self.held(("open", "a", 1), ("close", "a", 3), ("open", "a", 7)), [("a", 1, 3)])
-        self.assertEqual(self.held(("open", "a", 1), ("close", "a", 3), ("open", "a", 7), ("open", "b", 8)), [("a", 1, 3)])
-        self.assertEqual(self.held(("open", "a", 9), ("close", "a", 3)), [("a", 9, 9)])
+    def test_idle_time_is_said(self):
+        h = 3600
+        def idle(*events):
+            return recorder.idle_time({"opened": 0.5}, [{"kind": k, "epoch": t} for k, t in events])
+        self.assertIsNone(idle(("open", 1), ("check", 6 * h), ("close", 12 * h)))
+        self.assertIn("includes idle time: 1 gap(s) over 6 h", idle(("open", 1), ("check", 6 * h + 2), ("close", 12 * h)))
+        self.assertIn("includes idle time: 2 gap(s) over 6 h", idle(("check", 7 * h), ("close", 14 * h)))
+        self.assertIn("includes idle time: 0 gap(s) over 6 h", idle(("open", 1), ("close", 5), ("check", 6), ("close", 7)))
 
 
 class Close(Base):
@@ -411,54 +509,87 @@ class Close(Base):
                           "compactions_main": 1, "compactions_agents": 1, "user_messages": 2, "user_messages_agent_running": 1, "agent_running_min": 10,
                           "returns": 1, "returns_then_own_command": 1, "reports_sent_back": 1, "messages": 0, "messages_to_busy": 0,
                           "busy_wait_max_min": None, "incidents_found": 2, "incidents_written": None})
-        self.assertEqual(r["rounds"], {"api": {"findings": [4], "from": "names"}})
+        self.assertEqual(r["rounds"], {"api": {"findings": [4], "from": ["reviewer"]}})
         self.assertEqual(r["recorded"]["refuted"], 1)
         text = self.read(os.path.join(self.folder, "summary.md"))
         for part in ("| builder-api | 12 |", "it said 12 passed", "| compactions_main | 1 |"):
             self.assertIn(part, text)
         self.assertIn("| vega | a topic |", self.ok("show"))
 
-    def test_an_opening_that_cannot_be_read_makes_the_window_unknown(self):
-        path = os.path.join(self.folder, "events.jsonl")
-        for cut in (0, 1):
-            with self.subTest(cut=cut):
-                self.transcript([says(0, "x", tokens=20000), says(5, "y", tokens=20000)])
-                self.transcript([says(6, "z", tokens=30000)], sid=ID_B)
-                self.open_("--project", "vega")
-                self.ok("open", self.folder, "--resume", CLAUDE_CODE_SESSION_ID=ID_B)
-                lines = self.read(path).splitlines()
-                lines[cut] = lines[cut][:60]
-                self.write(path, "\n".join(lines) + "\n")
-                self.ok("note", "inline", text="x", CLAUDE_CODE_SESSION_ID=ID_B)
-                self.assertIn("an open event could not be read", self.ok("close", CLAUDE_CODE_SESSION_ID=ID_B))
-                r = self.rows()[-1]
-                self.assertEqual({r[k] for k in recorder.FROM_TRANSCRIPTS + ("late_reminders", "reports_sent_back", "rounds", "incidents_found")}, {None})
-                self.assertIn("an open event could not be read", r["window_unknown"])
-                self.assertEqual((r["topic"], r["project"], r["sessions"], r["recorded"]["inline"]), ("a topic", "vega", [ID_A, ID_B], 1))
-                self.assertEqual(r["opened"], self.lines(os.path.join(self.state, "opened.jsonl"))[-2]["epoch"])
-                # without run.json the registry still knows
-                os.remove(os.path.join(self.folder, "run.json"))
-                meta = recorder.meta_of(self.folder, recorder.read_events(self.folder)[0])
-                self.assertEqual((meta["topic"], meta["project"], sorted(meta["sessions"]), meta["opened"]), ("a topic", "vega", [ID_A, ID_B], r["opened"]))
-                self.folder += "x"
-                path = os.path.join(self.folder, "events.jsonl")
+    def reviewers(self, **said):
+        for name, (s, text) in said.items():
+            self.transcript([given(s - 1, "x"), says(s, text, end=True)], agent=name.replace("_", "-"))
 
-    def test_which_lost_lines_cost_the_window(self):
-        for line, lost in (('{"id": "x", "epo', True), ('{"kind": "open", "epoch": "x"}', True), ('{"kind": "close"', True), ('{"kind": "check", "pie', False),
-                           ('{"kind": "check", "te{"kind": "open"}', True), ('{"kind": "veto", "text": "\\"kind\\": \\"open\\"', False)):
-            with self.subTest(line):
-                self.assertEqual(bool(recorder.window_lost([(1, line)])), lost)
-        self.assertIsNone(recorder.window_lost([]))
-
-    def test_noted_rounds_win_over_names(self):
+    def rounds(self, *notes):
+        """The rounds of a close at T0 + 1000, each note made at its time."""
         self.run_with()
-        for name in ("reviewer-api-r1", "reviewer-web-r1", "reviewer-r1"):
-            self.transcript([given(1, "x"), says(2, "FINDINGS: 9", end=True)], agent=name)
-        self.note("round", "--piece", "api", "--n", "3")
-        self.note("round", "--piece", "api", "--n", "1")
+        for _, more, n in notes:
+            self.note("round", "--piece", "api", "--n", str(n), *more)
+        self.at(0, *(s for s, _, _ in notes))
         self.ok("close")
-        self.assertEqual(self.rows()[0]["rounds"], {"api": {"findings": [3, 1], "from": "events"}, "web": {"findings": [9], "from": "names"},
-                                                    "(run)": {"findings": [9], "from": "names"}})
+        return self.rows()[-1]["rounds"]
+
+    def test_rounds_are_the_notes_and_the_names(self):
+        self.reviewers(reviewer_api_r1=(100, "FINDINGS: 9"), reviewer_api_r2=(200, "it was long"), reviewer_api_r3=(300, "FINDINGS: 2"),
+                       reviewer_web_r1=(50, "FINDINGS: 1"), reviewer_r1=(60, "hm"))
+        others = {"web": {"findings": [1], "from": ["reviewer"]}, "(run)": {"findings": [None], "from": ["name"]}}
+        for notes, findings, sources in (
+                ([(150, (), 3)], [3, None, 2], ["note", "name", "reviewer"]),
+                ([(250, (), 3)], [9, 3, 2], ["reviewer", "note", "reviewer"]),
+                ([(250, ("--agent", "reviewer-api-r1"), 3)], [3, None, 2], ["note", "name", "reviewer"]),
+                ([(250, ("--agent", "reviewer-api-r2"), 4), (260, ("--agent", "reviewer-api-r1"), 3)], [3, 4, 2], ["note", "note", "reviewer"]),
+                # noted together at the end
+                ([(400, (), 5), (401, (), 4), (402, (), 3)], [5, 4, 3], ["note"] * 3),
+                # a round by a reviewer whose name does not say it
+                ([(150, (), 5), (151, (), 4)], [5, 4, None, 2], ["note", "note", "name", "reviewer"])):
+            with self.subTest(notes):
+                self.folder += "x"
+                self.assertEqual(self.rounds(*notes), {"api": {"findings": findings, "from": sources}, **others})
+                self.assertIn(f"| {len(findings) + 2} in 3 |", self.ok("show"))
+
+    def test_a_note_after_the_close_moves_the_end(self):
+        self.run_with(says(100, "", tokens=1000), says(5000, "", tokens=5000), says(30000, "", tokens=90000))
+        self.ok("close")
+        self.note("dropin", text="one more thing")
+        self.at(0, 200, 6000)
+        self.ok("close")
+        self.at(0, 200, 6000, 6100)
+        for command in ("show",), ("ledger",):
+            self.assertNotIn("open since", self.ok(*command))
+        r = self.rows()[-1]
+        self.assertEqual(r["recorded"]["dropin"], 1)
+        self.assertIn("includes idle time: ", r["idle_time"])
+        self.assertIn("includes idle time: ", self.read(os.path.join(self.folder, "summary.md")))
+        self.assertIn("includes idle time: ", self.ok("show"))
+        self.assertIn("includes idle time: ", self.ok("close", "--dry-run"))
+
+    def test_an_opening_that_is_lost_makes_the_window_unknown(self):
+        for text in ("{", '{"topic": "a topic", "sessions": ["x"]}', None):
+            with self.subTest(text):
+                self.folder += "x"
+                path = os.path.join(self.folder, "run.json")
+                self.transcript([says(0, "x", tokens=20000)])
+                self.open_("--project", "vega")
+                self.write(path, text) if text else os.remove(path)
+                # a resume cannot know it either, and must not make one up
+                self.ok("open", self.folder, "--resume", CLAUDE_CODE_SESSION_ID=ID_B)
+                self.note("inline", text="x")
+                self.assertIn("run.json does not say when the run was opened", self.ok("close"))
+                r = self.rows()[-1]
+                self.assertEqual({r[k] for k in recorder.FROM_TRANSCRIPTS + ("opened", "late_reminders", "reports_sent_back", "rounds", "incidents_found")}, {None})
+                self.assertIn("run.json does not say", r["window_unknown"])
+                self.assertEqual((r["topic"], r["project"], r["recorded"]["inline"]), ("a topic", "vega", 1))
+                self.assertLessEqual({ID_A, ID_B}, set(r["sessions"]))
+
+    def test_a_lost_open_line_costs_nothing(self):
+        self.run_with(says(50, "", tokens=4000))
+        self.ok("open", self.folder, "--resume", CLAUDE_CODE_SESSION_ID=ID_B)
+        self.transcript([says(60, "z", tokens=3000)], sid=ID_B)
+        path = os.path.join(self.folder, "events.jsonl")
+        self.write(path, "\n".join(line[:40] for line in self.read(path).splitlines()) + "\n")
+        self.ok("close")
+        [r] = self.rows()
+        self.assertEqual((r["main_weighted_k"], r["sessions"], r["malformed_events"], r["window_unknown"], r["opened"]), (8, [ID_A, ID_B], 2, None, T0))
 
     def test_without_a_transcript(self):
         self.open_()
@@ -546,9 +677,9 @@ class Close(Base):
         events = self.events()
         events[1]["epoch"] = T0 + 1000
         self.write(path, "".join(json.dumps(e) + "\n" for e in events))
-        # both sessions went on outside the time they held the run
-        self.transcript([says(0, "x", tokens=1000), says(1001, "y", tokens=50000)])
-        self.transcript([says(999, "x", tokens=70000), says(1001, "y", tokens=2000)], sid=ID_B)
+        # one window for both sessions: what either did before the opening is outside
+        self.transcript([says(-5, "x", tokens=50000), says(0, "x", tokens=1000)])
+        self.transcript([says(-5, "x", tokens=70000), says(1001, "y", tokens=2000)], sid=ID_B)
         self.ok("close", CLAUDE_CODE_SESSION_ID=ID_B)
         [r] = self.rows()
         self.assertEqual((r["main_weighted_k"], r["agents_weighted_k"], r["sessions"]), (3, 3, [ID_A, ID_B]))
@@ -560,7 +691,7 @@ class Messages(Base):
     def numbers(self, main, agent):
         self.transcript(main)
         self.transcript(agent, agent="builder-api")
-        return run_numbers.collect([(ID_A, T0, T0 + 10000)])
+        return run_numbers.collect([ID_A], T0, T0 + 10000)
 
     def test_a_reminder_to_a_busy_agent(self):
         n = self.numbers(
@@ -572,17 +703,36 @@ class Messages(Base):
         [r] = n["late_reminders"]
         self.assertEqual((r["key"], r["ts"] - T0, r["first_ts"] - T0, r["delivered"] - T0), ("s2", 520, 100, 501))
 
+    def test_a_turn_cut_off_ends_at_its_last_record(self):
+        for resumed in (given(5001, "go on"), given(5020, "go on"), user(5001, "go on", origin={"kind": "human"})):
+            with self.subTest(resumed["timestamp"]):
+                n = self.numbers([human(3000, "where are we?"), send(5000, "builder-api", "go on", "s1"), human(5050, "and now?")],
+                                 [given(0, "build"), says(60, "", ("t", "Bash", {})), user(120, [{"type": "tool_result", "content": "ok"}]),
+                                  resumed, says(5120, "done", end=True)])
+                self.assertEqual((n["agent_running_min"], n["messages_to_busy"], n["user_messages"], n["user_messages_agent_running"], n["returns"]),
+                                 (4, 0, 2, 1, 1))
+        # what a hook or a compaction puts into a turn does not end it
+        for inside in (user(900, "a hint", isMeta=True), user(900, "the story so far", isCompactSummary=True),
+                       user(900, [{"type": "tool_result", "content": "ok"}, {"type": "text", "text": "ok"}])):
+            n = self.numbers([], [given(0, "build"), says(60, "", ("t", "Bash", {})), inside, says(1200, "done", end=True)])
+            self.assertEqual(n["agent_running_min"], 20)
+
+    def test_a_message_that_waited_for_an_idle_agent(self):
+        n = self.numbers([send(600, "builder-api", "fix it", "s1")], [given(0, "build"), says(500, "built", end=True), given(660, "fix it")])
+        self.assertEqual((n["messages_to_busy"], n["busy_wait_max_min"]), (0, None))
+
     def test_a_message_nobody_was_seen_to_read(self):
         late = send(700, "builder-api", "and the logo", "s2")
-        for name, agent, busy in (("still at work", [given(501, "fix it"), says(600, "", ("t", "Bash", {}))], 2),
+        for name, agent, busy in (("still at work", [given(501, "fix it"), says(800, "", ("t", "Bash", {}))], 2),
+                                  ("silent since", [given(501, "fix it"), says(600, "", ("t", "Bash", {}))], 1),
                                   ("idle since", [given(501, "fix it"), says(600, "fixed", end=True)], 1)):
             with self.subTest(name):
                 n = self.numbers([send(100, "builder-api", "fix it", "s1"), late], [given(0, "build"), says(500, "built", end=True), *agent])
                 self.assertEqual((n["messages_to_busy"], n["busy_wait_median_min"], n["busy_wait_max_min"], n["deliveries_not_seen"]), (busy, 6.7, 6.7, 1))
                 self.assertEqual(n["not_seen"], [{"ts": T0 + 700, "to": "builder-api", "busy": busy == 2}])
                 # read or not, the second message after the first one is a reminder
-                self.assertEqual(len(n["late_reminders"]), busy - 1)
-        n = self.numbers([late], [given(0, "build"), says(5, "", ("t", "Bash", {}))])
+                self.assertEqual(len(n["late_reminders"]), name != "idle since")
+        n = self.numbers([late], [given(0, "build"), says(705, "", ("t", "Bash", {}))])
         self.assertEqual((n["messages_to_busy"], n["busy_wait_median_min"]), (1, None))
 
     def test_what_is_not_a_reminder(self):
