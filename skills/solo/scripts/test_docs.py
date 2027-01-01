@@ -379,6 +379,13 @@ class Docs(unittest.TestCase):
         record = text[text.index("\n## 8. Record"):text.index("\n## 9. ")]
         self.assertLess(record.index("tick.sh"), record.index("**Brief**"))
 
+    def test_the_readme_of_the_scripts_names_each(self):
+        text = read(ROOT, "solo/scripts/README.md")
+        names = [n for n in os.listdir(os.path.join(ROOT, "solo", "scripts")) if n.endswith((".py", ".sh")) and not n.startswith("test_")]
+        self.assertEqual([n for n in sorted(names) if n not in text], [])
+        row = " ".join(line.split(" | ")[0] for line in text.split("\n") if line.startswith("| `state.py"))
+        self.assertEqual([c for c in sorted(subcommands(ROOT, "state.py")) if not re.search(rf"(?<![\w-]){c}(?![\w-])", row)], [])
+
     def test_a_path_to_the_installed_skill(self):
         self.one(self.broken("solo-prep/checklists/ready.md", "## ", "Read ~/" + INSTALLED + "/SKILL.md\n\n## "),
                  "installed path:", "ready.md")
