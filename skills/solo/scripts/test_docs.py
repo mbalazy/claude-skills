@@ -224,6 +224,7 @@ RULES = [
     ("`budget: <minutes>` at the start of a line in", ["solo/prompts/queue-contract.md", "solo/prompts/task.md"]),
     ("`--budget <minutes>`", ["solo/prompts/queue-contract.md"]),
     ("else 120", ["solo/prompts/queue-contract.md"]),
+    ("the full check runs once, twice for the first task on a package", ["solo/prompts/queue-contract.md"]),
     ("notes what ate them, commits what is green and PARKS the task", ["solo/prompts/queue-contract.md"]),
     ("Over budget HERE parks nothing that is done and green", ["solo/prompts/task.md"]),
     # Asked for between two calls, the text was never written; at the end of a turn there is always one.

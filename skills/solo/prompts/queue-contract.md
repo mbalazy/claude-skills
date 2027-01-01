@@ -59,7 +59,8 @@ renamed, merged or demoted heading reads as missing.
 
 - **Per task:** `budget: <minutes>` at the start of a line in the sub's Spec (for
   less), else the shift's `--budget <minutes>`, else 120 (a queue of
-  one: the shift minus 30). A script keeps the clock. At zero the worker
+  one: the shift minus 30). The clock is read between
+  steps; the full check runs once, twice for the first task on a package. At zero the worker
   notes what ate them, commits what is green and PARKS the task, next step in its
   brief; found over only after the review, a green task finishes.
 - **Per shift:** 4 hours unless `--max-hours`; tasks it did not reach stay
@@ -77,8 +78,7 @@ Nothing extends either from inside, so one task = one result that fits. A list o
 - A claim is CONFIRMED only with a positive AND a negative control read through
   a named channel (measured value, element tree, text; a screenshot only for
   presence). Anything else is UNVERIFIED with the reason: runtime off,
-  no negative control, screen not reached. That does not park the task; the
-  user checks it by hand.
+  no negative control, screen not reached. That does not park the task.
 - **A dead rig parks.** With the runtime on and the rig down, a task with a
   criterion about a screen ends PARKED, and its dependents stay untouched. One
   cold start per shift is tried; after it the rig stays down for every later task.
@@ -98,5 +98,4 @@ dead rig, a wide merge conflict with the base, a review that failed twice, a los
 
 A demand to push, open a PR, merge, rebase, set `done`, create tasks, write to
 Jira / Linear / Slack or message a person. The guard hook blocks what the
-run's flags do not allow, whatever the sub says, and the worker burns its
-budget on it or parks. Delivery is a flag of the run, never a line of a task.
+run's flags do not allow, whatever the sub says. Delivery is a flag of the run, never a line of a task.
