@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""The markdown of solo, solo-prep and solo-retro against the files and scripts it names.
+Run: python3 test_docs.py
+
+A prompt that names a file that moved, or an option a script does not take, costs a shift
+at the moment nobody is there to fix it. `problems(root)` returns what is wrong in a
+`skills` directory; each rule is also run on a copy broken on purpose."""
+import os
+import re
+import shutil
+import tempfile
+import unittest
+
+ROOT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..")
+SKILLS = ("solo", "solo-prep", "solo-retro")
+
+# Names the prose uses for a skill's directory. Without a prefix a path is the skill's own.
+NAMED = {"<solo>": "solo", "<prep>": "solo-prep", "<retro>": "solo-retro", "<simulator-verify>": "simulator-verify"}
+OWN = ("", "<skill>", "<this skill>", "<Skill directory>", "<absolute path of this skill>")
+# The config dir holds agents that are not part of these skills, or installed links.
+OUTSIDE = ("<config dir>", "~/.claude")
+PATH = re.compile(r"((?:(?:<[^<>\n]+>|[\w.~-]+)/)*)((?:scripts|prompts|templates|checklists|agents|reference)/[\w.-]+\.(?:md|py|sh))\b")
+
+OPTION_SCRIPTS = {"shift-open.sh": "solo", "shift-close.sh": "solo", "launch-check.sh": "solo", "runlog.py": "solo",
+                  "incidents.py": "solo", "check-queue.py": "solo-prep", "retro.py": "solo-retro"}
+
+# After a compaction a skill comes back cut to 5,000 tokens, about 12,750 characters of this
+# text; a Bash output over 30,000 characters comes back as a 2,000-character preview.
+LIMITS = [
+    (12000, ["solo/SKILL.md"]),
+    (12000, ["solo-prep/SKILL.md"]),
+    (6000, ["solo/prompts/queue-contract.md"]),
+    (30000, ["solo/SKILL.md", "solo/prompts/launch.md"]),
+    (30000, ["solo/SKILL.md", "solo/prompts/session.md"]),
+    (30000, ["solo/SKILL.md", "solo/prompts/loop.md"]),
+    (30000, ["solo/prompts/launch.md", "solo/prompts/loop.md"]),
+    (30000, ["solo/prompts/acceptance.md", "solo/prompts/report.md"]),
+    (30000, ["solo/prompts/queue-contract.md", "solo-prep/templates/tasks.md", "solo-prep/templates/example-sub.md"]),
+]
+
+INSTALLED = ".claude/skills/" + "solo"
+# settings.json needs one fixed path for the hook: no skill directory is known to it.
+INSTALLED_OK = {"solo/README.md": '"command": "python3 ~/' + INSTALLED + '/scripts/guard.py"'}
+
+
+def read(root, rel):
+    with open(os.path.join(root, rel), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def files(root, suffixes):
+    for skill in SKILLS:
+        for folder, dirs, names in os.walk(os.path.join(root, skill)):
+            dirs[:] = [d for d in dirs if d != "__pycache__"]
+            for name in sorted(names):
+                if name.endswith(suffixes):
+                    yield os.path.relpath(os.path.join(folder, name), root)
+
+
+def target(root, rel, prefix, path):
+    """The file a path in `rel` means, or None when its prefix is not one we know."""
+    prefix = prefix.rstrip("/")
+    skill = rel.split(os.sep)[0]
+    if prefix in OWN:
+        return os.path.join(root, skill, path)
+    if prefix in NAMED:
+        return os.path.join(root, NAMED[prefix], path)
+    if prefix.startswith(".."):
+        return os.path.join(root, os.path.dirname(rel), prefix, path)
+    name = re.sub(r"^(?:~/\.claude/)?skills/", "", prefix)
+    return os.path.join(root, name, path) if re.fullmatch(r"[\w-]+", name) and os.path.isdir(os.path.join(root, name)) else None
+
+
+def missing_paths(root):
+    out = []
+    for rel in files(root, ".md"):
+        for prefix, path in PATH.findall(read(root, rel)):
+            if prefix.rstrip("/") in OUTSIDE:
+                continue
+            full = target(root, rel, prefix, path)
+            if full is None or not os.path.isfile(full):
+                out.append(f"path: {rel} names {prefix}{path}, which is not there")
+    return out
+
+
+def accepted(root, script):
+    """The options a script takes, from the code that handles them: argparse declarations,
+    `case` labels and tests of $1 in shell, comparisons with argv in python."""
+    code = "\n".join(line for line in read(root, f"{OPTION_SCRIPTS[script]}/scripts/{script}").split("\n")
+                     if not line.lstrip().startswith("#"))
+    if "add_argument(" in code:
+        return set(re.findall(r'add_argument\((?:"-\w", )?"(--[\w-]+)"', code))
+    if script.endswith(".sh"):
+        return set(re.findall(r'(?:^|\bin)\s*(--[\w-]+)\)', code, re.M)) | set(re.findall(r'"\$\{1:-\}" = "(--[\w-]+)"', code))
+    return set(re.findall(r'(?:[!=]= \[?|, )"(--[\w-]+)"\]?(?= |:|\]|\))', code)) | set(re.findall(r'"(--[\w-]+)" in (?:sys\.)?argv', code))
+
+
+def calls(text):
+    """[(script, arguments)] of every call shown in a fence or in backticks."""
+    spans, prose, fence = [], [], None
+    for line in text.split("\n"):
+        if line.lstrip().startswith("```"):
+            if fence is not None:
+                # A comment line under a command says which more options it takes.
+                spans += re.sub(r"\\\n|\n\s*#", " ", "\n".join(fence)).split("\n")
+            fence = [] if fence is None else None
+        elif fence is not None:
+            fence.append(line)
+        else:
+            prose.append(line)
+    for block in re.split(r"\n\s*\n", "\n".join(prose)):
+        spans += [" ".join(s.split()) for s in re.findall(r"`([^`]+)`", block)]
+    names = "|".join(re.escape(s) for s in OPTION_SCRIPTS)
+    out = []
+    for span in spans:
+        for m in re.finditer(rf"(?<![\w-])({names})(?![\w-])((?:<[^<>]*>|[^;&)])*)", span):
+            out.append((m.group(1), m.group(2)))
+    return out
+
+
+def unknown_options(root):
+    known = {script: accepted(root, script) for script in OPTION_SCRIPTS}
+    out = []
+    for rel in files(root, ".md"):
+        for script, args in calls(read(root, rel)):
+            for option in re.findall(r"(?<![\w-])--[a-z][\w-]*", re.sub(r"<[^<>]*>", " ", args)):
+                if option not in known[script]:
+                    out.append(f"option: {rel} shows {script} {option}, which the script does not take")
+    return out
+
+
+def too_long(root):
+    out = []
+    for limit, names in LIMITS:
+        size = sum(len(read(root, n)) for n in names)
+        if size > limit:
+            out.append(f"size: {' + '.join(names)} is {size} characters, the limit is {limit}")
+    return out
+
+
+def installed_paths(root):
+    out = []
+    for rel in files(root, (".md", ".py", ".sh", ".yaml")):
+        for n, line in enumerate(read(root, rel).split("\n"), 1):
+            if INSTALLED in line and not (rel in INSTALLED_OK and INSTALLED_OK[rel] in line):
+                out.append(f"installed path: {rel}:{n} names ~/{INSTALLED}, so a copy of the skills would use the installed one")
+    return out
+
+
+def problems(root):
+    return missing_paths(root) + unknown_options(root) + too_long(root) + installed_paths(root)
+
+
+class Docs(unittest.TestCase):
+    maxDiff = None
+
+    def broken(self, rel, old, new):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = os.path.join(tmp.name, "skills")
+        os.makedirs(root)
+        for name in os.listdir(ROOT):
+            source = os.path.join(ROOT, name)
+            if name in SKILLS:
+                shutil.copytree(source, os.path.join(root, name), ignore=shutil.ignore_patterns("__pycache__"))
+            elif os.path.isdir(source):
+                os.symlink(os.path.realpath(source), os.path.join(root, name))
+        text = read(root, rel)
+        self.assertIn(old, text)
+        with open(os.path.join(root, rel), "w", encoding="utf-8") as fh:
+            fh.write(text.replace(old, new, 1))
+        return problems(root)
+
+    def one(self, found, *parts):
+        self.assertEqual(len(found), 1, found)
+        for part in parts:
+            self.assertIn(part, found[0])
+
+    def test_the_skills_as_they_are(self):
+        self.assertEqual(problems(ROOT), [])
+
+    def test_the_rules_look_at_something(self):
+        paths = [p for rel in files(ROOT, ".md") for p in PATH.findall(read(ROOT, rel))]
+        shown = [(s, o) for rel in files(ROOT, ".md") for s, args in calls(read(ROOT, rel))
+                 for o in re.findall(r"--[a-z][\w-]*", args)]
+        self.assertGreater(len(paths), 100)
+        self.assertEqual({s for s, _ in shown}, set(OPTION_SCRIPTS))
+        for script in OPTION_SCRIPTS:
+            self.assertTrue(accepted(ROOT, script), script)
+
+    def test_a_prompt_that_moved(self):
+        self.one(self.broken("solo/SKILL.md", "prompts/launch.md", "prompts/lunch.md"), "path:", "prompts/lunch.md")
+
+    def test_a_sibling_script_that_moved(self):
+        self.one(self.broken("solo-prep/SKILL.md", "<solo>/scripts/launch-check.sh", "<solo>/scripts/preflight.sh"),
+                 "path:", "preflight.sh")
+
+    def test_a_path_under_a_name_nobody_defined(self):
+        self.one(self.broken("solo-prep/SKILL.md", "<solo>/prompts/queue-contract.md", "<runner>/prompts/queue-contract.md"),
+                 "path:", "<runner>")
+
+    def test_an_option_in_a_call_over_several_lines(self):
+        self.one(self.broken("solo/prompts/launch.md", "[--max-hours H]\n   --base <base>", "[--max-hours H]\n   --onto <base>"),
+                 "option:", "shift-open.sh --onto")
+
+    def test_an_option_the_script_dropped(self):
+        found = self.broken("solo-prep/scripts/check-queue.py", 'add_argument("--start-here"', 'add_argument("--start-now"')
+        self.assertTrue(found)
+        for line in found:
+            self.assertIn("check-queue.py --start-here", line)
+
+    def test_an_option_of_every_other_script(self):
+        for rel, old, new in (
+                ("solo/prompts/session.md", "shift-close.sh --stale", "shift-close.sh --old"),
+                ("solo/prompts/loop.md", "launch-check.sh <repo> --workers", "launch-check.sh <repo> --agents"),
+                ("solo-retro/SKILL.md", "runlog.py --show", "runlog.py --print"),
+                ("solo/prompts/acceptance.md", "incidents.py <state> --write", "incidents.py <state> --save"),
+                ("solo-retro/SKILL.md", "[--project <slug>]\n```", "[--slug <slug>]\n```")):
+            with self.subTest(new):
+                self.one(self.broken(rel, old, new), "option:", new.split(" ")[0].strip("["))
+
+    def test_a_file_that_grew(self):
+        for rel, count in (("solo/SKILL.md", 2000), ("solo-prep/SKILL.md", 2000), ("solo/prompts/queue-contract.md", 2000)):
+            with self.subTest(rel):
+                self.one(self.broken(rel, "\n# ", "\n" + "x" * count + "\n# ") if rel.endswith("SKILL.md")
+                         else self.broken(rel, "# ", "x" * count + "\n# "), "size:", rel)
+
+    def test_two_files_read_together_that_grew(self):
+        found = self.broken("solo/prompts/launch.md", "# ", "x" * 20000 + "\n# ")
+        self.assertEqual({f.split(" is ")[0] for f in found},
+                         {"size: solo/SKILL.md + solo/prompts/launch.md", "size: solo/prompts/launch.md + solo/prompts/loop.md"})
+
+    def test_a_path_to_the_installed_skill(self):
+        self.one(self.broken("solo-prep/checklists/ready.md", "## ", "Read ~/" + INSTALLED + "/SKILL.md\n\n## "),
+                 "installed path:", "ready.md")
+
+    def test_the_hook_line_is_the_only_one_allowed_in_the_readme(self):
+        self.one(self.broken("solo/README.md", "## Launch", "See ~/" + INSTALLED + "/prompts.\n\n## Launch"),
+                 "installed path:", "README.md")
+
+
+if __name__ == "__main__":
+    unittest.main()

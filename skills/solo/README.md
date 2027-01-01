@@ -77,7 +77,9 @@ Every closed shift is recorded in `~/.claude/solo/runs.jsonl`
 `/solo-retro` prints, are counted by `scripts/shift_counts.py` over the time the
 guard was in force, which the scripts log in `~/.claude/solo/events.jsonl`. Tests:
 `python3 scripts/test_guard.py`, `test_report_back.py`, `test_shift_counts.py`,
-`test_incidents.py`. `scripts/incidents.py` turns what went wrong in a shift into
+`test_incidents.py`, and `test_docs.py`, which holds the markdown of the three
+solo skills to the files, options and sizes it names: run it after every edit of
+a prompt. `scripts/incidents.py` turns what went wrong in a shift into
 entries of the project's `solo` journal at the close.
 
 When a `/solo <queue>` shift ends it messages the Claude Code session that prepared the queue

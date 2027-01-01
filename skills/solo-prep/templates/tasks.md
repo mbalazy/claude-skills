@@ -6,7 +6,7 @@ complete sub; `scripts/check-queue.py` enforces everything marked "checked".
 ## Heading contract (checked)
 
 pm finds a section by its exact `## ` heading, and the runner looks for these
-names (who reads which: solo's `prompts/queue-contract.md`). Use them verbatim, at level two, in this
+names (who reads which: `<solo>/prompts/queue-contract.md`). Use them verbatim, at level two, in this
 order. Extra `## ` sections may follow (`## Sources`, `## Gate`), but a contract
 heading is never renamed, merged or demoted: `## Shared context` is not
 `## Context`, and `#### Context` is not either.

@@ -10,10 +10,13 @@ Closes the loop for `solo`: the shift leaves artifacts on its own
 (state file, report, transcript, journal); this turns them into decisions.
 Numbers first, judgement second, changes only with the user's ack.
 
+`<retro>` is this skill's own directory (the "Base directory for this skill"
+line), `<solo>` the directory `solo` next to it: `<retro>/../solo`.
+
 ## Step 1: The numbers
 
 ```
-python3 ~/.claude/skills/solo-retro/scripts/retro.py [<shift-id>|latest] [--project <slug>]
+python3 <retro>/scripts/retro.py [<shift-id>|latest] [--project <slug>]
 ```
 
 It finds the state file under `~/.claude/pm/<slug>/.shift/`, the report next
@@ -27,7 +30,7 @@ made plus those written by hand -, shift-close). `--json`
 for the raw shape. No transcript found = say so; the state file and report
 still answer most of it.
 
-Then `python3 ~/.claude/skills/solo/scripts/runlog.py --show 10`: the shift's
+Then `python3 <solo>/scripts/runlog.py --show 10`: the shift's
 row says `incidents <found> journaled <written>`. Found above written = a
 malformed note, a failed write or no `solo` journal (`incidents.py
 <state-file>`, next to it, names which). 0 found in a shift with a parked or
@@ -46,7 +49,7 @@ very long task = nobody noted anything, itself a finding.
 3. **Compaction** - how many, and WHERE: between tasks (harmless by design)
    or inside one (the case the state file exists for). For each inside one,
    read the transcript around the boundary: did the session re-read the
-   state file and `prompts/task.md`, did it redo or skip a step (a branch
+   state file and `<solo>/prompts/task.md`, did it redo or skip a step (a branch
    created twice, a gate run twice, a review missing)? This is what decides
    the `--autocompact` window in the launch abbreviation: compactions inside
    tasks -> raise (400k); none all night -> the window can drop (250k).
@@ -63,15 +66,15 @@ With one shift, report observations, not statistics, and say so.
 ## Step 3: Recommendations, mapped to the lever
 
 - **autocompact window** (the launch abbreviation in the user's shell config): from question 3 only.
-- **solo prompts** (`~/.claude/skills/solo/prompts/*.md`): a
+- **solo prompts** (`<solo>/prompts/*.md`): a
   step that left no mark, a decision the model kept re-deriving, a runtime
   reading taken without both controls.
-- **guard / scripts** (`~/.claude/skills/solo/scripts/`): a block that
+- **guard / scripts** (`<solo>/scripts/`): a block that
   should not have happened, a write that should have been blocked (check
   with `guard.py --explain`).
 - **project setup** (`project.yaml`, MCP registration, journals): what
   onboarding-projects should have caught.
-- **the task specs** (`batch-prep` Step 4 shape via `prompts/intake.md`): a
+- **the task specs** (`batch-prep` Step 4 shape via `<solo>/prompts/intake.md`): a
   task that failed on a missing precondition, not on the work.
 
 Propose only. Then, with the ack: apply the edits, and record the retro as
@@ -83,7 +86,7 @@ append-only, an open entry closes only through a later one.
 
 An entry stays open until a later one resolves it, so fixed problems pile up.
 
-1. `python3 ~/.claude/skills/solo-retro/scripts/journals.py --list` (narrow it
+1. `python3 <retro>/scripts/journals.py --list` (narrow it
    with `--tag`, `--project`): the open entries of every project, with ids.
 2. Per candidate, the proof that the fix exists TODAY: the file and line of the
    skill, or the test, that you opened just now. Never the entry's own words,

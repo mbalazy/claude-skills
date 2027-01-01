@@ -193,7 +193,7 @@ never patched by hand.
 
 ```
 python3 <prep>/scripts/check-queue.py <tracker-id> [--start-here]
-# --sim: also --sim-udid <SIM_UDID> --wda-port <WDA_PORT>; on Android --android-serial <SERIAL> [--u2-port <PORT>]
+# on a simulator also --sim-udid <SIM_UDID> --wda-port <WDA_PORT>; on Android --android-serial <SERIAL> [--u2-port <PORT>]
 ```
 
 The script checks what can be checked mechanically (its docstring lists it);
