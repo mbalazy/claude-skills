@@ -499,7 +499,8 @@ class Budget(Journal):
         self.assertEqual(r.returncode, 1)
         self.assertIn("TASK vega-1: 2 min - OVER BUDGET (1)", r.stdout)
         text = " ".join(self.read(os.path.join(HERE, "..", "prompts", "task.md")).split())
-        self.assertIn("`budget: <minutes>` at the start of a line in this task's Spec, which you then give to every `tick.sh` as its second argument", text)
+        self.assertIn("`budget: <minutes>` at the start of a line in this task's Spec, the smaller of the two", text)
+        self.assertIn("to every `tick.sh` as its second argument", text)
 
     def test_the_budget_step_says_to_note(self):
         for name, step in (("task.md", r"exit 1 = over budget: note it, kind `budget`, form below"), ("session.md", r"Over budget: note it \(kind `budget`, form: `prompts/task.md` step 1\)")):

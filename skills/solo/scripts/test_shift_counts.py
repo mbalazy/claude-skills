@@ -579,6 +579,23 @@ class Scripts(Base):
         self.assertIn("task vega-1: 0 min of 77", tick)
         self.assertIn("run: 0 min of 240", tick)
 
+    def test_a_task_never_gets_more_than_the_shift(self):
+        now = int(time.time())
+        for shift, task, minutes, budget in (("120", "300", 200, 120), ("120", "30", 40, 30), ("240", "", 200, 240), ("60", "x", 61, 60), (None, "300", 200, 120)):
+            with self.subTest(shift=shift, task=task):
+                self.write(os.path.join(self.solo, "events.jsonl"), "")
+                st = self.state("open 2020-01-02 10:00", log=[])
+                if shift:
+                    self.assertEqual(self.open_(st, ID_A, "--source", "pm", "--budget", shift).returncode, 0)
+                else:
+                    os.remove(os.path.join(self.solo, f"{ID_A}.active"))
+                with open(st, "a", encoding="utf-8") as f:
+                    f.write(f"- {DAY} 10:00 task-start vega-1 epoch={now - minutes * 60 - 5}\n")
+                r = self.sh("tick.sh", st, *([task] if task else []))
+                over = minutes >= budget
+                self.assertEqual(r.returncode, int(over), r.stdout + r.stderr)
+                self.assertIn(f"OVER BUDGET ({budget})" if over else f"{minutes} min of {budget}", r.stdout)
+
     def test_events_say_nothing_in_the_state_file(self):
         st = self.state(f"open {DAY} 10:00")
         self.open_(st)

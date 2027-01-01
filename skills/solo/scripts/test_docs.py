@@ -387,6 +387,10 @@ class Docs(unittest.TestCase):
         self.assertEqual(told[2:5], template[2:5])
         self.assertIn("for the reader only", task)
 
+    def test_the_smaller_budget_holds(self):
+        for rel in ("solo/prompts/task.md", "solo/scripts/README.md"):
+            self.assertIn("the smaller of the two", " ".join(read(ROOT, rel).split()), rel)
+
     def test_the_readme_of_the_scripts_names_each(self):
         text = read(ROOT, "solo/scripts/README.md")
         names = [n for n in os.listdir(os.path.join(ROOT, "solo", "scripts")) if n.endswith((".py", ".sh")) and not n.startswith("test_")]

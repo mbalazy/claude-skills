@@ -38,9 +38,9 @@ header, step 11 does not apply, and after step 10 you take the next id.
    0; a sub the user opens from the board must lead to this session as
    well). Stamp the clock:
    `scripts/note.sh <state-file> task-start <id>` - the budget counts from
-   here: the shift's (120 min unless its opening set another), or less by
-   `budget: <minutes>` at the start of a line in this task's Spec, which you then
-   give to every `tick.sh` as its second argument.
+   here: the shift's (120 min unless its opening set another) or
+   `budget: <minutes>` at the start of a line in this task's Spec, the smaller of
+   the two; give the Spec's to every `tick.sh` as its second argument.
    `scripts/tick.sh <state-file>` at the top of steps 4, 5, 6 and 7 tells
    you where you stand (exit 1 = over budget: note it, kind `budget`, form below,
    then step 8 as parked and 9-11; no exceptions, the budget was decided before you started).

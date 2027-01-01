@@ -2,14 +2,15 @@
 # Print the time spent on the current task and on the whole run; exit 1 when
 # either budget is over. Call it at the top of every step - the model has no
 # clock, this is it.
-# usage: tick.sh <state-file> [task-budget-min]   (default: BUDGET= from the run's marker, else 120)
+# usage: tick.sh <state-file> [task-budget-min]
+# The budget is the shift's, BUDGET= from the run's marker, else 120. A task may have less, never more.
 # The run's marker is the one naming this state file (resume-safe), else the one
 # named by the state file's <date>-<session-id>.md.
 # SOLO_DIR overrides the directory of the markers, as in shift-open.sh.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/real-path.sh"
-STATE=$(real_path "$1"); BUDGET="${2:-}"
+STATE=$(real_path "$1"); OWN="${2:-}"; BUDGET=""
 DIR="${SOLO_DIR:-$HOME/.claude/solo}"
 # The marker: the newest one whose STATE_FILE is this state file (a resumed
 # shift runs under a NEW session id, so the file name's id may be the old one).
@@ -18,10 +19,12 @@ if [ -z "$MARKER" ]; then
   SHIFT=$(basename "$STATE" .md | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}-//')
   MARKER="$DIR/$SHIFT.active"
 fi
-if [ -z "$BUDGET" ]; then
-  [ -f "$MARKER" ] && BUDGET=$(grep "^BUDGET=" "$MARKER" | cut -d= -f2)
-  BUDGET="${BUDGET:-120}"
-fi
+[ ! -f "$MARKER" ] || BUDGET=$(grep "^BUDGET=" "$MARKER" | cut -d= -f2 || true)
+BUDGET="${BUDGET:-120}"
+case "$OWN" in
+  ""|*[!0-9]*|???????*) ;;
+  *) if [ "$OWN" -lt "$BUDGET" ]; then BUDGET=$OWN; fi ;;
+esac
 NOW=$(date +%s)
 OVER=0
 LINE=$("$SCRIPT_DIR/state.py" "$STATE" log | awk -F'\t' '
