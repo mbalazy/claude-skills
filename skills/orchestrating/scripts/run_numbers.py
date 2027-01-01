@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""run_numbers.py - what the transcripts of an orchestrated run say about it. A module, no command line.
+
+recorder.py takes the row of a run from here at its close, reviewing-runs'
+numbers.py the longer view. Both pass the run's stretches: (session, start
+epoch, end epoch), one per time a session held the run. Transcripts are found,
+cut to the window and counted by solo's shift_counts.py, weighted by its
+runlog.py; only what solo has no use for is parsed here: turns of an agent,
+messages and their delivery, review rounds, the user's messages.
+
+How the approximate numbers are made:
+  a turn of an agent   from the record that starts it to the assistant record
+                       that ends it (stop_reason end_turn)
+  a busy agent         the message waited more than BUSY_WAIT_S for delivery:
+                       it arrives when the turn that was running ends
+  a late reminder      the next message to an agent after one that found it
+                       busy, sent within REACTION_S of the moment the agent
+                       read that one and before it returned again. The return
+                       that arrives at that moment was written before the agent
+                       read it, so it answers nothing, and the sender takes it
+                       for an agent that missed the message. Two messages that
+                       waited for the same turn to end are no reminder. New
+                       work sent at such a moment looks the same and is counted
+  findings             the reviewer's last `FINDINGS: <n>`; without one the
+                       highest item of a numbered list that starts at 1
+"""
+import json
+import os
+import re
+import statistics
+import sys
+from collections import Counter
+
+# realpath: the skill is installed as a link, its sibling is found in the repo.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "solo", "scripts"))
+import runlog
+import shift_counts
+
+SKILL = "orchestrating"
+BUSY_WAIT_S = 15
+# A later message is no reaction to the return that crossed the first one.
+REACTION_S = 300
+# The same text typed again this soon is a message sent twice or edited in place.
+RESENT_S = 120
+REVIEWER = re.compile(r"reviewer-(?:(.+)-)?r(\d+)$")
+NO_FINDINGS = re.compile(r"^\W*No (?:defects|findings)\b[^\n.:]{0,30}\bfound\W*$", re.M)
+
+
+def text_of(record):
+    """The plain text of a user or assistant record, without tool calls and results."""
+    content = (record.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return content
+    return "\n".join(b.get("text") or "" for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
+
+
+def tool_calls(record):
+    content = (record.get("message") or {}).get("content") if record.get("type") == "assistant" else None
+    return [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"] if isinstance(content, list) else []
+
+
+def squeezed(text):
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def sources(stretches):
+    """shift_counts' places for the run, None when a transcript is missing."""
+    found = [shift_counts.Stretch(session, start, end, None, False) for session, start, end in stretches]
+    return shift_counts.sources(shift_counts.Window(found, "events", 0))
+
+
+def loads_skill(record):
+    """Whether this record is the moment the session took the orchestrating skill."""
+    if any(c.get("name") == "Skill" and str((c.get("input") or {}).get("skill", "")).split(":")[-1] == SKILL for c in tool_calls(record)):
+        return True
+    text = text_of(record) if record.get("type") == "user" else ""
+    return bool(re.search(rf"<command-name>/?{SKILL}</command-name>", text)
+                or re.match(rf"\s*Base directory for this skill: \S*/{SKILL}\s", text))
+
+
+def findings(said):
+    """Number of findings in a reviewer's texts, oldest first; None when it cannot be read."""
+    whole = "\n".join(said)
+    stated = re.findall(r"^\W*FINDINGS:\W*(\d+)", whole, re.M)
+    if stated:
+        return int(stated[-1])
+    if NO_FINDINGS.search(whole):
+        return 0
+    items = {int(n) for n in re.findall(r"^\s{0,3}(?:#+\s*)?(?:\*\*)?(\d{1,2})[.)]\s", whole, re.M)}
+    n = 0
+    while n + 1 in items:
+        n += 1
+    return n or None
+
+
+def read_agents(places):
+    """[agent] - every subagent with a record inside the window."""
+    paths = {}
+    for path, by, start, end in places:
+        if by == "agents":
+            paths.setdefault(path, []).append((path, by, start, end))
+    out = []
+    for path, own in paths.items():
+        records = [(r, ts) for r, ts, _, _ in shift_counts.records(own, lambda l: '"type":"user"' in l.replace(" ", "") or '"type":"assistant"' in l.replace(" ", ""))
+                   if r.get("type") in ("user", "assistant")]
+        if not records:
+            continue
+        try:
+            with open(path[:-len(".jsonl")] + ".meta.json", encoding="utf-8") as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            meta = {}
+        kind = meta.get("customAgentType") or meta.get("agentType") or "unknown"
+        name = meta.get("name")
+        turns, start, last, said, received, ended = [], None, None, [], [], None
+        for r, ts in records:
+            last = ts
+            # One message is a record per content block, each with the stop reason.
+            if r["type"] == "assistant" and ended and (r.get("message") or {}).get("id") == ended:
+                turns[-1] = (turns[-1][0], ts, True)
+                said.append(text_of(r))
+                continue
+            start = ts if start is None else start
+            if r["type"] == "user":
+                text = squeezed(text_of(r))
+                if text:
+                    received.append((ts, text, set()))
+                continue
+            said += [text_of(r)] + [str((c.get("input") or {}).get("message", "")) for c in tool_calls(r) if c.get("name") == "SendMessage"]
+            if (r.get("message") or {}).get("stop_reason") == "end_turn":
+                turns.append((start, ts, True))
+                start, ended = None, (r.get("message") or {}).get("id")
+        if start is not None:
+            turns.append((start, last, False))
+        out.append({"name": name or f"({kind})", "id": os.path.basename(path)[len("agent-"):-len(".jsonl")], "path": path,
+                    "role": re.split(r"[-\d]", name)[0] or name if name else kind,
+                    "reviewer": (name or "").startswith("reviewer") or kind == "diff-reviewer",
+                    "turns": turns, "received": received, "said": said})
+    return out
+
+
+def read_main(places):
+    """What the session itself did, in time order."""
+    out = {"sends": [], "acts": [], "users": [], "sent_back": [], "last_text": None}
+    mains = [p for p in places if p[1] == "coordinator"]
+    for r, ts, _, _ in shift_counts.records(mains):
+        for c in tool_calls(r):
+            given = c.get("input") or {}
+            if c.get("name") == "SendMessage":
+                out["sends"].append({"key": c.get("id"), "ts": ts, "to": given.get("to"), "text": squeezed(str(given.get("message", "")))})
+            if c.get("name") in ("SendMessage", "Agent", "Task"):
+                out["acts"].append((ts, "delegate"))
+            elif c.get("name") in ("Bash", "Read"):
+                out["acts"].append((ts, "check"))
+        if r.get("type") == "assistant":
+            out["last_text"] = text_of(r).strip() or out["last_text"]
+        elif r.get("type") == "user":
+            if (r.get("hookFeedback") or {}).get("event") == "Stop":
+                out["sent_back"].append({"key": r.get("uuid"), "ts": ts, "text": squeezed(text_of(r))})
+            elif (r.get("origin") or {}).get("kind") == "human" and not r.get("isMeta"):
+                out["users"].append((ts, text_of(r)))
+        elif r.get("type") == "attachment":
+            # A message typed while the session works is stored only like this.
+            a = r.get("attachment") or {}
+            if a.get("type") == "queued_command" and (a.get("origin") or {}).get("kind") == "human":
+                out["users"].append((ts, str(a.get("prompt"))))
+    out["users"] = [(ts, text) for i, (ts, text) in enumerate(out["users"])
+                    if not any(text == old and ts - RESENT_S <= then for then, old in out["users"][:i])]
+    return out
+
+
+def deliver(sends, agents):
+    """Adds to every message: agent, delivered (epoch or None), wait_s, busy."""
+    for s in sends:
+        s.update(agent=None, delivered=None, wait_s=None, busy=False)
+        for a in agents:
+            if s["to"] not in (a["name"], a["id"]):
+                continue
+            s["agent"] = a["name"]
+            head = s["text"][:90]
+            # One record can hold several messages that waited together, but the
+            # same text sent twice was delivered twice.
+            hit = next((m for m in a["received"] if m[0] >= s["ts"] - 2 and head and head in m[1] and head not in m[2]), None)
+            if hit:
+                hit[2].add(head)
+                s.update(delivered=hit[0], wait_s=max(0, round(hit[0] - s["ts"])), busy=hit[0] - s["ts"] > BUSY_WAIT_S)
+                break
+
+
+def late_reminders(sends, agents):
+    """[{key, ts, to, first_ts, delivered}] - see the top; the key is the second message's id."""
+    out = {}
+    for first in sends:
+        if not first["busy"]:
+            continue
+        read = first["delivered"]
+        second = next((s for s in sends if s["agent"] == first["agent"] and s is not first and s["ts"] >= read), None)
+        answered = any(done and read < end <= second["ts"] for a in agents if a["name"] == first["agent"] for _, end, done in a["turns"]) if second else True
+        if not answered and second["ts"] - read <= REACTION_S:
+            out[second["key"]] = {"key": second["key"], "ts": second["ts"], "to": first["agent"], "first_ts": first["ts"], "delivered": read}
+    return list(out.values())
+
+
+def review_rounds(agents):
+    """{piece: {round: findings}} from names `reviewer-<piece>-r<n>`, and the names that do not say it."""
+    pieces, unnamed = {}, []
+    for a in agents:
+        if a["reviewer"]:
+            m = REVIEWER.match(a["name"])
+            if m:
+                pieces.setdefault(m.group(1) or "(run)", {})[int(m.group(2))] = a["findings"]
+            else:
+                unnamed.append(a["name"])
+    return {p: dict(sorted(r.items())) for p, r in pieces.items()}, unnamed
+
+
+def union_s(spans):
+    total = end = 0
+    for a, b in sorted(spans):
+        total += max(0, b - max(a, end))
+        end = max(end, b)
+    return total
+
+
+def collect(stretches):
+    """All of it, or None when a transcript of the run is not on disk: an unknown
+    number must never read as zero. Times are epochs, tokens thousands."""
+    places = sources(stretches)
+    if places is None:
+        return None
+    agents, main = read_agents(places), read_main(places)
+    calls, events = shift_counts.api_calls(places), shift_counts.events(places)
+    compactions = Counter(e["path"] for e in events if e["kind"] == "compaction")
+    for a in agents:
+        used = runlog.usage([c for c in calls if c["path"] == a["path"]])
+        a.update(weighted_k=used["weighted_k"], peak_ctx_k=used["peak_ctx_k"], calls=used["calls"], compactions=compactions[a["path"]],
+                 running_min=round(sum(end - start for start, end, _ in a["turns"]) / 60),
+                 findings=findings(a["said"]) if a["reviewer"] else None)
+    deliver(main["sends"], agents)
+    spans = [(start, end) for a in agents for start, end, _ in a["turns"]]
+    busy = [s["wait_s"] for s in main["sends"] if s["busy"]]
+    returns = sorted(end for a in agents if not a["reviewer"] for _, end, done in a["turns"] if done)
+    own = runlog.usage([c for c in calls if c["by"] == "coordinator"])
+    rounds, unnamed = review_rounds(agents)
+    return {
+        "wall_min": round(sum(end - start for _, start, end in stretches) / 60),
+        "agent_running_min": round(union_s(spans) / 60),
+        "agents": len(agents), "roles": dict(Counter(a["role"] for a in agents).most_common()),
+        "reviewers": sum(a["reviewer"] for a in agents),
+        "main_weighted_k": own["weighted_k"], "agents_weighted_k": sum(a["weighted_k"] for a in agents),
+        "main_peak_ctx_k": own["peak_ctx_k"],
+        "compactions_main": sum(e["kind"] == "compaction" and e["by"] == "coordinator" for e in events),
+        "compactions_agents": sum(a["compactions"] for a in agents),
+        "messages": len(main["sends"]), "messages_to_busy": len(busy),
+        "busy_wait_median_min": round(statistics.median(busy) / 60, 1) if busy else None,
+        "busy_wait_max_min": round(max(busy) / 60, 1) if busy else None,
+        "user_messages": len(main["users"]),
+        "user_messages_agent_running": sum(any(a <= ts <= b for a, b in spans) for ts, _ in main["users"]),
+        "returns": len(returns),
+        "returns_then_own_command": sum(next((what for ts, what in main["acts"] if ts > end), None) == "check" for end in returns),
+        "late_reminders": late_reminders(main["sends"], agents), "sent_back": main["sent_back"],
+        "last_text": main["last_text"],
+        "rounds_by_name": rounds, "reviewers_without_round": unnamed,
+        "agent_list": [{k: v for k, v in a.items() if k not in ("turns", "received", "said", "path")} for a in agents],
+    }
