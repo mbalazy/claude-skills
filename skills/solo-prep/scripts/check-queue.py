@@ -8,6 +8,7 @@ Usage:
 launch block and no `report-to:` line (both are ignored when present); the runtime mode
 and the base come from the `DECIDED: runtime ...` and `DECIDED: base ...` lines of its
 '## Context', which is also what a later start by hand reads. Every other check is the same.
+Without it both come from the launch line, else from the profile.
 
 Checks: the heading contract, the shared block identical everywhere, branches, order,
 dependencies and cycles, statuses and blockers, local paths, one dated copy per pinned
@@ -124,11 +125,21 @@ def report_to_check(rep, where, spec):
         rep.ok(where, f"report-to {out.strip()}")
 
 
-def decided(rep, where, context, what, value):
-    found = set(re.findall(rf"DECIDED:\s*{what}\s+`?({value})", context))
-    if len(found) > 1:
-        rep.err(where, f"'DECIDED: {what}' names {' and '.join(sorted(found))} - keep the one that holds")
-    return found.pop() if len(found) == 1 else None
+# The line solo takes the runtime or the base from, in the one form that counts (its
+# SKILL.md, "Invocation"). Everything near it is named, because a reader could take it.
+def decided(rep, where, context, what, form, value):
+    holds = None
+    for line in context.split("\n"):
+        if not re.search(rf"DECIDED:\s*{what}(?=\s|$)", line):
+            continue
+        m = re.match(rf"\s*(?:[-*]\s+)?DECIDED: {what} ({value}), \S.*, \d{{4}}-\d{{2}}-\d{{2}}\.?\s*$", line)
+        if not m:
+            rep.warn(where, f"does not count as 'DECIDED: {what} {form}, <who>, <date>' alone on its line: {line.strip()[:160]}")
+            continue
+        if holds:
+            rep.warn(where, f"a second 'DECIDED: {what}' line, the last one holds - remove: {holds[1]}")
+        holds = m.group(1), line.strip()[:160]
+    return holds and holds[0]
 
 
 def wda_sim_script():
@@ -427,10 +438,11 @@ def main():
     context = section_text(psecs, "Context") or ""
 
     # ---- how the run starts -----------------------------------------------------
-    # What the runner takes when the command names neither (solo's SKILL.md, "Invocation").
-    runtime_flag = decided(rep, P, context, "runtime", r"--(?:web|sim|no-runtime)")
-    base = decided(rep, P, context, "base", r"[\w./-]*\w")
-    if not args.start_here:
+    runtime_flag = base = None
+    if args.start_here:
+        runtime_flag = decided(rep, P, context, "runtime", "<--web|--sim|--no-runtime>", "--(?:web|sim|no-runtime)")
+        base = decided(rep, P, context, "base", "<branch>", r"[^\s,`]+")
+    else:
         report_to_check(rep, P, parent["spec"])
         launch, flags = None, []
         for line in parent["spec"].split("\n"):
@@ -465,7 +477,7 @@ def main():
         for bad in ("--push", "--pr"):
             if bad in flags:
                 rep.warn(P, f"launch line has {bad} - only with the user's explicit authorization")
-        runtime_flag = next((f for f in flags if f in ("--web", "--sim", "--no-runtime")), runtime_flag)
+        runtime_flag = next((f for f in flags if f in ("--web", "--sim", "--no-runtime")), None)
         if "--base" in flags and flags.index("--base") + 1 < len(flags):
             base = flags[flags.index("--base") + 1]
 
@@ -494,7 +506,7 @@ def main():
             rep.warn(P, f"profile offers runtime ({skill}) but the run disables it - the user's choice must be recorded")
         elif runtime_flag is None and skill:
             if args.start_here:
-                rep.err(P, "'## Context' has no 'DECIDED: runtime <--web|--sim|--no-runtime>' - the run would "
+                rep.err(P, "'## Context' has no 'DECIDED: runtime <--web|--sim|--no-runtime>, <who>, <date>' line - the run would "
                            f"default to {skill}, whatever the user chose")
             if not os.path.isfile(os.path.join(repo, configs.get(skill, "__none__"))):
                 rep.err(P, f"no runtime flag: the run defaults to {skill}, whose repo config is missing")
@@ -648,7 +660,7 @@ def main():
             else:
                 rep.err(P, f"base branch {base} not found in {repo}")
         else:
-            rep.warn(P, "base branch unknown (no --base in the launch line, no 'DECIDED: base' line, no profile)")
+            rep.warn(P, "base branch unknown (no " + ("'DECIDED: base' line" if args.start_here else "--base in the launch line") + ", no profile)")
         if base_ref and prefix:
             pat = re.compile(rf"(?<![\w-]){re.escape(prefix)}-\d+(?:-\d+)?(?![\w-])", re.I)
             reported, scanned = set(), 0

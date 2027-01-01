@@ -4,6 +4,7 @@
 pm data, HOME, the code repo and `pm` itself are fakes in a temp directory."""
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -135,10 +136,12 @@ class StartHere(Base):
 
     def test_a_runtime_choice_nobody_wrote_down_is_an_error(self):
         self.profile("  runtime skill: web-verify")
-        self.parent(context="- DECIDED: base main, user, 2026-01-02")
-        code, out = self.check("--start-here")
-        self.assertEqual(code, 1)
-        self.assertIn("no 'DECIDED: runtime", out)
+        for line in ("", "\n- DECIDED: runtime off, user, 2026-01-02"):       # written down, in a form the runner skips
+            self.parent(context="- DECIDED: base main, user, 2026-01-02" + line)
+            code, out = self.check("--start-here")
+            self.assertEqual(code, 1)
+            self.assertIn("no 'DECIDED: runtime", out)
+            self.assertEqual("does not count" in out, bool(line))
 
     def test_the_base_comes_from_the_decided_line(self):
         self.parent(context=DECIDED.replace("base main", "base gone"))
@@ -146,11 +149,40 @@ class StartHere(Base):
         self.assertEqual(code, 1)
         self.assertIn("base branch gone not found", out)
 
-    def test_two_different_choices_are_an_error(self):
-        self.parent(context=DECIDED + "\n- DECIDED: runtime --web, user, 2026-01-03")
+    def test_of_two_lines_the_last_holds_and_the_first_is_named(self):
+        self.parent(context="- DECIDED: runtime --web, user, 2026-01-01\n- DECIDED: base gone, user, 2026-01-01\n" + DECIDED)
         code, out = self.check("--start-here")
-        self.assertEqual(code, 1)
-        self.assertIn("names --no-runtime and --web", out)
+        self.assertEqual(code, 0, out)
+        for line in ("DECIDED: runtime --web, user, 2026-01-01", "DECIDED: base gone, user, 2026-01-01"):
+            self.assertRegex(out, rf"WARN .*the last one holds - remove: - {line}\n")
+
+    # Both stood in a tracker whose launch line settles the two values.
+    WITHDRAWN = "- DECIDED: runtime --web, user, 2026-01-01 (withdrawn)"
+    HEAD = "- DECIDED: base head 0123abc, user, 2026-01-01"
+
+    # The synthetic tracker itself has two warnings.
+    def test_a_line_of_another_form_is_named_and_does_not_count(self):
+        for line in (self.WITHDRAWN, self.HEAD, "- DECIDED: runtime `--web`, user, 2026-01-01", "- DECIDED: runtime --web", "see DECIDED: base gone, x, 2026-01-01"):
+            for context in (f"{line}\n{DECIDED}", f"{DECIDED}\n{line}"):
+                with self.subTest(context):
+                    self.parent(context=context)
+                    code, out = self.check("--start-here")
+                    self.assertEqual(code, 0, out)
+                    self.assertRegex(out, r"WARN .*does not count as .*" + re.escape(line) + r"\n")
+                    self.assertIn("3 warning(s)", out)
+
+    def test_a_handoff_reads_none_of_these_lines(self):
+        want = None
+        for lines in ("", self.WITHDRAWN, self.HEAD, "- DECIDED: runtime --web, user, 2026-01-03\n- DECIDED: base gone, user, 2026-01-03"):
+            with self.subTest(lines):
+                self.parent(context=f"{DECIDED}\n{lines}", launch=HANDOFF)
+                code, out = self.check("-v")
+                want = want or out
+                self.assertEqual((code, out), (0, want))
+
+    def test_other_decisions_are_left_alone(self):
+        self.parent(context=DECIDED + "\n- DECIDED: runtime-config stays\n- DECIDED: baseline kept")
+        self.assertIn("2 warning(s)", self.check("--start-here")[1])
 
 
 class Siblings(Base):
