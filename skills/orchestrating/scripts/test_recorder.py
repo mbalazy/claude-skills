@@ -37,6 +37,15 @@ if verb == "add":
     if os.environ.get("FAKE_PM") == "someone notes":
         import subprocess
         subprocess.run([sys.executable, os.environ["RECORDER"], "note", "promise", "--run", os.environ["RUN"]], input="later", text=True, check=True)
+    if os.environ.get("FAKE_PM") == "slow":
+        import time
+        time.sleep(0.4)
+    if os.environ.get("FAKE_PM") == "someone closes":
+        import subprocess
+        env = {k: v for k, v in os.environ.items() if k != "FAKE_PM"}
+        for args in (["close", "--run", env["RUN"]], ["ledger", "--run", env["RUN"]], ["show"]):
+            with open(os.path.join(os.environ["PM_DATA_DIR"], "meanwhile"), "a") as f:
+                subprocess.run([sys.executable, env["RECORDER"], *args], env=env, stdout=f, check=True)
     e = {"tags": []}
     for a in rest:
         k, v = a[2:].split("=", 1)
@@ -283,8 +292,12 @@ class Open(Base):
                     p.stderr.close()
                 self.assertEqual([(err, code) for _, err, code in said], [("", 0)] * len(ids))
                 self.assertNotIn("not computed", "".join(out for out, _, _ in said))
+        # `said` is of the closes: one at a time, the others leave at once
+        closes = 12 - sum("a close is already running since" in out for out, _, _ in said)
+        self.assertGreater(closes, 0)
+        self.assertEqual(len(self.rows()), closes)
         kinds = [e["kind"] for e in self.events()]
-        self.assertEqual({k: kinds.count(k) for k in ("open", "promise", "close")}, {"open": 13, "promise": 12, "close": 12})
+        self.assertEqual({k: kinds.count(k) for k in ("open", "promise", "close")}, {"open": 13, "promise": 12, "close": closes})
         # the session whose run.json was written over is not lost
         self.assertEqual(set(self.rows()[-1]["sessions"]), {ID_A, *ids})
         self.assertEqual(sorted(os.listdir(self.folder)), ["events.jsonl", "run.json", "summary.md"])
@@ -672,6 +685,75 @@ class Close(Base):
         self.ok("close")
         self.assertNotIn("without a row", self.ok("show"))
 
+    def test_two_closes_started_together(self):
+        self.run_with()
+        self.declare()
+        for n in range(3):
+            self.note("incident", text=f"symptom: boom {n}")
+        running = [subprocess.Popen([sys.executable, RECORDER, "close", "--run", self.folder], env=dict(self.env, FAKE_PM="slow"),
+                                    stdout=subprocess.PIPE, text=True) for _ in range(2)]
+        said = [(p.communicate()[0], p.returncode) for p in running]
+        self.assertEqual([code for _, code in said], [0, 0])
+        self.assertEqual(len(self.entries()), 3)
+        self.assertEqual(len(self.rows()), 1)
+        [other] = [out for out, _ in said if "run recorded" not in out]
+        self.assertRegex(other, r"^a close is already running since \d\d-\d\d \d\d:\d\d[^\n]*\n$")
+
+    def test_a_close_while_another_works(self):
+        self.run_with()
+        self.declare()
+        self.note("incident", text="symptom: boom")
+        self.ok("close", FAKE_PM="someone closes", RECORDER=RECORDER, RUN=self.folder)
+        self.assertEqual((len(self.entries()), len(self.rows()), [e["kind"] for e in self.events()]), (1, 1, ["open", "incident", "close"]))
+        meanwhile = self.read(os.path.join(self.pm, "meanwhile"))
+        self.assertIn("a close is already running since ", meanwhile.splitlines()[0])
+        self.assertIn("; a close is running", meanwhile)
+        self.assertNotIn("another one writes it", meanwhile)
+        self.assertNotIn("is running", self.read(os.path.join(self.folder, "summary.md")))
+        self.assertEqual(sorted(os.listdir(self.folder)), ["events.jsonl", "run.json", "summary.md"])
+
+    def test_the_lock_of_a_close_that_was_killed(self):
+        self.run_with()
+        lock = os.path.join(self.folder, "close.lock")
+        now = int(datetime.now().timestamp())
+        for text, age, free in ((f"999999 {now - 590}", 0, False), (f"999999 {now - 610}", 0, True), ("", 0, False), ("", 610, True), ("x y", 610, True)):
+            with self.subTest(text=text, age=age):
+                before = len(self.rows())
+                self.note("promise")
+                self.write(lock, text)
+                os.utime(lock, (now - age, now - age))
+                self.assertIn('"agents": 0', self.ok("close", "--dry-run"))
+                self.assertEqual(self.read(lock), text)
+                (self.assertNotIn if free else self.assertIn)("a close is running", self.ok("ledger"))
+                said = self.ok("close")
+                self.assertEqual(len(self.rows()) - before, int(free))
+                self.assertIn("taken over" if free else "a close is already running since", said)
+                self.assertEqual(os.path.exists(lock), not free)
+
+    def test_a_lock_that_cannot_be_written_costs_no_row(self):
+        self.run_with()
+        os.mkdir(os.path.join(self.folder, "close.lock"))
+        self.assertIn("the lock: ", self.ok("close"))
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_what_cannot_be_encoded(self):
+        self.run_with()
+        self.declare()
+        bad = "x \ud800 y"
+        with open(os.path.join(self.folder, "events.jsonl"), "a") as f:
+            for n, kind in enumerate(("veto", "inline", "refuted")):
+                f.write(json.dumps({"id": f"0000aaa{n}", "epoch": T0 + 1, "kind": kind, "session": ID_A, "text": bad, "agent": bad}) + "\n")
+        for env in {}, {"PYTHONIOENCODING": "ascii"}:
+            self.assertIn("x ? y", self.ok("ledger", **env))
+            self.assertIn("x ? y", self.ok("close", "--dry-run", **env))
+            said = self.ok("close", **env)
+            self.assertNotIn("not computed", said)
+            self.assertIn("x ? y", self.read(os.path.join(self.folder, "summary.md")))
+            self.assertEqual(len(self.entries()), 2)
+        rows = self.rows()
+        self.write(os.path.join(self.state, "runs.jsonl"), json.dumps(dict(rows[-1], topic=bad)) + "\n")
+        self.assertIn("x ? y", self.ok("show"))
+
     def test_the_newest_row_is_the_newest_close(self):
         row = {"run": "/x", "topic": "t"}
         self.write(os.path.join(self.state, "runs.jsonl"), "".join(json.dumps(dict(row, closed=c, n=n)) + "\n" for c, n in ((5, 1), (9, 2), (7, 3), (9, 4))))
@@ -766,6 +848,17 @@ class Close(Base):
 
 class Messages(Base):
     """run_numbers.py on the messages of a run."""
+
+    def test_two_sessions_are_one_line_of_time(self):
+        # the second session did the early part, the first one went on after it
+        self.transcript([says(900, "", ("z", "Agent", {})), send(910, "builder-api", "more", "s3"), human(800, "b"), sent_back(810, uuid="h2"), says(990, "the last", end=True)])
+        self.transcript([send(100, "builder-api", "fix it", "s1"), human(300, "a"), sent_back(310, uuid="h1"), says(510, "", ("b", "Bash", {})), send(530, "builder-api", "start", "s2"), says(950, "not the last", end=True)], sid=ID_B)
+        self.transcript([given(0, "build"), says(500, "built", end=True), given(501, "fix it"), says(980, "x", end=True)], agent="builder-api", sid=ID_B)
+        got = run_numbers.collect([(ID_A, T0), (ID_B, T0)], T0, T0 + 1000)
+        self.assertEqual((got["returns"], got["returns_then_own_command"]), (2, 1))
+        self.assertEqual([(r["ts"] - T0, r["first_ts"] - T0) for r in got["late_reminders"]], [(530, 100)])
+        self.assertEqual([r["key"] for r in got["sent_back"]], ["h1", "h2"])
+        self.assertEqual(got["last_text"], "the last")
 
     def numbers(self, main, agent, end=10000):
         self.transcript(main)

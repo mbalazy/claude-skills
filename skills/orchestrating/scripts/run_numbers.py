@@ -147,8 +147,8 @@ def read_agents(places):
 
 
 def read_main(places):
-    """What the session itself did, in time order."""
-    out = {"sends": [], "acts": [], "users": [], "sent_back": [], "last_text": None}
+    """What the run's sessions themselves did, as one line of time."""
+    out, said = {"sends": [], "acts": [], "users": [], "sent_back": []}, []
     mains = [p for p in places if p[1] == "coordinator"]
     for r, ts, _, _ in shift_counts.records(mains):
         for c in tool_calls(r):
@@ -160,7 +160,7 @@ def read_main(places):
             elif c.get("name") in ("Bash", "Read"):
                 out["acts"].append((ts, "check"))
         if r.get("type") == "assistant":
-            out["last_text"] = text_of(r).strip() or out["last_text"]
+            said.append((ts, text_of(r).strip()))
         elif r.get("type") == "user":
             if (r.get("hookFeedback") or {}).get("event") == "Stop":
                 out["sent_back"].append({"key": r.get("uuid"), "ts": ts, "text": squeezed(text_of(r))})
@@ -171,6 +171,12 @@ def read_main(places):
             a = r.get("attachment") or {}
             if a.get("type") == "queued_command" and (a.get("origin") or {}).get("kind") == "human":
                 out["users"].append((ts, str(a.get("prompt"))))
+    # The records come session by session, and what follows asks what came next.
+    for k in ("sends", "sent_back"):
+        out[k].sort(key=lambda x: x["ts"])
+    for found in (out["acts"], out["users"], said):
+        found.sort(key=lambda x: x[0])
+    out["last_text"] = next((text for _, text in reversed(said) if text), None)
     out["users"] = [(ts, text) for i, (ts, text) in enumerate(out["users"])
                     if not any(text == old and ts - RESENT_S <= then for then, old in out["users"][:i])]
     return out

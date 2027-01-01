@@ -22,7 +22,8 @@ ledger  prints the state of the run. Read it after a compaction and before the
 close   the run's numbers into one row of runs.jsonl, summary.md into the run
         folder, its incidents into a pm journal. Running it again (a report the
         Stop hook sent back, more work) adds a newer row that replaces the
-        older one for every reader, and journals nothing twice.
+        older one for every reader, and journals nothing twice. One at a time:
+        while a close works, another one says so and writes nothing.
         The numbers cover the time from the first open to the last event of
         any kind, this close included. A note made later moves that end, and
         the run is open again until the next close. A session that took over is
@@ -39,6 +40,8 @@ runs.jsonl and, written by the user, config.json:
   {"journal": "<name>", "journal_project": "<pm project that declares it>"}
 """
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -77,6 +80,8 @@ NAME = re.compile(r"[\w.]+(?:-[\w.]+)*")
 REMINDER_NOTE = "each may be new work sent at that moment and not a reminder; only reading the message tells."
 # Together, so a journal that hangs cannot hold the close.
 PM_BUDGET_S = 60
+# No close works this long: a lock this old belongs to one that was killed.
+LOCK_S = 600
 # Between two events of a run: nobody worked on it all that time.
 IDLE_S = 6 * 3600
 NO_WINDOW = "run.json does not say when the run was opened"
@@ -112,7 +117,7 @@ def write_whole(path, text):
     """The file is there whole or not at all, also when two commands write it at once."""
     fd, part = tempfile.mkstemp(prefix=os.path.basename(path) + ".", dir=os.path.dirname(path))
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as f:
             f.write(text)
         os.chmod(part, 0o644)
         os.replace(part, path)
@@ -227,12 +232,81 @@ def window_of(meta, events):
     return meta["opened"], max([meta["opened"]] + [e["epoch"] for e in events])
 
 
+def lock_of(folder):
+    return os.path.join(folder, "close.lock")
+
+
+def closing_since(folder):
+    """(epoch the lock of a close was taken at or None, whether that close still counts as at work)"""
+    path = lock_of(folder)
+    try:
+        since = int(os.stat(path).st_mtime)
+        with open(path, encoding="utf-8", errors="replace") as f:
+            said = f.read().split()
+    except OSError:
+        return None, False
+    # cut off while it was written: the file's own time
+    since = int(said[1]) if len(said) == 2 and re.fullmatch(r"[0-9]{1,10}", said[1]) else since
+    return since, 0 <= time.time() - since < LOCK_S
+
+
+@contextlib.contextmanager
+def only_close(folder):
+    """Yields None when this is the one close at work, else the epoch the other started at."""
+    path, mine = lock_of(folder), f"{os.getpid()} {int(time.time())}"
+    guard = None
+    try:
+        guard = os.open(folder, os.O_RDONLY)
+        # Two that find the same old lock would each remove it, the second one
+        # the lock the first has just taken: looking and taking is one step.
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        since, at_work = closing_since(folder)
+        if not at_work:
+            if since is not None:
+                os.unlink(path)
+                print(f"the lock of a close that started {clock(since)} and never ended: taken over")
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            try:
+                os.write(fd, mine.encode())
+            finally:
+                os.close(fd)
+    except OSError as e:
+        # a lock that cannot be had must not cost the run its row
+        print(f"the lock: {e}; closing without it")
+        at_work, mine = False, None
+    finally:
+        if guard is not None:
+            os.close(guard)
+    try:
+        yield since if at_work else None
+    finally:
+        if not at_work and mine:
+            release(path, mine)
+
+
+def release(path, mine):
+    """Not the lock of a close that took this one over."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            own = f.read() == mine
+        if own:
+            os.unlink(path)
+    except OSError as e:
+        print(f"the lock: {e}")
+
+
 def standing(run, events):
-    if not events or events[-1]["kind"] != "close":
-        return "open since its last event" + (f" at {clock(events[-1]['epoch'])}" if events else "")
+    last = events[-1] if events else None
     # the event is written before the work of the close, the row at its end
-    done = any(r["run"] == run and r.get("close") == events[-1]["id"] for r in every_row())
-    return "closed" if done else "closed without a row: that close is still at work or was cut off, and another one writes it"
+    closed = last and last["kind"] == "close"
+    if closed and any(r["run"] == run and r.get("close") == last["id"] for r in every_row()):
+        return "closed"
+    since, at_work = closing_since(run)
+    if at_work:
+        return f"a close is running since {clock(since)}"
+    if closed:
+        return "closed without a row: that close was cut off, and another one writes it"
+    return "open since its last event" + (f" at {clock(last['epoch'])}" if last else "")
 
 
 def members(meta, events):
@@ -537,6 +611,28 @@ def rounds_of(events, numbers):
     return out
 
 
+def rounds_since(rounds, events):
+    """The rounds of a row with what was noted after its close. A late note is
+    about the last round of its piece nobody had noted when it fits that one's
+    count, else about a round the row does not have: never more than there were."""
+    out = {p: {k: list(v[k]) for k in ("findings", "from")} for p, v in (rounds or {}).items()}
+    for e in events:
+        if e["kind"] != "round":
+            continue
+        piece = out.setdefault(e["piece"], {"findings": [], "from": []})
+        if piece["from"] and piece["from"][-1] != "note" and piece["findings"][-1] in (None, e["n"]):
+            piece["findings"].pop()
+            piece["from"].pop()
+        piece["findings"].append(e["n"])
+        piece["from"].append("note")
+    return out if out or rounds is not None else None
+
+
+def encodable(text):
+    """A line from elsewhere can hold half a character, which no program takes as an argument."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def incidents(meta, events, numbers):
     """What the journal gets: what was noted, and the reports the Stop hook sent back.
     Late reminders stay out: some are new work, and a journal that holds
@@ -544,8 +640,9 @@ def incidents(meta, events, numbers):
     def entry(key, kind, epoch, about, what, false="", cause="", cost=0):
         when = datetime.fromtimestamp(epoch).strftime("%Y-%m-%d %H:%M")
         session = (meta["sessions"] or ["unknown"])[0]
-        return {"key": key, "kind": kind, "symptom": " ".join(x for x in (when, meta["project"], about) if x) + f": {what}",
-                "false": false, "cause": cause, "cost": cost, "mark": f"[{session[:8]}:{key}]", "session": session}
+        said = {"key": key, "kind": kind, "symptom": " ".join(x for x in (when, meta["project"], about) if x) + f": {what}",
+                "false": false, "cause": cause, "mark": f"[{session[:8]}:{key}]", "session": session}
+        return {**{k: encodable(v) for k, v in said.items()}, "cost": cost}
 
     out = []
     for e in events:
@@ -572,10 +669,13 @@ def journal_of(a):
     return a.journal or config.get("journal"), a.journal_project or config.get("journal_project")
 
 
+def project_folder(project):
+    return os.path.join(os.environ.get("PM_DATA_DIR") or os.path.expanduser("~/.claude/pm"), project)
+
+
 def journaled(name, project):
     """The marks the journal's entries end with."""
-    root = os.environ.get("PM_DATA_DIR") or os.path.expanduser("~/.claude/pm")
-    found, _ = read_lines(os.path.join(root, project, ".journal", f"{name}.jsonl"), lambda r: isinstance(r["symptom"], str))
+    found, _ = read_lines(os.path.join(project_folder(project), ".journal", f"{name}.jsonl"), lambda r: isinstance(r["symptom"], str))
     return {r["symptom"].split(" ")[-1] for r in found}
 
 
@@ -668,6 +768,16 @@ def cmd_close(a, extra):
     if extra:
         raise Refused(f"does not take {' '.join(extra)[:80]!r}")
     folder, events, bad = find_run(a.run, a.session)
+    if a.dry_run:
+        return close(a, folder, events, bad)
+    with only_close(folder) as since:
+        if since is None:
+            return close(a, folder, events, bad)
+        print(f"a close is already running since {clock(since)}: nothing was written")
+        return 0
+
+
+def close(a, folder, events, bad):
     closing = {"id": secrets.token_hex(4), "epoch": int(time.time()), "kind": "close", "session": a.session or ""}
     if not a.dry_run:
         # Before the slow part: a note made meanwhile stands after the close, and
@@ -683,7 +793,7 @@ def cmd_close(a, extra):
         print(remark if remark.startswith("numbers") else f"numbers of the run: {remark}")
     entries = attempt("incidents", [], incidents, meta, events, numbers)
     name, project = attempt("the journal's name", (None, None), journal_of, a)
-    written = attempt("the journal", None, write_journal, name, project, entries, meta["project"], a.dry_run)
+    written = attempt("the journal", None, write_journal, name, project, entries, encodable(meta["project"]), a.dry_run)
     row.update(incidents_found=len(entries) if numbers else None, incidents_written=written, malformed_events=len(bad))
     if a.dry_run:
         print("\nthe row:\n" + json.dumps(row, indent=1, ensure_ascii=False))
@@ -773,7 +883,15 @@ def cmd_ledger(a, extra):
     return 0
 
 
+def print_anything():
+    """A character the output cannot hold must not cost the whole of it."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+
+
 def main(argv):
+    print_anything()
     try:
         a, extra = parser().parse_known_args(argv)
         return {"open": cmd_open, "note": cmd_note, "ledger": cmd_ledger, "close": cmd_close, "show": cmd_show}[a.command](a, extra)
