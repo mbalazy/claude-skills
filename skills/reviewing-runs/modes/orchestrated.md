@@ -11,6 +11,12 @@ against: read it before the questions.
   close it yourself, not as a fix and not as a proposal: a close is an event of
   the run and moves its end to now. The output carries the command for a user
   who asks for it.
+- "a close is running": its numbers are on their way. Run the script again when
+  it is done, before you draw a conclusion.
+- "after the last close: <n> event(s)": the numbers are those of that close and
+  hold none of the events listed there.
+- "of which <n> in the journal": read from the journal itself. "not known" means
+  that it could not be read, not that the incidents are missing there.
 - "joined at": more than one session held the run. A later one is counted from
   the moment the line names.
 - "includes idle time": the run has gaps over 6 hours, or was closed more than

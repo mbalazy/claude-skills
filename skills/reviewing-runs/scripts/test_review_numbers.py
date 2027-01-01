@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Tests for review_numbers.py and open_entries.py. Run: python3 test_review_numbers.py"""
+import contextlib
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
+import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "orchestrating", "scripts"))
+import recorder
 from test_recorder import ID_A, ID_B, T0, Base, given, human, says, send, sent_back, user
 
 LOADED = says(0, "", ("s", "Skill", {"skill": "orchestrating"}), tokens=1000)
@@ -88,7 +93,7 @@ class Review(Helpers):
         self.assertEqual((r["end"] - T0, r["numbers"]["wall_min"], r["incidents"]["found"], r["last_message"]), (300, 5, None, "the end"))
         self.assertIn("open since its last event at ", r["state"])
         self.assertIn("State: open since its last event at ", self.text())
-        self.assertIn("Never closed", self.text())
+        self.assertIn("Incidents\n\nAt the close: unknown found, unknown in the journal.", self.text())
         shutil.rmtree(os.path.join(self.home, ".claude"))
         r = self.review()
         self.assertIn("nothing: the transcripts are gone", r["numbers_from"])
@@ -115,12 +120,109 @@ class Review(Helpers):
         r = self.review()
         self.assertEqual((r["end"] - T0, r["numbers"]["main_weighted_k"]), (905 + 7 * 3600, 91))
         said = self.text()
-        for part in ("State: open since its last event at ", "older than that", "includes idle time: 1 gap(s) over 6 h"):
+        for part in ("State: open since its last event at ", "includes idle time: 1 gap(s) over 6 h"):
             self.assertIn(part, said)
         self.assertNotIn("ever closed", said)
         # an older row does not hold what came later
         shutil.rmtree(os.path.join(self.home, ".claude"))
-        self.assertIn("Numbers from: the row of the close at ", self.text())
+        said = self.text()
+        self.assertIn("Numbers from: the row of the close at ", said)
+        self.assertRegex(said, r"\nafter the last close: 1 event\(s\)\n- \S+ \S+ dropin: one more\n")
+
+    def test_a_take_over_after_the_row(self):
+        self.transcript([LOADED, says(200, "x", tokens=5000, end=True)])
+        self.open_()
+        self.since()
+        with mock.patch("recorder.time.time", lambda: T0 + 300), contextlib.redirect_stdout(io.StringIO()):
+            recorder.main(["close", "--session", ID_A])
+        os.remove(os.path.join(self.home, ".claude", "projects", "-x", f"{ID_A}.jsonl"))
+        self.transcript([says(40 * 86400, "y", tokens=7000, end=True)], sid=ID_B)
+        self.ok("open", self.folder, "--resume", CLAUDE_CODE_SESSION_ID=ID_B)
+        self.at(0, 300, 40 * 86400)
+        r = self.review()
+        self.assertEqual((r["numbers"]["wall_min"], r["numbers"]["main_weighted_k"], r["idle_time"], r["joined"], r["end"] - T0), (5, 6, None, None, 300))
+        self.assertEqual(len(r["after_last_close"]), 1)
+        said = self.text()
+        self.assertNotIn("The numbers: ", said)
+        self.assertRegex(said, r"\nafter the last close: 1 event\(s\)\n- \S+ \S+ open: bbbbbbbb\n")
+
+    def test_a_round_after_the_row(self):
+        self.open_()
+        self.ok("close")
+        self.assertIn("not known: no round was noted", self.text())
+        self.note("round", "--piece", "api", "--n", "3")
+        said = self.text()
+        self.assertNotIn("no round was noted", said)
+        self.assertIn("| api | 3 | note |", said)
+        self.assertIn("at least 1 in 1", said)
+
+    def test_a_round_after_a_row_with_rounds(self):
+        self.transcript([LOADED, says(600, "end", end=True)])
+        for piece, text in (("api", "FINDINGS: 2"), ("web", "it was long"), ("db", "FINDINGS: 4")):
+            self.transcript([given(10, "review"), says(300, text, end=True)], agent=f"reviewer-{piece}-r1")
+        self.open_()
+        self.since()
+        self.ok("close")
+        self.at(0, 400)
+        shutil.rmtree(os.path.join(self.home, ".claude"))
+        self.assertEqual(self.review()["rounds_told"], "3 in 3")
+        # late words on a round the row has, and a round it does not have
+        for piece, n in (("api", 2), ("web", 5), ("db", 1), ("cli", 0)):
+            self.note("round", "--piece", piece, "--n", str(n))
+        r = self.review()
+        self.assertEqual({p: (v["findings"], v["from"]) for p, v in r["rounds"].items()},
+                         {"api": ([2], ["note"]), "web": ([5], ["note"]), "db": ([4, 1], ["reviewer", "note"]), "cli": ([0], ["note"])})
+        self.assertEqual(r["rounds_told"], "at least 5 in 4 (reviewer names not read)")
+
+    def test_what_the_journal_holds_is_read_there(self):
+        self.declare()
+        self.transcript([LOADED, says(600, "end", end=True)])
+        self.open_()
+        self.note("incident", text="symptom: boom")
+        self.since()
+        said = self.text()
+        self.assertIn("Now 1, of which 0 in the journal:", said)
+        self.assertNotIn("ever closed", said)
+        # a close killed after its journal and before its row
+        self.ok("close")
+        os.remove(os.path.join(self.state, "runs.jsonl"))
+        said = self.text()
+        self.assertIn("closed without a row", said)
+        self.assertIn("Now 1, of which 1 in the journal:", said)
+        self.assertNotIn("not in the journal", said)
+        self.ok("close")
+        self.note("inline", text="later")
+        self.assertIn("Now 2, of which 1 in the journal:", self.text())
+        self.assertEqual(self.review()["incidents"]["in_journal"], 1)
+        path = os.path.join(self.pm, "orbit", ".journal", "method.jsonl")
+        os.remove(path)
+        self.assertIn("Now 2, of which 0 in the journal:", self.text())
+        os.mkdir(path)
+        for broken in (None, '{"journal": "method", "journal_project": "nowhere"}', '{"journal": 1, "journal_project": 2}', "{", "{}"):
+            with self.subTest(broken):
+                if broken:
+                    self.write(os.path.join(self.state, "config.json"), broken)
+                self.assertIn("Now 2, of which not known in the journal:", self.text())
+                self.assertIsNone(self.review()["incidents"]["in_journal"])
+
+    def test_a_close_at_work_invites_no_other(self):
+        self.transcript([LOADED, says(600, "end", end=True)])
+        self.open_()
+        self.assertIn("Only if the user asks for it", self.text())
+        self.write(os.path.join(self.folder, "close.lock"), f"1 {int(time.time())}")
+        said = self.text()
+        self.assertIn("State: a close is running", said)
+        self.assertNotIn("Only if the user asks for it", said)
+
+    def test_what_cannot_be_encoded(self):
+        self.transcript([LOADED, says(600, "the \ud800 end", end=True)])
+        self.open_()
+        self.since()
+        with open(os.path.join(self.folder, "events.jsonl"), "a") as f:
+            f.write(json.dumps({"id": "0000aaaa", "epoch": T0 + 9, "kind": "promise", "session": ID_A, "text": "x \ud800 y"}) + "\n")
+        self.assertIn("- x ? y", self.text())
+        self.assertEqual(self.review()["promises"], ["x ? y"])
+        self.assertEqual(self.text("--last-message"), "the ? end\n")
 
     def test_an_opening_that_is_lost(self):
         self.recorded()
@@ -141,7 +243,6 @@ class Review(Helpers):
         self.assertEqual(set(r["numbers"].values()), {None})
         self.assertEqual(r["numbers_from"], "nothing: run.json does not say when the run was opened")
         said = self.text(ID_A)
-        self.assertIn("Never closed: ", said)
         self.assertIn("at least 1 in 1 (reviewer names not read)", said)
         self.assertNotIn("went to a second round", said)
 
@@ -159,18 +260,35 @@ class Review(Helpers):
         self.note("promise")
         self.at(0, 300)
         said = self.text()
-        self.assertIn("Never closed: no row, its incidents are not in the journal.", said)
         self.assertRegex(said, rf"Only if the user asks for it: python3 \S+/recorder.py close --run {self.folder}\n")
         before = self.events()
         self.assertEqual(self.text("--last-message"), "the final report\n")
         self.assertEqual((self.events(), self.rows()), (before, []))
-        for name, sid, records in (("another session", ID_B, report), ("the run's own session, later", ID_A, report + chat),
+        later = [human(2000, "other thing"), says(2010, "other work", end=True)]
+        by_hand = [human(5000, "<command-name>/reviewing-runs</command-name>"), says(5010, "the review")]
+        for name, sid, records in (("another session", ID_B, report), ("another session, after other work", ID_B, report + later),
+                                   ("the run's own, after other work", ID_A, report + later + by_hand), (
+                                   "asked for in the turn after the review", ID_A, report + later + by_hand + [human(5020, "close it"), says(5030, "closed")]), ("the run's own session, later", ID_A, report + chat),
                                    ("its own, after the skill by hand", ID_A, report + [human(5000, "<command-name>/reviewing-runs</command-name>"), says(5010, "the review")])):
             with self.subTest(name):
                 self.transcript(records)
+                self.write(os.path.join(self.folder, "events.jsonl"), "".join(json.dumps(e) + "\n" for e in before))
                 self.ok("close", "--run", self.folder, CLAUDE_CODE_SESSION_ID=sid)
-                self.at(*(0, 300, 5005, 5006, 5007)[:len(self.events())])
+                self.at(*(0, 300, *range(5023, 5040))[:len(self.events())])
                 self.assertEqual(self.text("--last-message"), "the final report\n")
+
+    def test_a_later_close_does_not_move_the_report(self):
+        self.transcript([LOADED, says(290, "noted"), human(400, "close it"), says(510, "the report", end=True), sent_back(520), says(530, "the final report", end=True),
+                         human(2000, "other thing"), says(2010, "other work", end=True)])
+        self.open_()
+        self.note("promise")
+        self.ok("close")
+        self.at(0, 300, 500)
+        self.assertEqual(self.text("--last-message"), "the final report\n")
+        for sid in ID_A, ID_B:
+            self.ok("close", "--run", self.folder, CLAUDE_CODE_SESSION_ID=sid)
+            self.at(0, 300, 500, 2005, 2006)
+            self.assertEqual(self.text("--last-message"), "the final report\n")
 
     def test_the_report_of_a_run_that_was_taken_over(self):
         self.transcript([LOADED, says(300, "one"), says(900, "chat of the first", end=True)])
