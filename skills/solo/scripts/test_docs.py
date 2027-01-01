@@ -154,7 +154,10 @@ OPEN_SHIFT = "the newest `~/.claude/pm/<slug>/.shift/*.md` with `## Status: open
 LINE_RUNTIME = "`DECIDED: runtime <--web|--sim|--no-runtime>, <who>, <date>`"
 LINE_BASE = "`DECIDED: base <branch>, <who>, <date>`"
 ORDER = "**Runtime and base**, in this order: the command's flag, else the tracker's line, else pm."
+SECOND_SHIFT = ("(that name is taken by an earlier shift of this session today: `...-<shift-id>-2.md`, then `-3`; "
+                "the report and details files follow the state file's name, the marker and every script still take the bare `<shift-id>`)")
 RULES = [
+    (SECOND_SHIFT, ["solo/prompts/launch.md", "solo/prompts/session.md"]),
     (FIRST_SHIFT, ["solo/prompts/launch.md", "solo/prompts/session.md"]),
     (OPEN_SHIFT, ["solo/SKILL.md", "solo-prep/SKILL.md"]),
     ('SKILL.md "Where a shift runs", last point', ["solo/prompts/session.md", "solo/prompts/loop.md"]),

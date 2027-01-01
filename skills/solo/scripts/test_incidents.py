@@ -359,9 +359,8 @@ class DeadSession(Journal):
         for how, hours in (("close", 1), ("force", 1), ("close", 9)):
             st, _ = self.died(hours)
             self.event("off", int(time.time()) - 5, st, how=how)
-            self.resume(st, ID_B)
-            self.sh("shift-close.sh", ID_B)
-            self.assertEqual(self.stops(), [])
+            r = self.sh("note.sh", st, "dead-sessions")
+            self.assertEqual((r.returncode, r.stdout), (0, ""))
 
 
 class Trace(Journal):

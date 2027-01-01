@@ -74,7 +74,7 @@ systems or message people unless the user tells YOU to in this conversation.
    message and you wait; otherwise continue in the same turn - the user said
    "run it", the list is information, not a gate.
 5. **State file** from `templates/state.md` at
-   `~/.claude/pm/<slug>/.shift/<YYYY-MM-DD>-<shift-id>.md`: every header
+   `~/.claude/pm/<slug>/.shift/<YYYY-MM-DD>-<shift-id>.md` (that name is taken by an earlier shift of this session today: `...-<shift-id>-2.md`, then `-3`; the report and details files follow the state file's name, the marker and every script still take the bare `<shift-id>`): every header
    line filled (`start:` = the branch and sha you stand on, `mode:` and
    `window:` from launch-check, `workers: subagents`, `report-to: off`); its
    `## Log` stays empty until step 6 ran (a line before the first arming makes

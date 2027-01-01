@@ -6,7 +6,8 @@
 # The run's marker is the one naming this state file (resume-safe), else the one
 # named by the state file's <date>-<session-id>.md.
 set -euo pipefail
-STATE="$1"; BUDGET="${2:-}"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/real-path.sh"
+STATE=$(real_path "$1"); BUDGET="${2:-}"
 # The marker: the newest one whose STATE_FILE is this state file (a resumed
 # shift runs under a NEW session id, so the file name's id may be the old one).
 MARKER=$(grep -l "^STATE_FILE=$STATE\$" "$HOME"/.claude/solo/*.active 2>/dev/null | xargs -I{} stat -f '%m {}' {} 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2- || true)

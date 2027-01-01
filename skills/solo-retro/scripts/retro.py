@@ -21,6 +21,10 @@ solo journal, then prints:
   - a "procedure trace": which steps left a mark (task-start/task-end lines,
     reviewer spawns, brief updates, journal writes, shift-close)
 
+A number taken from the transcripts is "?" (null in --json), never 0, when the
+shift's window is unknown or a transcript is missing. --transcript replaces the
+lookup of a session's file, so a shift of several sessions refuses it.
+
 Cost uses the rates the CLI's own cost_usd matches (per 1M tokens): input 5,
 cache write 6.25, cache read 0.5, output 25. Tokens are the metric that
 matters on a subscription; dollars are the yardstick.
@@ -160,6 +164,16 @@ def cost_of(cr, cw, inp, out):
     return (inp * RATES["inp"] + cw * RATES["cw"] + cr * RATES["cr"] + out * RATES["out"]) / 1e6
 
 
+def spent(p):
+    """A task's numbers from its [calls, cache read, cache write, input, output], each null when nobody knows them."""
+    return dict(zip(("calls", "cache_read", "cache_write", "output", "cost_usd"),
+                    (p[0], p[1], p[2], p[4], round(cost_of(*p[1:]), 2)) if p else (None,) * 5))
+
+
+def shown(n, unit=1, digits=0, suffix=""):
+    return "?" if n is None else f"{n / unit:.{digits}f}{suffix}"
+
+
 def window_of(ts, tasks):
     for i, t in enumerate(tasks):
         end = t["end"] or (tasks[i + 1]["start"] if i + 1 < len(tasks) else float("inf"))
@@ -206,6 +220,9 @@ def main():
     state = read_state(state_path)
     tasks = state["tasks"]
     window = shift_counts.window(state_path)
+    if a.transcript and len({s.session for s in window.stretches}) > 1:
+        print("--transcript names one file and this shift ran in several sessions, so its numbers would be partial: run without it", file=sys.stderr)
+        return 1
     places = shift_counts.sources(window, a.transcript)
     tr = read_transcripts(places) if places else None
     found = shift_counts.events(places)
@@ -221,7 +238,8 @@ def main():
 
     out = {"shift": shift_id, "project": project, "state_file": state_path, "report": report if os.path.exists(report) else None,
            "transcript": transcript, "status": state["status"], "header": state["header"], "tasks": [], "shift_totals": {},
-           "counts": counts, "shift_window": window.origin, "malformed_events": window.malformed, "compactions": [], "procedure": {}, "journal": None}
+           "counts": counts, "shift_window": shift_counts.basis(window), "malformed_events": window.malformed, "compactions": [] if tr else None,
+           "procedure": {}, "journal": read_journal(project, shift_id, tr and tr["first"], tr and tr["last"])}
 
     # per task
     per = {}
@@ -233,18 +251,20 @@ def main():
             p = per.setdefault(key, [0, 0, 0, 0, 0])
             p[0] += 1; p[1] += cr; p[2] += cw; p[3] += inp; p[4] += o
     for t in tasks:
-        p = per.get(t["id"], [0, 0, 0, 0, 0])
+        p = per.get(t["id"], [0, 0, 0, 0, 0]) if tr else None
         dur = (t["end"] - t["start"]) if t["end"] else ((tr["last"] - t["start"]) if tr and tr["last"] else None)
         inside = [e["ts"] for e in compactions if task_at(e) is t]
         out["tasks"].append({"id": t["id"], "minutes": round(dur / 60) if dur else None, "outcome": t["outcome"] or "(no task-end line)",
-                             "detail": t["detail"], "calls": p[0], "cache_read": p[1], "cache_write": p[2], "output": p[4],
-                             "cost_usd": round(cost_of(p[1], p[2], p[3], p[4]), 2),
-                             "compactions_inside": [round((c - t["start"]) / 60) for c in inside]})
+                             "detail": t["detail"], **spent(p),
+                             "compactions_inside": [round((c - t["start"]) / 60) for c in inside] if tr else None})
     if "(outside tasks)" in per:
-        p = per["(outside tasks)"]
-        out["tasks"].append({"id": "(outside tasks: step 0 / close)", "minutes": None, "outcome": "", "detail": "", "calls": p[0],
-                             "cache_read": p[1], "cache_write": p[2], "output": p[4], "cost_usd": round(cost_of(p[1], p[2], p[3], p[4]), 2),
-                             "compactions_inside": []})
+        out["tasks"].append({"id": "(outside tasks: step 0 / close)", "minutes": None, "outcome": "", "detail": "",
+                             **spent(per["(outside tasks)"]), "compactions_inside": []})
+    # The close journals through a script, so no tool call shows it.
+    left = incidents.numbers(state_path, window, places)
+    out["procedure"] = {"tasks_started": len(tasks), "tasks_with_end_line": sum(1 for t in tasks if t["end"]), **left, "state_status": state["status"],
+                        **dict.fromkeys(("reviewer_spawns", "brief_updates", "journal_writes", "over_budget_ticks", "shift_close_called", "top_tools"))}
+    out["shift_totals"] = dict.fromkeys(("calls", "cache_read", "cache_write", "output", "cost_usd", "wall_minutes", "wall_source", "avg_context_k"))
     if tr:
         cr = sum(c[1] for c in tr["calls"]); cw = sum(c[2] for c in tr["calls"]); inp = sum(c[3] for c in tr["calls"]); o = sum(c[4] for c in tr["calls"])
         wall, wall_source = wall_of(window)
@@ -257,14 +277,10 @@ def main():
             c, t = e["ts"], task_at(e)
             out["compactions"].append({"at": datetime.fromtimestamp(c).strftime("%H:%M"), "by": e["by"],
                                        "where": f"inside {t['id']} at +{round((c - t['start']) / 60)} min" if t else "between tasks / outside"})
-        # The close journals through a script, so no tool call shows it.
-        left = incidents.numbers(state_path, window, places)
-        out["procedure"] = {"tasks_started": len(tasks), "tasks_with_end_line": sum(1 for t in tasks if t["end"]),
-                            "reviewer_spawns": tr["reviewer_spawns"], "brief_updates": tr["brief_updates"], "journal_writes": left["incidents_written"] + tr["journal_writes"],
-                            "incidents_found": left["incidents_found"], "incidents_written": left["incidents_written"],
-                            "over_budget_ticks": tr["over_budget"], "shift_close_called": tr["shift_close"] > 0,
-                            "state_status": state["status"], "top_tools": sorted(tr["tools"].items(), key=lambda x: -x[1])[:8]}
-        out["journal"] = read_journal(project, shift_id, tr["first"], tr["last"])
+        out["procedure"].update({"reviewer_spawns": tr["reviewer_spawns"], "brief_updates": tr["brief_updates"],
+                                 "journal_writes": left["incidents_written"] + tr["journal_writes"],
+                                 "over_budget_ticks": tr["over_budget"], "shift_close_called": tr["shift_close"] > 0,
+                                 "top_tools": sorted(tr["tools"].items(), key=lambda x: -x[1])[:8]})
 
     if a.json:
         print(json.dumps(out, indent=2, ensure_ascii=False, default=str))
@@ -279,27 +295,25 @@ def main():
     print("| task | min | outcome | calls | cache read | cache write | output | ~$ | compactions inside (min into task) |")
     print("|---|---|---|---|---|---|---|---|---|")
     for t in out["tasks"]:
-        print(f"| {t['id']} | {t['minutes'] if t['minutes'] is not None else '?'} | {t['outcome']} {t['detail'][:40]} | {t['calls']} | "
-              f"{t['cache_read'] / 1e6:.1f}M | {t['cache_write'] / 1e3:.0f}k | {t['output'] / 1e3:.0f}k | {t['cost_usd']} | "
-              f"{', '.join(map(str, t['compactions_inside'])) or '-'} |")
-    if out["shift_totals"]:
-        s = out["shift_totals"]
-        print(f"\n## Shift\ncalls {s['calls']} · wall {s['wall_minutes']} min ({s['wall_source']}) · avg context {s['avg_context_k']}k · "
-              f"cache read {s['cache_read'] / 1e6:.1f}M · cache write {s['cache_write'] / 1e6:.2f}M · output {s['output'] / 1e3:.0f}k · ~${s['cost_usd']}")
-        said = lambda kind: ", ".join(f"{who} {'unknown' if counts[f'{kind}_{who}'] is None else counts[f'{kind}_{who}']}"
-                                      for who in ("coordinator", "agents"))
-        print(f"\n## Compactions\n- {said('compactions')}")
-        for c in out["compactions"]:
-            print(f"- {c['at']} ({c['by']}): {c['where']}")
-        p = out["procedure"]
-        print("\n## Procedure trace")
-        print(f"- tasks started {p['tasks_started']}, with a task-end line {p['tasks_with_end_line']}")
-        print(f"- reviewer spawns (Agent) {p['reviewer_spawns']} · brief updates {p['brief_updates']} · "
-              f"journal writes {p['journal_writes']} (by the close {p['incidents_written']} of {p['incidents_found']} incidents, by hand {p['journal_writes'] - p['incidents_written']})")
-        if tr.get("worker_transcripts"):
-            print(f"- subagent transcripts read {tr['worker_transcripts']} (workers and their reviewers), {tr['worker_calls']} of the calls above are theirs")
-        print(f"- guard blocks: {said('guard_blocks')} · over-budget ticks {p['over_budget_ticks']} · shift-close called: {p['shift_close_called']} · state status: {p['state_status']}")
-        print(f"- top tools: {', '.join(f'{n} {c}' for n, c in p['top_tools'])}")
+        print(f"| {t['id']} | {shown(t['minutes'])} | {t['outcome']} {t['detail'][:40]} | {shown(t['calls'])} | "
+              f"{shown(t['cache_read'], 1e6, 1, 'M')} | {shown(t['cache_write'], 1e3, 0, 'k')} | {shown(t['output'], 1e3, 0, 'k')} | {shown(t['cost_usd'], 1, 2)} | "
+              f"{'?' if t['compactions_inside'] is None else ', '.join(map(str, t['compactions_inside'])) or '-'} |")
+    s, p = out["shift_totals"], out["procedure"]
+    q = lambda n: "?" if n is None else n
+    print(f"\n## Shift\ncalls {q(s['calls'])} · wall {q(s['wall_minutes'])} min ({s['wall_source'] or 'unknown'}) · avg context {shown(s['avg_context_k'], suffix='k')} · "
+          f"cache read {shown(s['cache_read'], 1e6, 1, 'M')} · cache write {shown(s['cache_write'], 1e6, 2, 'M')} · output {shown(s['output'], 1e3, 0, 'k')} · ~${q(s['cost_usd'])}")
+    said = lambda kind: ", ".join(f"{who} {q(counts[f'{kind}_{who}'])}" for who in ("coordinator", "agents"))
+    print(f"\n## Compactions\n- {said('compactions')}")
+    for c in out["compactions"] or []:
+        print(f"- {c['at']} ({c['by']}): {c['where']}")
+    print("\n## Procedure trace")
+    print(f"- tasks started {p['tasks_started']}, with a task-end line {p['tasks_with_end_line']}")
+    print(f"- reviewer spawns (Agent) {q(p['reviewer_spawns'])} · brief updates {q(p['brief_updates'])} · "
+          f"journal writes {q(p['journal_writes'])} (by the close {p['incidents_written']} of {q(p['incidents_found'])} incidents, by hand {tr['journal_writes'] if tr else '?'})")
+    if tr and tr["worker_transcripts"]:
+        print(f"- subagent transcripts read {tr['worker_transcripts']} (workers and their reviewers), {tr['worker_calls']} of the calls above are theirs")
+    print(f"- guard blocks: {said('guard_blocks')} · over-budget ticks {q(p['over_budget_ticks'])} · shift-close called: {q(p['shift_close_called'])} · state status: {p['state_status']}")
+    print(f"- top tools: {'?' if p['top_tools'] is None else ', '.join(f'{n} {c}' for n, c in p['top_tools']) or 'none'}")
     print("\n## Journal (solo)")
     if out["journal"] is None:
         print("- no journal file (undeclared or never written)")

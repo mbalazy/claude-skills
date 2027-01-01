@@ -9,6 +9,8 @@
 #           it into the header, over whatever stands there, and without the flag it is "unknown";
 #           a resume needs no --source and cannot change it, and neither can the first event of a
 #           shift whose Log already holds lines
+# --state: one state file, one shift: a file whose shift was closed is refused, and nothing is
+#          written; the marker and the events carry its absolute real path
 # Every run adds an "armed" event to events.jsonl, next to the marker: shift_counts.py
 # builds the shift's window from these, never from the state file. A session that armed
 # the same state file before and never closed it is noted in the Log as an incident.
@@ -18,6 +20,7 @@
 # the marker against the session_id Claude Code passes to the hook.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPT_DIR/real-path.sh"
 DIR="${SOLO_DIR:-$HOME/.claude/solo}"
 PROJECT=""; SHIFT=""; STATE=""; PUSH=0; PR=0; MAX_HOURS=4; BASE=""; BUDGET=120; SCOPE=""; SOURCE=""
 while [ $# -gt 0 ]; do
@@ -36,11 +39,16 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$PROJECT" ] && [ -n "$SHIFT" ] && [ -n "$STATE" ] || { echo "need --project, --shift, --state" >&2; exit 1; }
+STATE=$(real_path "$STATE")
 # tick.sh and the stale sweep do integer shell arithmetic on both.
 case "$MAX_HOURS$BUDGET" in *[!0-9]*) echo "--max-hours and --budget take whole numbers (got $MAX_HOURS, $BUDGET)" >&2; exit 1 ;; esac
 # Before the marker: a wrong value stops the open with no guard left behind.
 # The event log only serves counting, so nothing about it may stop the open.
 OPENING=$("$SCRIPT_DIR/shift_counts.py" --opening "$STATE") || OPENING=late
+if [ "$OPENING" = "closed" ]; then
+  echo "shift-open: nothing opened - $STATE belongs to a closed shift: a new shift takes a new file name (...-$SHIFT-2.md, then -3)" >&2
+  exit 1
+fi
 if [ "$OPENING" = "first" ]; then
   [ -n "$SOURCE" ] || echo "WARNING: no --source - the state file and the run log will say 'unknown'" >&2
   if [ -n "$SOURCE" ] || [ -f "$STATE" ]; then
@@ -68,7 +76,7 @@ SCOPE=$SCOPE
 STARTED=$EPOCH
 EOF
 "$SCRIPT_DIR/shift_counts.py" --armed "$STATE" "$SHIFT" "$EPOCH" "$MAX_HOURS" \
-  || echo "WARNING: no event written - the run log will not know this shift's compactions and guard blocks" >&2
+  || echo "WARNING: no event written - this shift's compactions, guard blocks and tokens will be missing or wrong" >&2
 if [ -f "$STATE" ]; then
   "$SCRIPT_DIR/note.sh" "$STATE" dead-sessions || echo "WARNING: the session that died before this one was not noted" >&2
 fi

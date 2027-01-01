@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """shift_counts.py - what ONE shift left in the transcripts: compactions, guard blocks, API calls.
 
+One assumption carries all of this: wherever the guard's marker can be written,
+so can the event log next to it. An append that fails says so on stderr there and
+then. Nothing here looks for a lost event later or makes up for one, so after
+such a warning the numbers of that shift may be wrong without a word.
+
 The window of a shift is the time its guard was in force.
 
 usage: shift_counts.py <state-file> [--json]
-       shift_counts.py --opening <state-file>                              what arming it now is: first | resume | late
+       shift_counts.py --opening <state-file>                              what arming it now is: first | resume | late | closed
        shift_counts.py --armed <state-file> <session> <epoch> <max-hours>  shift-open.sh: the guard is on
        shift_counts.py --off <state-file> <session> <close|force|stale>    shift-close.sh: a marker goes
 
@@ -16,19 +21,25 @@ through this module, token totals included.
 
 The scripts keep their own record of the guard, one JSON line per event in
 events.jsonl next to the markers ($SOLO_DIR, else ~/.claude/solo). A stretch of
-the window starts at an "armed" event of the state file and ends at the
-earliest of:
+the window starts at an "armed" event of the state file and ends at the first
+of these that follows:
   the "off" event of that session for that state file
   the next "armed" event of that state file (a resume takes over)
   the next "armed" event of that session for another state file (one session
   has one marker)
-  epoch + max_hours + 2 h, when the guard itself calls the marker stale
-"Next" is the order of the lines, the one thing a clock that steps cannot change.
-What the state file says about time is never read for such a shift.
+However long that took: a coordinator's marker binds its workers at any age.
+Only a stretch none of them follows ends at epoch + max_hours + 2 h, when the
+guard calls the marker stale. "Follows" is the order of the lines, the one thing
+a clock that steps cannot change. What the state file says about time is never
+read for such a shift.
 
-Events that do not add up are not trusted, and the shift is unknown, never partly
-counted: an "off" that takes a marker no "armed" left, a first event for a shift
-whose Log already held lines (armed "late"), a stretch that ends before it starts.
+A stretch no close ended (a later arming, the sweep or staleness did) may hold
+time the session spent on other things. Its numbers stand, and every output says
+"N stretch(es) without a close".
+
+Two things make a shift unknown, never partly counted: a first event that came
+when its Log already held lines (armed "late"), and a stretch that ends before it
+starts.
 
 A shift that was never armed under this record is older than it and gets a
 LEGACY window, crude on purpose and labelled in every output: one stretch, the
@@ -69,11 +80,14 @@ MAX_HOURS_LIMIT = 10 ** 6
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?")
 LEGACY_HEADING = re.compile(rf"^## Status: closed ({STAMP.pattern})(?:.*\((?:opened|open|otwarta) ({STAMP.pattern}))?", re.M)
 
+# How an "off" event says that the shift itself ended; "stale" is the sweep.
+CLOSES = ("close", "force")
+
 # origin: "events", "legacy", or None for an unknown window
 Window = namedtuple("Window", "stretches origin malformed")
 # ended: how the "off" event says it ended, "armed" when another arming did (the session died), None while
 # nothing has (with end in the past: it died too);
-# expired: the guard went stale before that
+# expired: it went stale and nothing ended it
 Stretch = namedtuple("Stretch", "session start end ended expired")
 
 
@@ -170,10 +184,12 @@ def log_start(text):
 
 def opening(state_path):
     """What arming this state file now is: "first"; a "resume", the events know it;
-    or "late", the shift was under way before its first event."""
+    "closed", its shift is over; or "late", the shift was under way before its first event."""
     state = os.path.realpath(state_path)
-    if any(e["state"] == state for e in read_events()[0] or []):
-        return "resume"
+    found = stretches(state)
+    if found:
+        # Not the last event: the marker a resume left behind may be closed while the shift goes on.
+        return "closed" if found[-1].ended in CLOSES else "resume"
     return "late" if os.path.isfile(state) and log_start(read_text(state)) else "first"
 
 
@@ -182,37 +198,27 @@ def read_text(path):
         return f.read()
 
 
-def stretches(state_path):
-    """Every Stretch of the shift, also when its events do not add up."""
-    return walk(read_events()[0] or [], state_path)[0]
-
-
-def walk(log, state_path):
-    """(the shift's stretches, whether its events add up)"""
-    state = os.path.realpath(state_path)
-    found, markers, sound = [], {}, True
+def stretches(state_path, log=None):
+    """Every Stretch of the shift, in the order of their arming."""
+    state, found = os.path.realpath(state_path), []
+    log = log if log is not None else read_events()[0] or []
     for i, e in enumerate(log):
-        if e["ev"] == "off":
-            sound &= e["state"] != state or markers.pop(e["session"], None) == state
-            continue
-        markers[e["session"]] = e["state"]
-        if e["state"] != state:
+        if e["ev"] != "armed" or e["state"] != state:
             continue
         then = next((x for x in log[i + 1:] if (x["ev"] == "armed" and state == x["state"])
                      or (x["session"] == e["session"] and (x["ev"] == "armed" or x["state"] == state))), None)
-        stale = e["epoch"] + (e["max_hours"] + guard.STALE_GRACE_HOURS) * 3600
-        sound &= e.get("open") != "late" and (not then or then["epoch"] >= e["epoch"])
-        found.append(Stretch(e["session"], e["epoch"], min(stale, then["epoch"]) if then else stale,
-                             (then.get("how") if then["ev"] == "off" else "armed") if then else None,
-                             not then or then["epoch"] >= stale))
-    return found, sound
+        end = then["epoch"] if then else e["epoch"] + (e["max_hours"] + guard.STALE_GRACE_HOURS) * 3600
+        ended = then and (then.get("how") if then["ev"] == "off" else "armed")
+        found.append(Stretch(e["session"], e["epoch"], end, ended, not then and end <= time.time()))
+    return found
 
 
 def window(state_path):
     """The Window of the shift this state file belongs to; see the top."""
     log, malformed = read_events()
-    found, sound = walk(log or [], state_path)
-    if log is None or not sound:
+    found = stretches(state_path, log or [])
+    late = any(e["state"] == os.path.realpath(state_path) and e.get("open") == "late" for e in log or [])
+    if log is None or late or any(s.end < s.start for s in found):
         return Window([], None, malformed)
     if found:
         return Window(found, "events", malformed)
@@ -343,9 +349,20 @@ def totals(found):
                               n("guard_block", "coordinator"), n("guard_block", "agents"))))
 
 
+def unclosed(shift_window):
+    """The label of stretches no close ended, "" without any. One still in force is not one of them."""
+    n = sum(s.expired or s.ended not in (None, *CLOSES) for s in shift_window.stretches)
+    return f"{n} stretch{'es' if n > 1 else ''} without a close" if n else ""
+
+
+def basis(shift_window):
+    """What the numbers rest on, as records carry it: "events", "events, 1 stretch without a close", "legacy", None."""
+    return shift_window.origin and ", ".join(filter(None, [shift_window.origin, unclosed(shift_window)]))
+
+
 def label(shift_window):
     """What a reader must be told about where the numbers come from, "" for the usual case."""
-    return ", ".join((["legacy window"] if shift_window.origin == "legacy" else [])
+    return ", ".join((["legacy window"] if shift_window.origin == "legacy" else []) + list(filter(None, [unclosed(shift_window)]))
                      + ([f"{shift_window.malformed} malformed line(s) in events.jsonl skipped"] if shift_window.malformed else []))
 
 
@@ -385,7 +402,7 @@ def main(argv):
     t = totals(events(sources(w)))
     unknown = None in t.values()
     if "--json" in argv:
-        print(json.dumps({**t, "shift_window": w.origin, "malformed_events": w.malformed}))
+        print(json.dumps({**t, "shift_window": basis(w), "malformed_events": w.malformed}))
     if unknown or "--json" not in argv:
         print(describe(w, t), file=sys.stderr if unknown else sys.stdout)
     return 2 if unknown else 0

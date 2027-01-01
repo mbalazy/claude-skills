@@ -22,6 +22,7 @@
 # SOLO_DIR overrides the directory of the markers, runs.jsonl and events.jsonl (tests).
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPT_DIR/real-path.sh"
 DIR="${SOLO_DIR:-$HOME/.claude/solo}"
 NOW=$(date +%s)
 FORCE=0
@@ -38,11 +39,14 @@ open_tasks() {
   ' "$state"
 }
 
+# state_of <marker> - the state file it names.
+state_of() { real_path "$(grep '^STATE_FILE=' "$1" | cut -d= -f2-)"; }
+
 # guard_off <state-file> <session-id> - before the marker goes, so a crash in between leaves both.
 guard_off() {
   local how=close
   if [ "$STALE" = "1" ]; then how=stale; elif [ "$FORCE" = "1" ]; then how=force; fi
-  "$SCRIPT_DIR/shift_counts.py" --off "$1" "$2" "$how" || echo "WARNING: no event written for $2 - the shift's window has no end of its own" >&2
+  "$SCRIPT_DIR/shift_counts.py" --off "$1" "$2" "$how" || echo "WARNING: no event written for $2 - the numbers of its shift will be wrong" >&2
 }
 
 close_one() {
@@ -50,7 +54,7 @@ close_one() {
   local started shift_id min state open n
   started=$(grep '^STARTED=' "$m" | cut -d= -f2 || echo "$NOW")
   shift_id=$(grep '^SHIFT_ID=' "$m" | cut -d= -f2 || echo "?")
-  state=$(grep '^STATE_FILE=' "$m" | cut -d= -f2- || echo "")
+  state=$(state_of "$m")
 
   # A resumed shift: another marker (the session that picked it up) names the
   # same state file. The old session's marker just goes - the shift is not
@@ -60,7 +64,7 @@ close_one() {
       [ -f "$other" ] && [ "$other" != "$m" ] || continue
       # Only a marker opened LATER took the shift over; an older one is the dead
       # session's leftover and must not stop this close.
-      if [ "$(grep '^STATE_FILE=' "$other" | cut -d= -f2-)" = "$state" ] \
+      if [ "$(state_of "$other")" = "$state" ] \
          && [ "$(grep '^STARTED=' "$other" | cut -d= -f2)" -gt "${started:-0}" ]; then
         guard_off "$state" "$shift_id"
         rm -f "$m"
@@ -112,19 +116,20 @@ PY
     guard_off "$state" "$shift_id"
   fi
 
+  # Before the row: it is built from the events, and every later reader sees these.
+  if [ -n "$state" ]; then
+    for other in "$DIR"/*.active; do
+      [ -f "$other" ] && [ "$other" != "$m" ] && [ "$(state_of "$other")" = "$state" ] || continue
+      guard_off "$state" "$(basename "$other" .active)"
+      rm -f "$other" && echo "older marker of the same shift removed: $(basename "$other" .active)"
+    done
+  fi
+
   min=$(( (NOW - ${started:-$NOW}) / 60 ))
   if [ -n "$state" ] && [ -f "$state" ]; then
     "$SCRIPT_DIR/runlog.py" --close "$state" "$shift_id" || echo "note: run not recorded (runlog.py failed)" >&2
   fi
   rm -f "$m"
-  if [ -n "$state" ]; then
-    for other in "$DIR"/*.active; do
-      [ -f "$other" ] || continue
-      [ "$(grep '^STATE_FILE=' "$other" | cut -d= -f2-)" = "$state" ] || continue
-      guard_off "$state" "$(basename "$other" .active)"
-      rm -f "$other" && echo "older marker of the same shift removed: $(basename "$other" .active)"
-    done
-  fi
   echo "solo run closed: $shift_id after ${min} min; guard is off for that session"
 }
 

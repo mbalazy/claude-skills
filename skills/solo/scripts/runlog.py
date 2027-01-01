@@ -8,7 +8,7 @@ The line is derived from the state file, the guard's events and the session's
 transcripts, never from what a model remembers, so the record of how the
 coordinator + workers shape behaves accumulates without anyone writing it.
 Compactions, guard blocks and the token totals are shift_counts.py's, over one
-window; shift_window says where that came from (events | legacy). `source` is
+window; shift_window says what it rests on (shift_counts.basis). `source` is
 the header line shift-open.sh wrote; incidents_found / incidents_written are
 incidents.py's (found, and of those in the project's journal). What could not
 be computed is null, and the line is written all the same.
@@ -121,7 +121,7 @@ def write_row(state, shift, close):
                   file=sys.stderr)
     row = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "shift": shift,
            **attempt("the state file", dict.fromkeys(STATE_KEYS), from_state, state),
-           **counts, "shift_window": window.origin, "malformed_events": window.malformed,
+           **counts, "shift_window": shift_counts.basis(window), "malformed_events": window.malformed,
            **attempt("incidents", {"incidents_found": None, "incidents_written": None}, incidents.numbers, state, window, places),
            "state": state,
            **attempt("tokens", dict.fromkeys(TOKEN_KEYS), tokens, places)}
@@ -145,11 +145,15 @@ def show(n):
     def known(r, *names):
         return next((r[n] for n in names if r.get(n) is not None), "?")
 
+    def rests_on(r):
+        said = r.get("shift_window")
+        return " (legacy window)" if said == "legacy" else f" ({said})" if said and said != "events" else ""
+
     for l in lines:
         r = json.loads(l)
         m = r.get("coordinator") or r.get("mother") or {}
         print(f"{r['ts'][:16]} {known(r, 'project')[:18]:18} {known(r, 'mode')[:6]:6} {known(r, 'source'):12} done {known(r, 'done')} parked {known(r, 'parked')} untouched {known(r, 'untouched')}"
-              f" | lost {known(r, 'worker_lost')} resumes {known(r, 'resumes', 'workers_resumed')} no-review {known(r, 'review_missing')} blocks {pair(r, 'guard_blocks')} compactions {pair(r, 'compactions')}{' (legacy window)' if r.get('shift_window') == 'legacy' else ''}"
+              f" | lost {known(r, 'worker_lost')} resumes {known(r, 'resumes', 'workers_resumed')} no-review {known(r, 'review_missing')} blocks {pair(r, 'guard_blocks')} compactions {pair(r, 'compactions')}{rests_on(r)}"
               f" incidents {known(r, 'incidents_found')} journaled {known(r, 'incidents_written')} recoveries {known(r, 'recoveries')}"
               f" | coordinator {known(m, 'weighted_k')}k peak {known(m, 'peak_ctx_k')}k workers {known(r, 'workers_weighted_k')}k others {known(r, 'other_agents_weighted_k')}k"
               f" | {r['shift'][:8]}")
