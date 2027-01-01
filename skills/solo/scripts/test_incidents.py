@@ -502,6 +502,24 @@ class Budget(Journal):
         self.assertIn("`budget: <minutes>` at the start of a line in this task's Spec, the smaller of the two", text)
         self.assertIn("to every `tick.sh` as its second argument", text)
 
+    def test_one_overrun_one_note(self):
+        st = self.state(f"open {DAY} 10:00", log=["10:00 task-start vega-1 epoch=1", '10:05 incident x vega-1 budget 5 min {"symptom": "typed by hand, malformed"}'])
+        self.assertIn(" budget 20 min ", self.note(st, "vega-1", "budget", "20").stdout)
+        before = self.read(st)
+        r = self.note(st, "vega-1", "budget", "3", text="symptom: said again at the recording step")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "already noted\n", ""))
+        self.assertEqual(self.read(st), before)
+        self.assertEqual(self.note(st, "vega-1", "budget", "many").returncode, 1)              # a wrong call is still told
+        for task, kind in (("vega-1", "hang"), ("vega-1", "hang"), ("vega-10", "budget"), ("vega-2", "budget")):
+            self.assertIn(f" {task} {kind} ", self.note(st, task, kind, "1").stdout)
+        self.assertFalse(os.path.exists(st + ".lock"))
+
+    def test_a_parked_task_meets_no_second_clock(self):
+        text = self.read(os.path.join(HERE, "..", "prompts", "task.md"))
+        step = " ".join(text[text.index("\n## 8. Record"):text.index("- **Brief** (overwrite)")].split())
+        self.assertIn("only for a task not already parked for its budget (that one has its note and stays parked)", step)
+        self.assertIn("keep the outcome it came with", step)
+
     def test_the_budget_step_says_to_note(self):
         for name, step in (("task.md", r"exit 1 = over budget: note it, kind `budget`, form below"), ("session.md", r"Over budget: note it \(kind `budget`, form: `prompts/task.md` step 1\)")):
             self.assertRegex(" ".join(self.read(os.path.join(HERE, "..", "prompts", name)).split()), step)

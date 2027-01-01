@@ -11,7 +11,7 @@ step that runs a script names its arguments.
 | `shift-open.sh --source <origin>` | writes where the queue came from into the state file's header, at the first open only (through `state.py set-source`); without the flag it is `unknown` |
 | `events.jsonl` | one line per arming and per close of the guard, written by the two scripts above; `shift_counts.py` takes the shift's time window from it, and from the state file only for a shift older than these events |
 | `real-path.sh` | sourced by `shift-open.sh`, `shift-close.sh` and `tick.sh`: one absolute path, links resolved, for the same state file everywhere |
-| `note.sh <state> <text>` | appends one timestamped line to the state file's `## Log`; `note.sh <state> task-start <id>` stamps the clock, `note.sh <state> incident ...` records what went wrong; at the close `incidents.py` makes journal entries of those |
+| `note.sh <state> <text>` | appends one timestamped line to the state file's `## Log`; `note.sh <state> task-start <id>` stamps the clock, `note.sh <state> incident ...` records what went wrong; at the close `incidents.py` makes journal entries of those. One `budget` incident per task: a second one is "already noted" and not stored |
 | `state.py <state> append \| set-queue \| set-header \| set-source \| sections` | owns the sections of the state file; refuses a section or a task id that is not there |
 | `state.py <state> message` | writes the queue message (text on stdin) as `## Message` and prints it; the user has not seen it until the session says it |
 | `state.py <state> log` | prints the Log as every script reads it, one line per stamped line; writes nothing |

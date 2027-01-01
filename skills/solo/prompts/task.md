@@ -264,9 +264,10 @@ round buys nothing.
 
 ## 8. Record
 
-First `scripts/tick.sh <state-file>` once more. Over budget HERE parks nothing that
-is done and green, whatever its line says: write the `budget` incident note
-(step 1), then record and finish the task as done.
+First `scripts/tick.sh <state-file>` once more, only for a task not already
+parked for its budget (that one has its note and stays parked). Over budget HERE
+parks nothing that is done and green, whatever its line says: write the `budget`
+incident note (step 1), record the task and keep the outcome it came with.
 
 - **Brief** (overwrite): these four lines first, as the report will carry them,
   then at most two sentences of technical end state (branch, head sha, gate

@@ -21,6 +21,8 @@
 # arming of the guard that no close ended and that has none yet.
 # incidents.py holds the format and the kinds, and a call that does not fit is
 # refused here, while its author can still fix it.
+# A task runs out of its budget once: a second `budget` incident of the same task is
+# not stored, "already noted", exit 0.
 # Its text comes on standard input: as shell arguments an apostrophe moved words
 # into the wrong field, and a backtick ran.
 #
@@ -44,11 +46,12 @@ case "${1:-}" in
 esac
 TS=$(date '+%Y-%m-%d %H:%M')
 one_line() { printf '%s' "$*" | LC_ALL=C tr '\001-\037\177' ' '; }
-TEXT=$(one_line "$@")
+TEXT=$(one_line "$@"); ONCE=""
 case "${1:-}" in
   incident)
     shift
-    TEXT=$("$(dirname "$0")/incidents.py" --format "$@") || exit 1 ;;
+    TEXT=$("$(dirname "$0")/incidents.py" --format "$@") || exit 1
+    [ "$2" != budget ] || ONCE="$1" ;;
   dead-sessions)
     LINE=$("$(dirname "$0")/incidents.py" --dead-sessions "$STATE") || exit 1
     [ -n "$LINE" ] || exit 0
@@ -68,6 +71,11 @@ until mkdir "$LOCK" 2>/dev/null; do
   sleep 0.05
 done
 trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+# Under the lock: the worker and the session that runs the queue may both note it.
+if [ -n "$ONCE" ] && "$(dirname "$0")/incidents.py" --has "$STATE" "$ONCE" budget; then
+  echo "already noted"
+  exit 0
+fi
 # Readers take the Log's own lines only, so a note goes to the end of that section,
 # not of the file: a shift may have written a section of its own after it.
 NEXT=$(awk '/^## Log([^A-Za-z0-9_]|$)/ && !log_at { log_at=NR; next }

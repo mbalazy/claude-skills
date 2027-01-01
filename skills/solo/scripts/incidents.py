@@ -5,6 +5,7 @@ usage: incidents.py <state-file>            print what the close would journal
        incidents.py <state-file> --write    journal it (the close does this through runlog.py)
        incidents.py --format <task-id> <kind> <minutes> < one line per field
                                                          the Log line of one incident (for note.sh)
+       incidents.py --has <state-file> <task-id> <kind>   exit 0 when the Log holds such an incident (for note.sh)
        incidents.py --dead-sessions <state-file>     the same for each arming of the guard no close ended (for note.sh)
 
 An incident is one of two things, each with a key it is born with:
@@ -316,6 +317,9 @@ def main(argv):
     if argv[:1] == ["--dead-sessions"] and len(argv) == 2:
         print("".join(f"{line}\n" for line in dead_sessions(argv[1])), end="")
         return 0
+    if argv[:1] == ["--has"] and len(argv) == 4:
+        with open(argv[1], encoding="utf-8", errors="replace") as f:
+            return 0 if any([e["task"], e["kind"]] == argv[2:] for e in noted(f.read(), argv[1])[0]) else 1
     args = [a for a in argv if a != "--write"]
     if len(args) != 1 or args[0].startswith("-"):
         print(__doc__, file=sys.stderr)
