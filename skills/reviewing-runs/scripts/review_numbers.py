@@ -243,7 +243,7 @@ def show(r):
         else:
             out += table(("piece", "findings per round", "from"), [(p, " -> ".join(str(known(n)) for n in v["findings"]), " -> ".join(v["from"])) for p, v in rounds.items()])
             if any(None in v["findings"] for v in rounds.values()):
-                out += ["", "unknown: the reviewer's text does not end with `FINDINGS: <n>`, and no round was noted"]
+                out += ["", "unknown: the reviewer's final message has no line `FINDINGS: <n>`, and no round was noted"]
             last = [v["findings"][-1] for v in rounds.values() if len(v["findings"]) > 1]
             out += ["", f"{r['rounds_told']}: rounds in pieces." if r["rounds_told"].startswith("at least") else f"{len(rounds)} piece(s) reviewed, {len(last)} went to a second round, {sum(bool(n) for n in last)} of those still had findings in the last one, unknown for {last.count(None)}."]
         if r["reviewers_without_round"]:

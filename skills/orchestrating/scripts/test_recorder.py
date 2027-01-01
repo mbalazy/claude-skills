@@ -874,9 +874,12 @@ class Messages(Base):
         self.assertEqual((n["user_messages"], n["user_messages_agent_running"]), (3, 1))
 
     def test_findings_of_a_reviewer(self):
-        for said, count in ((["1. a\n2. b\nFINDINGS: 7\n"], 7), (["1. a", "FINDINGS: 0"], 0), (["FINDINGS: 2", "**FINDINGS: 5**"], 5), (["FINDINGS: 3", "the file is there"], 3),
+        for said, count in ((["1. a\n2. b\nFINDINGS: 7\n"], 7), (["1. a", "FINDINGS: 0"], 0), (["FINDINGS: 2", "**FINDINGS: 5**"], 5), (["  `FINDINGS: 5` "], 5),
+                            (["1. a\nFINDINGS: 4\n\nLeft behind: nothing."], 4), (["FINDINGS: 9\ncorrected:\nFINDINGS: 8\nbye", "", " \n"], 8),
+                            # only the final message counts
+                            (["FINDINGS: 3", "the file is there"], None),
                             (["1. a\n2. b"], None), (["What I read: 1. the diff\n2. the callers\nAll fine."], None), (["No defects or AC gaps found."], None),
-                            (["I end with\nFINDINGS: 4\nas you asked"], None), (["FINDINGS: some 3"], None), ([], None)):
+                            (["the last line is FINDINGS: 4"], None), (["FINDINGS: 4 or so"], None), (["- FINDINGS: 4"], None), (["FINDINGS: some 3"], None), ([], None)):
             with self.subTest(said):
                 self.assertEqual(run_numbers.findings(said), count)
 

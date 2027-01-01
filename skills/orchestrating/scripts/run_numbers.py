@@ -25,7 +25,7 @@ How the approximate numbers are made:
                        for an agent that missed the message. Two messages that
                        waited for the same turn to end are no reminder. New
                        work sent at such a moment looks the same and is counted
-  findings             the reviewer's last text that ends with `FINDINGS: <n>`
+  findings             the last line `FINDINGS: <n>` of the reviewer's final message
 """
 import json
 import os
@@ -88,10 +88,11 @@ def resumes(record):
 
 
 def findings(said):
-    """The number the newest text of a reviewer that ends with `FINDINGS: <n>` gives, else
-    None. Never counted from a list: a reviewer numbers what it read, too."""
-    ends = (re.fullmatch(r"\W*FINDINGS:\W*(\d+)\W*", text.rstrip().rpartition("\n")[2]) for text in reversed(said))
-    return next((int(m.group(1)) for m in ends if m), None)
+    """The number in the last line `FINDINGS: <n>` of a reviewer's final message, else None.
+    Never counted from a list: a reviewer numbers what it read, too."""
+    final = next((text for text in reversed(said) if text.strip()), "")
+    lines = re.findall(r"^[ \t*`]*FINDINGS: *(\d+)[ \t*`\r]*$", final, re.M)
+    return int(lines[-1]) if lines else None
 
 
 def read_agents(places):

@@ -191,7 +191,7 @@ class Review(Helpers):
                 self.transcript([given(10 * n, "review"), says(10 * n + 5, text, end=True)], agent=f"reviewer-{piece}-r{n}")
         said = self.text(ID_A)
         self.assertIn("| api | 3 -> unknown | reviewer -> name |", said)
-        self.assertIn("unknown: the reviewer's text does not end with `FINDINGS: <n>`, and no round was noted", said)
+        self.assertIn("unknown: the reviewer's final message has no line `FINDINGS: <n>`, and no round was noted", said)
         self.assertIn("| reviewer-api-r2 | 0 | 1 | 0 | 0 | 0 | unknown |", said)
         self.assertIn("4 piece(s) reviewed, 3 went to a second round, 1 of those still had findings in the last one, unknown for 1.", said)
 
