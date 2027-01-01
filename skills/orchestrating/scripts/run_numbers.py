@@ -25,6 +25,10 @@ How the approximate numbers are made:
                        for an agent that missed the message. Two messages that
                        waited for the same turn to end are no reminder. New
                        work sent at such a moment looks the same and is counted
+  an agent without a name  a version of the Agent tool takes none. Its type
+                       gives the role, unless that is one that does any work;
+                       then it may be a reviewer, and nobody knows. Its returns
+                       count as those of an agent that is none
   findings             the last line `FINDINGS: <n>` of the reviewer's final message
 """
 import json
@@ -44,6 +48,8 @@ SKILL = "orchestrating"
 REACTION_S = 300
 # The same text typed again this soon is a message sent twice or edited in place.
 RESENT_S = 120
+# Types that do any work: without a name nothing says what the agent was for.
+ANY_WORK = ("general-purpose", "claude", "fork", "workflow-subagent", "unknown")
 REVIEWER = re.compile(r"reviewer-(?:(.+)-)?r(\d+)$")
 
 
@@ -107,11 +113,7 @@ def read_agents(places):
                    if r.get("type") in ("user", "assistant")]
         if not records:
             continue
-        try:
-            with open(path[:-len(".jsonl")] + ".meta.json", encoding="utf-8") as f:
-                meta = json.load(f)
-        except (OSError, ValueError):
-            meta = {}
+        meta = shift_counts.agent_meta(path)
         kind = meta.get("customAgentType") or meta.get("agentType") or "unknown"
         name = meta.get("name")
         turns, start, last, said, received, ended, waiting = [], None, None, [], [], None, set()
@@ -139,9 +141,11 @@ def read_agents(places):
                 start, ended, waiting = None, (r.get("message") or {}).get("id"), set()
         if start is not None:
             turns.append((start, max(last, own[0][3] - 1) if waiting else last, False))
+        untold = not name and kind in ANY_WORK
         out.append({"name": name or f"({kind})", "id": os.path.basename(path)[len("agent-"):-len(".jsonl")], "path": path,
-                    "role": re.split(r"[-\d]", name)[0] or name if name else kind,
-                    "reviewer": (name or "").startswith("reviewer") or kind == "diff-reviewer",
+                    "role": re.split(r"[-\d]", name)[0] or name if name else None if untold else kind,
+                    "reviewer": None if untold else (name or "").startswith("reviewer") or kind == "diff-reviewer",
+                    "nameless": untold or not name and kind == "diff-reviewer",
                     "turns": turns, "received": received, "said": said})
     return out
 
@@ -185,11 +189,11 @@ def read_main(places):
 def deliver(sends, agents):
     """Adds to every message: agent, delivered (epoch or None), wait_s, busy."""
     for s in sends:
-        s.update(agent=None, delivered=None, wait_s=None, busy=False)
+        s.update(agent=None, agent_id=None, delivered=None, wait_s=None, busy=False)
         for a in agents:
             if s["to"] not in (a["name"], a["id"]):
                 continue
-            s["agent"] = a["name"]
+            s["agent"], s["agent_id"] = a["name"], a["id"]
             head = s["text"][:90]
             # One record can hold several messages that waited together, but the
             # same text sent twice was delivered twice.
@@ -211,15 +215,16 @@ def late_reminders(sends, agents):
         if not first["busy"] or first["delivered"] is None:
             continue
         read = first["delivered"]
-        second = next((s for s in sends if s["agent"] == first["agent"] and s is not first and s["ts"] >= read), None)
-        answered = any(done and read < end <= second["ts"] for a in agents if a["name"] == first["agent"] for _, end, done in a["turns"]) if second else True
+        second = next((s for s in sends if s["agent_id"] == first["agent_id"] and s is not first and s["ts"] >= read), None)
+        answered = any(done and read < end <= second["ts"] for a in agents if a["id"] == first["agent_id"] for _, end, done in a["turns"]) if second else True
         if not answered and second["ts"] - read <= REACTION_S:
             out[second["key"]] = {"key": second["key"], "ts": second["ts"], "to": first["agent"], "first_ts": first["ts"], "delivered": read}
     return list(out.values())
 
 
 def review_rounds(agents):
-    """{piece: [{name, returned, findings}]} by round from names `reviewer-<piece>-r<n>`, and the names that do not say it."""
+    """{piece: [{name, returned, findings}]} by round from names `reviewer-<piece>-r<n>`,
+    None when none says it and an agent without a name may have been one; and the names that do not say it."""
     pieces, unnamed = {}, []
     for a in agents:
         if a["reviewer"]:
@@ -229,7 +234,8 @@ def review_rounds(agents):
                     "name": a["name"], "returned": next((end for _, end, done in reversed(a["turns"]) if done), None), "findings": a["findings"]}
             else:
                 unnamed.append(a["name"])
-    return {p: [r for _, r in sorted(rounds.items())] for p, rounds in pieces.items()}, unnamed
+    return {p: [r for _, r in sorted(rounds.items())] for p, rounds in pieces.items()} or (
+        None if any(a["nameless"] for a in agents) else {}), unnamed
 
 
 def union_s(spans):
@@ -253,7 +259,7 @@ def collect(members, start, last):
         used = runlog.usage([c for c in calls if c["path"] == a["path"]])
         a.update(weighted_k=used["weighted_k"], peak_ctx_k=used["peak_ctx_k"], calls=used["calls"], compactions=compactions[a["path"]],
                  running_min=round(sum(end - start for start, end, _ in a["turns"]) / 60),
-                 findings=findings(a["said"]) if a["reviewer"] else None)
+                 findings=findings(a["said"]) if a["reviewer"] is not False else None)
     deliver(main["sends"], agents)
     spans = [(start, end) for a in agents for start, end, _ in a["turns"]]
     waits = [s["wait_s"] for s in main["sends"] if s["busy"] and s["delivered"] is not None]
@@ -261,11 +267,14 @@ def collect(members, start, last):
     returns = sorted(end for a in agents if not a["reviewer"] for _, end, done in a["turns"] if done)
     own = runlog.usage([c for c in calls if c["by"] == "coordinator"])
     rounds, unnamed = review_rounds(agents)
+    # An unknown number must never read as zero.
+    reviewers = sum(bool(a["reviewer"]) for a in agents) or (None if any(a["reviewer"] is None for a in agents) else 0)
+    roles = dict(Counter(a["role"] or "(no name)" for a in agents).most_common())
     return {
         "wall_min": round((last - start) / 60),
         "agent_running_min": round(union_s(spans) / 60),
-        "agents": len(agents), "roles": dict(Counter(a["role"] for a in agents).most_common()),
-        "reviewers": sum(a["reviewer"] for a in agents),
+        "agents": len(agents), "agents_without_a_name": sum(a["nameless"] for a in agents),
+        "roles": roles if set(roles) != {"(no name)"} else None, "reviewers": reviewers,
         "main_weighted_k": own["weighted_k"], "agents_weighted_k": sum(a["weighted_k"] for a in agents),
         "main_peak_ctx_k": own["peak_ctx_k"],
         "compactions_main": sum(e["kind"] == "compaction" and e["by"] == "coordinator" for e in events),

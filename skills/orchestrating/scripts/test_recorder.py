@@ -653,7 +653,7 @@ class Close(Base):
         self.note("round", "--piece", "api", "--n", "1")
         self.ok("close")
         for said in (self.ok("show"), self.read(os.path.join(self.folder, "summary.md"))):
-            self.assertIn("at least 2 in 1 (reviewer names not read)", said)
+            self.assertIn("at least 2 in 1 (reviewer names not known)", said)
 
     def test_no_wait_is_not_unknown(self):
         self.run_with()
@@ -848,6 +848,53 @@ class Close(Base):
 
 class Messages(Base):
     """run_numbers.py on the messages of a run."""
+
+    def test_agents_without_names(self):
+        # a version of the Agent tool takes no name: the files of the agents hold their type alone
+        builder, reviewer = [given(0, "build"), says(60, "built", end=True, tokens=1000)], [given(70, "review"), says(90, "FINDINGS: 2", end=True)]
+        self.transcript([says(0, "start"), says(900, "end", end=True)])
+        self.transcript(builder, agent="a1", name=None, agentType="general-purpose")
+        self.transcript(reviewer, agent="a2", name=None, agentType="general-purpose")
+        got = run_numbers.collect([(ID_A, T0)], T0, T0 + 1000)
+        self.assertEqual((got["agents"], got["agents_without_a_name"], got["agents_weighted_k"]), (2, 2, 1))
+        self.assertEqual((got["roles"], got["reviewers"], got["rounds_by_name"]), (None, None, None))
+        self.assertEqual([recorder.found_by(a) for a in got["agent_list"]], ["unknown", 2])
+        self.assertIsNone(recorder.rounds_of([], got))
+        self.open_()
+        self.since()
+        self.ok("close")
+        [row] = self.rows()
+        self.assertEqual((row["roles"], row["reviewers"], row["rounds"], row["agents"]), (None, None, None, 2))
+        self.assertIn("| 2 (?) | ? |", self.ok("show"))
+        self.note("round", "--piece", "api", "--n", "2")
+        self.ok("close")
+        said = "at least 1 in 1 (reviewer names not known)"
+        self.assertIn(said, self.ok("show"))
+        self.assertIn(said, self.read(os.path.join(self.folder, "summary.md")))
+        # some have names: what these tell is known, and is not all
+        self.transcript(builder, agent="builder-api")
+        self.transcript(reviewer, agent="reviewer-web-r1")
+        got = run_numbers.collect([(ID_A, T0)], T0, T0 + 1000)
+        self.assertEqual((got["roles"], got["reviewers"]), ({"(no name)": 2, "builder": 1, "reviewer": 1}, 1))
+        self.assertEqual(list(got["rounds_by_name"]), ["web"])
+        self.assertFalse(recorder.names_known(got))
+
+    def test_a_type_tells_what_a_missing_name_does_not(self):
+        self.transcript([says(0, "start"), says(900, "end", end=True)])
+        self.transcript([given(0, "look"), says(60, "seen", end=True)], agent="a1", name=None, agentType="Explore")
+        got = run_numbers.collect([(ID_A, T0)], T0, T0 + 1000)
+        self.assertEqual((got["agents_without_a_name"], got["roles"], got["reviewers"], got["rounds_by_name"]), (0, {"Explore": 1}, 0, {}))
+        # a reviewer by its type, and nothing says of which piece and round
+        self.transcript([given(0, "review"), says(60, "FINDINGS: 1", end=True)], agent="a2", name=None, agentType="diff-reviewer")
+        got = run_numbers.collect([(ID_A, T0)], T0, T0 + 1000)
+        self.assertEqual((got["agents_without_a_name"], got["reviewers"], got["rounds_by_name"]), (1, 1, None))
+
+    def test_messages_to_agents_without_names_are_not_mixed_up(self):
+        self.transcript([says(0, "start"), send(100, "a1", "fix it", "s1"), send(520, "a2", "start", "s2"), says(900, "end", end=True)])
+        self.transcript([given(0, "build"), says(500, "built", end=True), given(501, "fix it"), says(800, "x", end=True)], agent="a1", name=None, agentType="general-purpose")
+        self.transcript([given(0, "build"), says(400, "built", end=True), given(521, "start"), says(800, "x", end=True)], agent="a2", name=None, agentType="general-purpose")
+        got = run_numbers.collect([(ID_A, T0)], T0, T0 + 1000)
+        self.assertEqual((got["messages_to_busy"], got["late_reminders"]), (1, []))
 
     def test_two_sessions_are_one_line_of_time(self):
         # the second session did the early part, the first one went on after it

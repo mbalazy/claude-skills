@@ -253,7 +253,7 @@ def review(found):
         return out
     out["late_reminders"], out["not_seen"] = lists.get("late_reminders"), lists.get("not_seen")
     out["rounds"] = recorder.rounds_since(row.get("rounds"), later) if row and not numbers else recorder.rounds_of(events or [], numbers)
-    out["rounds_told"] = recorder.rounds_told(out["rounds"], numbers or row and not row.get("numbers_unknown") and not later)
+    out["rounds_told"] = recorder.rounds_told(out["rounds"], recorder.names_known(numbers or row) and not later)
     out["reviewers_without_round"] = lists.get("reviewers_without_round")
     if events and numbers:
         out["last_message"] = final_report(found)
@@ -314,7 +314,7 @@ def show(r):
         out += ["", "## Review rounds", ""]
         rounds = r["rounds"]
         if rounds is None:
-            out.append("not known: no round was noted, and the reviewers' names were not read")
+            out.append("not known: no round was noted, and no name of an agent tells one")
         elif not rounds:
             out.append("none seen")
         else:

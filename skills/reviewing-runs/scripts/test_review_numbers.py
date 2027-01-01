@@ -172,7 +172,7 @@ class Review(Helpers):
         r = self.review()
         self.assertEqual({p: (v["findings"], v["from"]) for p, v in r["rounds"].items()},
                          {"api": ([2], ["note"]), "web": ([5], ["note"]), "db": ([4, 1], ["reviewer", "note"]), "cli": ([0], ["note"])})
-        self.assertEqual(r["rounds_told"], "at least 5 in 4 (reviewer names not read)")
+        self.assertEqual(r["rounds_told"], "at least 5 in 4 (reviewer names not known)")
 
     def test_what_the_journal_holds_is_read_there(self):
         self.declare()
@@ -243,7 +243,7 @@ class Review(Helpers):
         self.assertEqual(set(r["numbers"].values()), {None})
         self.assertEqual(r["numbers_from"], "nothing: run.json does not say when the run was opened")
         said = self.text(ID_A)
-        self.assertIn("at least 1 in 1 (reviewer names not read)", said)
+        self.assertIn("at least 1 in 1 (reviewer names not known)", said)
         self.assertNotIn("went to a second round", said)
 
     def test_a_close_without_numbers_gives_the_reason(self):
@@ -312,6 +312,23 @@ class Review(Helpers):
         self.assertIn("unknown: the reviewer's final message has no line `FINDINGS: <n>`, and no round was noted", said)
         self.assertIn("| reviewer-api-r2 | 0 | 1 | 0 | 0 | 0 | unknown |", said)
         self.assertIn("4 piece(s) reviewed, 3 went to a second round, 1 of those still had findings in the last one, unknown for 1.", said)
+
+    def test_agents_without_names(self):
+        self.transcript([LOADED, says(1000, "end", end=True)])
+        self.transcript([given(10, "review"), says(300, "FINDINGS: 2", end=True)], agent="a1", name=None, agentType="general-purpose")
+        said = self.text(ID_A)
+        for part in ("| roles | unknown |", "| reviewers | unknown |", "| agents_without_a_name | 1 |", "## Review rounds\n\nnot known: no round was noted, and no name of an agent tells one"):
+            self.assertIn(part, said)
+        self.assertNotIn("none seen", said)
+        # the same from the row, when the transcripts are gone
+        self.open_()
+        self.note("round", "--piece", "api", "--n", "3")
+        self.since()
+        self.ok("close")
+        for gone in False, True:
+            if gone:
+                shutil.rmtree(os.path.join(self.home, ".claude"))
+            self.assertEqual(self.review(self.folder)["rounds_told"], "at least 1 in 1 (reviewer names not known)")
 
     def test_a_delivery_not_seen(self):
         self.transcript([LOADED, send(100, "builder-api", "fix it", "s1"), says(1000, "end", end=True)])

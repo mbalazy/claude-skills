@@ -575,23 +575,28 @@ def transcript_numbers(meta, events):
     return found, None if found else NO_TRANSCRIPT
 
 
-def rounds_told(rounds, names_read):
+def names_known(numbers):
+    """Whether every round of a reviewer shows in the numbers, or the row, of a run."""
+    return bool(numbers) and not numbers.get("numbers_unknown") and not numbers.get("agents_without_a_name")
+
+
+def rounds_told(rounds, names):
     """The count of rounds on one line."""
     if rounds is None:
         return "?"
     n = f"{sum(len(p['findings']) for p in rounds.values())} in {len(rounds)}"
-    return n if names_read else f"at least {n} (reviewer names not read)"
+    return n if names else f"at least {n} (reviewer names not known)"
 
 
 def rounds_of(events, numbers):
     """{piece: {findings: [per round], from: [per round]}}: every round that was
     noted or that a reviewer's name shows, in the order they came back. from:
     note, reviewer (the count is from the reviewer's own text) or name (nobody
-    gave a count: None). None when no round was noted and no transcript was read."""
-    notes = [e for e in events if e["kind"] == "round"]
-    if numbers is None and not notes:
+    gave a count: None). None when no round was noted and no name was read or given."""
+    notes, named = [e for e in events if e["kind"] == "round"], (numbers or {}).get("rounds_by_name")
+    if named is None and not notes:
         return None
-    named = (numbers or {}).get("rounds_by_name") or {}
+    named = named or {}
     out = {}
     for piece in dict.fromkeys([e["piece"] for e in notes] + list(named)):
         seen, left, place = [], [dict(r, place=r["returned"] or float("inf")) for r in named.get(piece, [])], float("inf")
@@ -715,7 +720,7 @@ def write_journal(name, project, entries, work, dry):
 
 
 FROM_TRANSCRIPTS = (
-    "wall_min", "agent_running_min", "agents", "roles", "reviewers", "main_weighted_k", "agents_weighted_k", "main_peak_ctx_k",
+    "wall_min", "agent_running_min", "agents", "agents_without_a_name", "roles", "reviewers", "main_weighted_k", "agents_weighted_k", "main_peak_ctx_k",
     "compactions_main", "compactions_agents", "messages", "messages_to_busy", "busy_wait_median_min", "busy_wait_max_min", "deliveries_not_seen",
     "user_messages", "user_messages_agent_running", "returns", "returns_then_own_command")
 
@@ -732,7 +737,7 @@ def make_row(meta, events, numbers, unknown, closing):
 
 
 def found_by(agent):
-    return agent["findings"] if agent["findings"] is not None else "unknown" if agent["reviewer"] else ""
+    return agent["findings"] if agent["findings"] is not None else "unknown" if agent["reviewer"] is not False else ""
 
 
 def remarks(row):
@@ -750,7 +755,7 @@ def summary(row, numbers, entries, state):
     out = [f"# {row['topic']}: the run in numbers", "", f"Closed {datetime.fromtimestamp(row['closed']):%Y-%m-%d %H:%M}. "
            "Tokens are weighted (input 1, cache write 1.25, cache read 0.1, output 5), in thousands.",
            *(f"- {r}" for r in remarks(row)), "", "| | |", "|---|---|"]
-    out += [f"| {k} | {'none' if no_wait(k, row) else show_(v)} |" for k, v in {**row, "rounds": rounds_told(row["rounds"], numbers)
+    out += [f"| {k} | {'none' if no_wait(k, row) else show_(v)} |" for k, v in {**row, "rounds": rounds_told(row["rounds"], names_known(row))
             + (f": {show_(row['rounds'])}" if row["rounds"] else "")}.items() if k not in ("closed", "close", "topic", "numbers_unknown", "idle_time", "joined")]
     if numbers:
         out += ["", "## Agents", "", "| agent | weighted k | calls | running min | compactions | peak context k | findings |", "|---|---|---|---|---|---|---|"]
@@ -821,7 +826,7 @@ def state_of(row):
 def line_of(row):
     v = lambda k: "?" if row.get(k) is None else row[k]
     return [datetime.fromtimestamp(row["closed"]).strftime("%Y-%m-%d %H:%M"), str(v("project"))[:18] or "-", str(v("topic")).replace("|", "/")[:30],
-            f"{v('wall_min')}/{v('agent_running_min')}", f"{v('agents')} ({v('reviewers')})", rounds_told(row.get("rounds"), not row.get("numbers_unknown")),
+            f"{v('wall_min')}/{v('agent_running_min')}", f"{v('agents')} ({v('reviewers')})", rounds_told(row.get("rounds"), names_known(row)),
             f"{v('main_weighted_k')}+{v('agents_weighted_k')}", f"{v('compactions_main')}+{v('compactions_agents')}",
             f"{v('messages')} ({v('messages_to_busy')})", f"{v('user_messages')} ({v('user_messages_agent_running')})", str(v("reports_sent_back")),
             f"{v('incidents_found')}/{v('incidents_written')}", "; ".join([state_of(row), *remarks({**row, "idle_time": (row.get("idle_time") or "").split(";")[0]})])]

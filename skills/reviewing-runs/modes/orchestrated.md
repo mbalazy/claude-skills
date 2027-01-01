@@ -24,8 +24,11 @@ against: read it before the questions.
 - "run.json does not say when the run was opened": the record is damaged. With
   a row of an earlier close, quote its numbers and say when it was written;
   without one report the notes, and no number.
-- "at least <n>": only noted rounds are known, the reviewers' names were not
-  read. Draw no conclusion from a round that is missing there.
+- "at least <n>": only some rounds are known, the reviewers' names were not read
+  or never given. Draw no conclusion from a round that is missing there.
+- "agents_without_a_name" above 0: each may have been a review round that
+  cannot be placed. Say so next to roles, reviewers and rounds; "unknown" there
+  is not "none".
 - "not recorded": the run is from before the recorder, or the session skipped
   it. The questions below are then answered from transcript numbers alone, and
   each says which half is missing.
