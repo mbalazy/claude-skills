@@ -7,6 +7,7 @@ import time
 import unittest
 
 import incidents
+import guard
 from test_shift_counts import CLOSED, DAY, HERE, ID_A, ID_B, REFUSED, Base, result
 
 
@@ -135,6 +136,17 @@ class Derived(Journal):
                              ("pm_add_task is off during a shift - a finding goes to record.md", "pm_add_task"),
                              ("git clean discards work: `git -C /x clean -fd`. Do not reach the same effect another way", "git clean")):
             self.assertEqual(incidents.refused(reason)[0], want)
+
+    def test_the_class_holds_no_argument(self):
+        flags = {"PUSH": "0", "PR": "0"}
+        for command, want in (("gh api repos/acme/private-app/pulls -f a=b", "gh api"), ("glab mr note 7 -m hello", "glab mr note"),
+                              ("gh -R acme/app pr create --title x", "gh pr create"), ("git push acme feature/private", "git push"),
+                              ("env TOKEN=abc DIR=/x nice -n 5 git -C /private/app push acme main", "git push"),
+                              ("TOKEN=abc gh api -X POST /repos/acme/app", "gh api"), ("bash -c 'cd /x && git push acme main'", "git push"),
+                              ("pm done vega-1", "pm done")):
+            with self.subTest(command):
+                self.assertEqual(incidents.refused(guard.check_bash(command, flags))[0], want)
+        self.assertEqual(incidents.refused("any rule: `bash -c 'git push acme main'`")[0], "bash")
 
     def test_budget(self):
         log = ["10:00 task-start vega-1 epoch=1", "12:05 task-end vega-1 parked gate still red",

@@ -47,6 +47,8 @@ KINDS = {
 }
 # Found in the transcripts by the close: a note of it would be a second entry.
 DERIVED_ONLY = "guard-block"
+# The gh and glab commands that have subcommands of their own.
+FORGE_GROUPS = {"pr", "mr", "issue", "release", "repo", "run", "workflow", "secret", "variable", "label", "gist"}
 NOTE = re.compile(r"incident (\S+) (\S+) (\d+) min \| ([^|]*?) \| ([^|]*?) \| ([^|]*)$")
 
 
@@ -102,8 +104,9 @@ def noted(text, path):
 
 
 def refused(reason):
-    """(command class, rule) of a guard block. Never the command itself: it can
-    hold a path, a name or a token, and the journal outlives the shift."""
+    """(command class, rule) of a guard block. The class is the program and its
+    subcommand words, never an argument: that can be a path, a name, an endpoint
+    or a token, and the journal outlives the shift."""
     reason = reason.split(". Do not reach the same effect")[0].strip()
     rule, _, seg = reason.partition(": `")
     toks = guard.tokens_of(seg.rstrip("`")) if seg else []
@@ -111,7 +114,8 @@ def refused(reason):
     if head == "git":
         what = f"git {guard.git_subcommand(toks)[0] or ''}".strip()
     elif head in ("gh", "glab"):
-        what = " ".join([head] + guard.drop_repo_flag(toks)[1:3])
+        words = guard.drop_repo_flag(toks)[1:]
+        what = " ".join([head] + words[:2 if words[:1] and words[0] in FORGE_GROUPS else 1])
     elif head == "pm":
         what = " ".join(toks[:2])
     else:
