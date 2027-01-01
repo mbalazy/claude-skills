@@ -18,6 +18,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 import journals
 
 
+def read(journal):
+    """([project], [unreadable line]) of every project's journal with this name."""
+    journals.JOURNAL = journal
+    return journals.read(os.environ.get("PM_DATA_DIR") or os.path.expanduser("~/.claude/pm"))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("journal")
@@ -25,8 +31,7 @@ def main():
     ap.add_argument("--project", action="append", default=[])
     ap.add_argument("--list", action="store_true")
     a = ap.parse_args()
-    journals.JOURNAL = a.journal
-    projects, bad = journals.read(os.environ.get("PM_DATA_DIR") or os.path.expanduser("~/.claude/pm"))
+    projects, bad = read(a.journal)
     projects = [p for p in projects if not a.project or p["project"] in a.project]
     for line in bad:
         print(f"unreadable entry, not counted: {line}")

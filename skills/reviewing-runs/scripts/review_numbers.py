@@ -167,23 +167,61 @@ def transcript_only(session):
             "row": None, "window": (start, last_time(session)), "lost": None}
 
 
+def known_openings(project):
+    """The openings of runs that are still there: as a folder or as a row."""
+    rows = {r["run"] for r in recorder.rows()}
+    return [o for o in recorder.openings() if (not project or o.get("project") == project)
+            and (o["run"] in rows or recorder.holds_run(o["run"]))]
+
+
+def transcripts_of(project):
+    return (path for path in every_transcript() if not project or project in os.path.basename(os.path.dirname(path)))
+
+
+def run_by_a_person(path):
+    return next(("sdk" not in str(r["entrypoint"]) for r, _, _, _ in shift_counts.records([(path, "coordinator", 0, ALWAYS)]) if r.get("entrypoint")), True)
+
+
+def title_of(session):
+    """The /rename name of a session, else its folder."""
+    path = next(iter(shift_counts.transcripts(session)), None)
+    if not path:
+        return ""
+    title = None
+    for r in lines_with(path, '"customTitle"'):
+        title = r.get("customTitle") or title
+    return title or os.path.basename(os.path.dirname(path)).strip("-")
+
+
+def newest_of_each(project, other_kind):
+    """[recorded, unrecorded, plain], each the newest one or None. Plain is no
+    session that `other_kind` knows, nor the one that asks: it is not finished."""
+    known, taken = known_openings(project), {o["session"] for o in recorder.openings()}
+    unrecorded = plain = None
+    for path in transcripts_of(project):
+        session = session_of(path)
+        if session in taken:
+            continue
+        start, person = first_load(path)
+        if start and person and not unrecorded:
+            unrecorded = transcript_only(session)
+        if not start and not plain and session != os.environ.get("CLAUDE_CODE_SESSION_ID") and run_by_a_person(path) and not other_kind(session):
+            plain = transcript_only(session)
+        if unrecorded and plain:
+            break
+    return [recorded(known[-1]["run"]) if known else None, unrecorded, plain]
+
+
 def find(target, project):
     """What `target` means, or None."""
     rows = {r["run"] for r in recorder.rows()}
     if recorder.holds_run(target) or os.path.realpath(target) in rows:
         return recorded(os.path.realpath(target))
-    known = [o for o in recorder.openings() if (not project or o.get("project") == project)
-             and (o["run"] in rows or recorder.holds_run(o["run"]))]
+    known = known_openings(project)
     if target == "latest":
         if known:
             return recorded(known[-1]["run"])
-        for path in every_transcript():
-            if project and project not in os.path.basename(os.path.dirname(path)):
-                continue
-            start, person = first_load(path)
-            if start and person:
-                return transcript_only(session_of(path))
-        return None
+        return next((transcript_only(session_of(path)) for path in transcripts_of(project) if all(first_load(path))), None)
     sid = target if re.fullmatch(r"[0-9a-f]{8}[0-9a-f-]*", target) else by_name(target)
     own = [o for o in known if sid and o["session"].startswith(sid)]
     return recorded(own[-1]["run"]) if own else transcript_only(sid) if sid else None
