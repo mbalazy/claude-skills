@@ -14,7 +14,9 @@
 # A task is open when the state file's Log has `task-start <id>` with no later
 # `task-end <id>`: 6 of 58 tasks ended that way, and the retro then has no
 # minutes and no outcome for them. --force closes anyway and writes the
-# missing task-end line itself (parked, reason: shift-close --force).
+# missing task-end line itself (parked, reason: shift-close --force; the sweep
+# adds "swept", and logs "guard stale: <session-id>": incidents.py takes both as
+# one event, the shift that stopped).
 #
 # SOLO_DIR overrides the directory of the markers and of runs.jsonl (tests).
 set -uo pipefail
@@ -59,13 +61,18 @@ close_one() {
     done
   fi
   if [ -n "$state" ] && [ -f "$state" ]; then
+    local why="shift-close --force"
+    if [ "$STALE" = "1" ] && grep -q '^## Status: open' "$state"; then
+      why="$why, swept"
+      "$SCRIPT_DIR/note.sh" "$state" "guard stale: $shift_id left the shift open" >/dev/null || true
+    fi
     open=$(open_tasks "$state")
     if [ -n "$open" ]; then
       if [ "$FORCE" = "1" ]; then
         while IFS= read -r id; do
           [ -n "$id" ] || continue
-          "$SCRIPT_DIR/note.sh" "$state" task-end "$id" parked "shift-close --force" >/dev/null
-          echo "task-end written for open task: $id (parked, shift-close --force)"
+          "$SCRIPT_DIR/note.sh" "$state" task-end "$id" parked "$why" >/dev/null
+          echo "task-end written for open task: $id (parked, $why)"
         done <<< "$open"
       else
         while IFS= read -r id; do

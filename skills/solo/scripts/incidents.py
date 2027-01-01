@@ -11,13 +11,18 @@ Two sources:
             something happened, by a worker or by the session
   derived   facts nobody has to write down: each call the guard refused
             (shift_counts.py, from the transcripts), a task parked on the
-            budget, a lost or nudged worker, a shift that died and was resumed,
-            was never closed, hit --max-hours or was closed over an open task
+            budget, a lost or nudged worker, a shift that stopped before it was
+            closed, hit --max-hours or was closed over an open task
 
 One journal entry per incident: symptom, false_conclusion, cause, cost_min, the
-kind as its tag, session = the shift's id, fix empty (an open entry). An entry
-is recognised as written by its symptom, which starts with the time and the
-task and is built only from append-only facts, so a second close adds nothing.
+kind as its tag, session = the shift's id, fix empty (an open entry).
+
+One event is one entry, whatever the order of sweep, resume and close. What
+makes two entries the same is the part of the symptom in front of " · ": the
+event's own stamp, its task and a fixed phrase. What can still change (a list, a
+reason, minutes) stands behind it and is journaled as first seen. So a second
+stall under one task-start, or a second --max-hours end of one shift, adds
+nothing. A note has no such part: its whole text counts.
 
 A line that says "incident" and does not parse is printed with its file and
 line and counted as found. A project that declares no `solo` journal gets one
@@ -31,7 +36,6 @@ import select
 import subprocess
 import sys
 import textwrap
-import time
 from datetime import datetime
 
 import guard
@@ -120,9 +124,15 @@ def format_note(argv, text):
     return f"incident {task} {kind} {minutes} min {json.dumps({k: v for k, v in fields.items() if v}, ensure_ascii=False)}", None
 
 
-def entry(at, task, kind, symptom, cost=0, false="", cause=""):
-    return {"kind": kind, "task": task, "symptom": f"{at} {task}: {symptom}", "false_conclusion": false,
-            "cause": cause, "cost_min": cost}
+def entry(at, task, kind, what, cost=0, false="", cause="", detail=None):
+    """`detail` is what may read differently at a later close."""
+    key = f"{at} {task}: {what}" + ("" if detail is None else " · ")
+    return {"kind": kind, "task": task, "key": key, "open_ended": detail is not None, "symptom": key + (detail or ""),
+            "false_conclusion": false, "cause": cause, "cost_min": cost}
+
+
+def is_in(journal, e):
+    return any(s.startswith(e["key"]) for s in journal) if e["open_ended"] else e["symptom"] in journal
 
 
 def section(text, name):
@@ -196,48 +206,79 @@ def guard_blocks(events, log):
     return out
 
 
-def derived(text, log, state_path, shift_id, already):
+def stops(text, log):
+    """The stamps of the stretches that ended without a close, one per stop.
+
+    The sweep of a dead shift and its resume both see the same stop, and a
+    resume leaves two lines (the script's and the session's own): each of them
+    names the stretch before it by its first stamp, and a stretch in which no
+    task moved is only the other line of the same open or resume."""
+    opened = shift_counts.open_close(text)[0]
+    begun = datetime.fromtimestamp(opened).strftime("%Y-%m-%d %H:%M") if opened else "?"
+    out, worked = [], False
+    for stamp, rest in log:
+        if re.match(r"task-(start|end) ", rest):
+            worked = True
+        elif rest.startswith("guard stale: "):
+            out.append(begun)
+        elif shift_counts.CARRIED_BY.match(rest):
+            if worked:
+                out.append(begun)
+            begun, worked = stamp, False
+    return sorted(set(out))
+
+
+def derived(text, log, already):
     """The incidents the state file itself proves."""
-    out = []
+    opened = shift_counts.open_close(text)[0]
+    opened = datetime.fromtimestamp(opened).strftime("%Y-%m-%d %H:%M") if opened else "?"
+    stopped = stops(text, log)
+    out = [entry(s, "shift", "stall", "the shift stopped before it was closed (this is when it was last opened or resumed)") for s in stopped]
     m = re.search(r"^budget:\s*(\d+)", text, re.M)
     budget = int(m.group(1)) if m else 120
-    started, lost = {}, set()
+    started = {}
+
+    def stall(task, at, why, minutes=0):
+        """A nudge and the loss that follows it are one stall: its key is the task's clock."""
+        clocks = started.get(task) or [opened]
+        before = [s for s in clocks if at and shift_counts.parse_stamp(s) <= at]
+        return entry(before[-1] if before else clocks[0], task, "stall", "its worker stalled", minutes, detail=why)
+
     for stamp, rest in log:
         m = re.match(r"task-start (\S+)", rest)
         if m:
-            started[m.group(1)] = shift_counts.parse_stamp(stamp)
+            started.setdefault(m.group(1), []).append(stamp)
         m = re.match(r"task-end (\S+) parked\b\s*(.*)$", rest)
         if m:
             task, why = m.groups()
-            minutes = round((shift_counts.parse_stamp(stamp) - started[task]) / 60) if task in started else 0
+            at = shift_counts.parse_stamp(stamp)
+            minutes = round((at - shift_counts.parse_stamp(started[task][-1])) / 60) if task in started else 0
             if why.startswith("WORKER-LOST"):
-                lost.add(task)
-                out.append(entry(stamp, task, "stall", f"the worker did not finish, its task was parked: {why}", minutes))
+                out.append(stall(task, at, why, minutes))
             elif why.startswith("shift-close --force"):
-                out.append(entry(stamp, task, "stall", "the shift was closed while this task was still open"))
+                # written by the sweep it belongs to the stop above
+                if "swept" not in why:
+                    out.append(entry(stamp, task, "stall", "the shift was closed while this task was still open"))
             elif not why.startswith("USER-STOP") and (minutes >= budget or re.search(r"budget", why, re.I)):
                 # the worker's own note says what ate the time, this one could not
                 if not any(e["kind"] == "budget" and e["task"] == task for e in already):
-                    out.append(entry(stamp, task, "budget", f"parked after {minutes} min of a {budget} min budget: {why}", minutes))
-        if re.match(rf"resume: (?:session )?{shift_counts.UUID}", rest):
-            out.append(entry(stamp, "shift", "stall", "the shift had stopped and was picked up again"))
-    opened, closed = shift_counts.open_close(text)
-    opened = datetime.fromtimestamp(opened).strftime("%Y-%m-%d %H:%M") if opened else "?"
-    resumed = any(e["symptom"].endswith("picked up again") for e in out)
+                    out.append(entry(stamp, task, "budget", "parked over its budget", minutes,
+                                     detail=f"{minutes} min of {budget}: {why}"))
     ids = [l.split("·")[0].strip() for l in section(text, "Queue") if "·" in l]
     for line in section(text, "Decisions"):
         m = re.search(r"recovery: *(.*)$", line)
-        task = next((i for i in sorted(ids, key=len, reverse=True) if i in line), "shift")
-        # one event, one entry: a lost worker and a resume have theirs already
-        if m and task not in lost and not (resumed and "resum" in m.group(1)):
-            stamp = shift_counts.STAMP.search(line)
-            out.append(entry(stamp.group(0) if stamp else opened, task, "stall", f"worker recovered: {m.group(1)}"))
-    cut = [l.split("·")[0].strip() for l in section(text, "Progress") if re.search(r"· untouched\b.*max-hours", l)]
+        if not m or (stopped and "resum" in m.group(1)):       # the resume has its entry already
+            continue
+        task = next((i for i in sorted(ids, key=len, reverse=True) if i in line), None)
+        said = shift_counts.STAMP.search(line)
+        if task:
+            out.append(stall(task, shift_counts.parse_stamp(line), m.group(1)))
+        else:
+            out.append(entry(said.group(0) if said else opened, "shift", "stall", f"recovered: {m.group(1)}"))
+    last = {l.split("·")[0].strip(): l for l in section(text, "Progress") if "·" in l}
+    cut = [task for task, l in last.items() if re.search(r"· untouched\b.*max-hours", l)]
     if cut:
-        out.append(entry(opened, "shift", "stall", f"--max-hours ended the shift with tasks not started: {', '.join(cut)}"))
-    pieces = shift_counts.segments(state_path, shift_id)
-    if pieces and closed is None and time.time() > pieces[-1][2]:
-        out.append(entry(opened, "shift", "stall", "the shift died: nobody closed it before its marker went stale"))
+        out.append(entry(opened, "shift", "stall", "--max-hours ended the shift before every task was started", detail=", ".join(cut)))
     return out
 
 
@@ -248,10 +289,10 @@ def collect(state_path, shift_id=None, places=None):
         text = f.read()
     log = shift_counts.LOG_LINE.findall(text)
     found, bad = noted(text, state_path)
-    found += derived(text, log, state_path, shift_id, found)
+    found += derived(text, log, found)
     events = shift_counts.events(places if places is not None else shift_counts.sources(state_path, shift_id))
     found += guard_blocks(events or [], log)
-    unique = {e["symptom"]: e for e in reversed(found)}         # the same note written twice in a minute is one
+    unique = {e["key"]: e for e in reversed(found)}         # the same note written twice in a minute is one
     return sorted(unique.values(), key=lambda e: e["symptom"]), bad, events is not None
 
 
@@ -268,7 +309,7 @@ def journaled(project):
         with open(os.path.join(root, project, ".journal", f"{JOURNAL}.jsonl"), encoding="utf-8") as f:
             for line in f:
                 try:
-                    out.add(json.loads(line).get("symptom"))
+                    out.add(json.loads(line).get("symptom") or "")
                 except (ValueError, AttributeError):
                     continue
     except FileNotFoundError:
@@ -282,7 +323,7 @@ def numbers(state_path, shift_id=None, places=None):
     found, bad, complete = collect(state_path, shift_id, places)
     have = journaled(project_of(state_path))
     return {"incidents_found": len(found) + len(bad) if complete else None,
-            "incidents_written": sum(e["symptom"] in have for e in found)}
+            "incidents_written": sum(is_in(have, e) for e in found)}
 
 
 def pm(*args):
@@ -308,7 +349,7 @@ def run(state_path, shift_id, write):
     if not complete:
         print("the shift's transcripts were not found: guard blocks are not in this list")
     have = journaled(project)
-    todo = [e for e in found if e["symptom"] not in have]
+    todo = [e for e in found if not is_in(have, e)]
     for e in found:
         print(f"{'new    ' if e in todo else 'already'}  [{e['kind']}] {e['symptom']}"
               + "".join(f" · {name}: {e[key]}" for name, key in
