@@ -87,7 +87,7 @@ within the task's scope and AC, keep everything local. Explicitly:
   `DECIDED: base <branch>, <who>, <date>`; no other form counts, of two the
   last holds. It is the only thing of this kind taken from a task's text. pm =
   `pm executor show <project>`: the runtime is ON, of the kind its runtime skill
-  is, when it declares one; the base is its `base_branch`, else the repo's
+  is, when it declares one (off on a project's first shift unless somebody chose it); the base is its `base_branch`, else the repo's
   default branch.
 - `--no-runtime` skips the pass and every visual claim is reported UNVERIFIED
   with the reason.
@@ -160,6 +160,5 @@ shifts run on one project at the same time. You are in a slot when
 
 ## Out of scope
 
-Launching batches, merging, closing tasks (`done` is the user's, on a merged
-PR), creating tickets, touching the executor's run-state files, anything on
-the VPS runner.
+Launching batches, touching the executor's run-state files, anything on the
+VPS runner.

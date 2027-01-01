@@ -214,6 +214,7 @@ IN_THE_BASE = ("a dependency whose last outcome, in this or an earlier shift, wa
                "either its pm status is done, merged or pushed, or the tip is not the commit its branch was created at")
 RULES = [
     (IN_THE_BASE, ["solo/prompts/task.md", "solo/prompts/queue-contract.md"]),
+    ("off on a project's first shift unless somebody chose it", ["solo/SKILL.md"]),
     (SECOND_SHIFT, ["solo/prompts/launch.md", "solo/prompts/session.md"]),
     (FIRST_SHIFT, ["solo/prompts/launch.md", "solo/prompts/session.md"]),
     (OPEN_SHIFT, ["solo/SKILL.md", "solo-prep/SKILL.md"]),
