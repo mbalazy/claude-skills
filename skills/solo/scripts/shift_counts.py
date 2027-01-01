@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""shift_counts.py - compactions and guard blocks of ONE shift, from the transcripts.
+
+usage: shift_counts.py <state-file> [<shift-id>] [--json]
+
+Prints both numbers twice: for the coordinator (the session itself) and for its
+agents (every transcript under <session>/subagents/: workers, reviewers).
+Exit 2 when they cannot be known: no transcript, no open stamp in the state
+file, or a <shift-id> the state file does not name. runlog.py, shift-close.sh and solo-retro's retro.py all take the numbers
+from here, so the run log and the retro cannot disagree.
+
+Only what lies inside the shift's window counts, because a session lives long
+before and after a shift and can run several:
+
+  opened   the Log line "shift open(ed)", else the stamp in the Status line,
+           else the first Log line
+  closed   the "## Status: closed <ts>" stamp, else the Log line "shift closed"
+  no close stamp: MAX_HOURS + 2h after the shift was opened or last resumed,
+           the age at which the guard calls a marker stale
+  a later shift of the same session ends the window in every case
+  a shift resumed under a new session id is read from both sessions, the old
+           one up to the "resume:" Log line, the new one from it
+"""
+import glob
+import json
+import os
+import re
+import sys
+from datetime import datetime
+
+NUMBERS = ("compactions_coordinator", "compactions_agents", "guard_blocks_coordinator", "guard_blocks_agents")
+
+# Files a shift writes NEXT TO its state file. None of them carries the Log.
+SIDECARS = ("-report.md", "-details.md", "-retro.md")
+
+UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+
+# What Claude Code writes as the result of a call the PreToolUse hook refused:
+# its own prefix, the hook's command in brackets, then guard.py's sentence.
+# Anchored at the start, so a file, a log or a test run that quotes the
+# sentence never matches: their results start with their own output.
+# "run" is the word the guard used before "shift".
+GUARD_BLOCK = re.compile(r"PreToolUse:\S+ hook error: \[.*?\]: solo guard \((?:shift|run) [^)]*\): BLOCKED - ", re.S)
+
+# A stamp as state files carry it: ISO with or without an offset, or the Log's
+# "2026-09-11 00:48". One without an offset is the machine's local time.
+STAMP = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?")
+TIME_ONLY = re.compile(r"\b(\d{2}:\d{2})\b")
+LOG_LINE = re.compile(r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) (.*)$", re.M)
+
+
+def parse_ts(s):
+    """Epoch of a transcript record's timestamp, or None."""
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, ValueError):
+        return None
+
+
+def parse_stamp(text):
+    """Epoch of the first stamp in a piece of a state file, or None."""
+    m = STAMP.search(text or "")
+    if not m:
+        return None
+    raw = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", m.group(0).replace(" ", "T").replace("Z", "+00:00"))
+    return parse_ts(raw)
+
+
+def session_of(shift_id):
+    """The session id in a state file's name: `<date>-<session>[-<n>]`, where
+    -<n> marks a second shift of one session on one day."""
+    name = re.sub(r"^\d{4}-\d{2}-\d{2}-", "", shift_id)
+    m = re.match(rf"({UUID})-\w{{1,2}}$", name)
+    return m.group(1) if m else name
+
+
+def transcripts(session_id):
+    """The session's transcripts, newest first. Every Claude config dir next to
+    ~/.claude is searched (a second account, a worker dir); they often share
+    one projects folder through a link, hence the realpath."""
+    roots = [os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "projects")] if os.environ.get("CLAUDE_CONFIG_DIR") else []
+    roots += glob.glob(os.path.expanduser("~/.claude*/projects"))
+    # Some state files are named by the first 8 characters of the id.
+    tail = ".jsonl" if re.fullmatch(UUID, session_id) else "*.jsonl"
+    hits = {os.path.realpath(f) for root in roots for f in glob.glob(os.path.join(root, "*", session_id + tail))}
+    return sorted(hits, key=os.path.getmtime, reverse=True)
+
+
+def agent_transcripts(transcript):
+    return sorted(glob.glob(os.path.join(transcript[:-len(".jsonl")], "subagents", "**", "*.jsonl"), recursive=True))
+
+
+def open_close(text):
+    """(opened, closed) epochs as the state file states them, each None when it does not."""
+    m = re.search(r"^## Status: (.*)$", text, re.M)
+    status = m.group(1) if m else ""
+    log = LOG_LINE.findall(text)
+    closed = parse_stamp(status) if status.lower().startswith("closed") else None
+    if closed is None:
+        closed = next((parse_stamp(s) for s, rest in reversed(log)
+                       if rest.lower().startswith(("shift clos", "shift-end"))), None)
+    opened = next((parse_stamp(s) for s, rest in log if rest.lower().startswith(("shift open", "shift-open"))), None)
+    if opened is None:
+        m = re.search(r"\((?:otwarta|opened|open)\s+([^)]*)\)", status, re.I)
+        if m:
+            opened = parse_stamp(m.group(1))
+            hm = TIME_ONLY.search(m.group(1))
+            if opened is None and closed and hm:        # "(opened 09:32)": the date is the close's
+                opened = parse_stamp(f"{datetime.fromtimestamp(closed):%Y-%m-%d} {hm.group(1)}")
+        elif status.lower().startswith("open"):
+            opened = parse_stamp(status)
+    if opened is None and log:
+        opened = parse_stamp(log[0][0])
+    return opened, closed
+
+
+def next_shift(state_path, session_id, opened):
+    """When the same session opened its next shift, in any project, or None."""
+    pm_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(state_path))))
+    later = []
+    for path in glob.glob(os.path.join(pm_root, "*", ".shift", f"*-{session_id}*.md")):
+        if path.endswith(SIDECARS) or os.path.realpath(path) == os.path.realpath(state_path):
+            continue
+        with open(path, encoding="utf-8", errors="replace") as f:
+            other = open_close(f.read())[0]
+        if other and other > opened:
+            later.append(other)
+    return min(later, default=None)
+
+
+def segments(state_path, shift_id=None):
+    """[(session id, start, end)] - the shift's window, one piece per session
+    that carried it; [] when the state file does not say when it opened."""
+    with open(state_path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    opened, closed = open_close(text)
+    if opened is None:
+        return []
+    name = os.path.basename(state_path)
+    dated = re.match(r"\d{4}-\d{2}-\d{2}-.+\.md$", name)
+    pieces = [[session_of(name[:-len(".md")] if dated else (shift_id or "")), opened]]
+    restarted = opened
+    for stamp, rest in LOG_LINE.findall(text):
+        m = re.match(rf"resume: (?:session )?({UUID})", rest)
+        if not m:
+            continue
+        restarted = max(restarted, parse_stamp(stamp))
+        if m.group(1) != pieces[-1][0]:
+            pieces.append([m.group(1), parse_stamp(stamp)])
+    # Closed by a session the file never names (its "resume:" line was not
+    # written): part of the shift lies in a transcript nobody can place.
+    if re.fullmatch(UUID, shift_id or "") and not any(s and shift_id.startswith(s) for s, _ in pieces):
+        return []
+    if closed:
+        end = closed + 60           # stamps have no seconds: the closing minute belongs to the shift
+    else:
+        hours = re.search(r"^flags:.*--max-hours[ =](\d+)", text, re.M)
+        end = restarted + (int(hours.group(1)) if hours else 4) * 3600 + 2 * 3600
+    out = []
+    for i, (session, start) in enumerate(pieces):
+        stop = pieces[i + 1][1] if i + 1 < len(pieces) else end
+        out.append((session, start, min(stop, next_shift(state_path, session, start) or stop)))
+    return out
+
+
+def kinds_of(record):
+    """[(kind, key)] of the events one transcript record holds. The key is the
+    event's own id: a forked agent's transcript repeats its parent's records."""
+    if record.get("type") == "system" and record.get("subtype") == "compact_boundary":
+        return [("compaction", record.get("uuid") or record.get("timestamp"))]
+    # Only a "user" record is the call's result; Claude Code can also store the
+    # request that carried it, which holds the same text a second time.
+    content = (record.get("message") or {}).get("content") if record.get("type") == "user" else None
+    out = []
+    for block in content if isinstance(content, list) else []:
+        if not isinstance(block, dict) or block.get("type") != "tool_result" or block.get("is_error") is not True:
+            continue
+        said = block.get("content")
+        if isinstance(said, list):
+            said = "".join(b.get("text", "") for b in said if isinstance(b, dict))
+        if GUARD_BLOCK.match(said or ""):
+            out.append(("guard_block", block.get("tool_use_id") or record.get("uuid")))
+    return out
+
+
+def events(state_path, shift_id=None, transcript=None):
+    """Every compaction and guard block of the shift, in time order:
+    [{kind, ts, by: coordinator|agents, path}]. None when a transcript or the
+    window is missing: an unknown number must never read as zero.
+
+    `transcript` names the file to read instead of looking the session up."""
+    pieces = segments(state_path, shift_id)
+    if transcript and pieces:
+        pieces = [(None, pieces[0][1], pieces[-1][2])]
+    if not pieces:
+        return None
+    found, seen = [], set()
+    for session, start, end in pieces:
+        mains = [transcript] if transcript else transcripts(session) if session else []
+        if not mains:
+            return None
+        sources = [(p, "coordinator") for p in mains] + [(a, "agents") for p in mains for a in agent_transcripts(p)]
+        for path, by in sources:
+            with open(path, errors="replace") as f:
+                for line in f:
+                    if "compact_boundary" not in line and "solo guard (" not in line:
+                        continue
+                    try:
+                        record = json.loads(line)
+                    except ValueError:
+                        continue
+                    ts = parse_ts(record.get("timestamp")) if isinstance(record, dict) else None
+                    if ts is None or not start <= ts < end:
+                        continue
+                    for kind, key in kinds_of(record):
+                        if (kind, key) not in seen:
+                            seen.add((kind, key))
+                            found.append({"kind": kind, "ts": ts, "by": by, "path": path})
+    return sorted(found, key=lambda e: e["ts"])
+
+
+def totals(found):
+    """The four numbers of NUMBERS, each None when `found` is None."""
+    if found is None:
+        return dict.fromkeys(NUMBERS)
+    n = lambda kind, by: sum(e["kind"] == kind and e["by"] == by for e in found)
+    return dict(zip(NUMBERS, (n("compaction", "coordinator"), n("compaction", "agents"),
+                              n("guard_block", "coordinator"), n("guard_block", "agents"))))
+
+
+def main(argv):
+    args = [a for a in argv if a != "--json"]
+    if len(args) not in (1, 2) or args[0].startswith("-"):
+        print(__doc__, file=sys.stderr)
+        return 2
+    if not os.path.isfile(args[0]):
+        print(f"shift_counts.py: no state file: {args[0]}", file=sys.stderr)
+        return 2
+    t = totals(events(*args))
+    if "--json" in argv:
+        print(json.dumps(t))
+    elif None not in t.values():
+        pieces = segments(*args)
+        clock = lambda ts: datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+        print(f"compactions: {t[NUMBERS[0]]} in the coordinator, {t[NUMBERS[1]]} in its agents; "
+              f"guard blocks: {t[NUMBERS[2]]} in the coordinator, {t[NUMBERS[3]]} in its agents "
+              f"(from {clock(pieces[0][1])} to {clock(pieces[-1][2] - 1)})")
+    if None in t.values():
+        print("shift_counts.py: unknown - no transcript of the shift, no open stamp in its state file, or a session id it does not name", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

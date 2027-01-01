@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Tests for shift_counts.py and what the run log and the retro make of it. Run: python3 test_shift_counts.py"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+RETRO = os.path.join(HERE, "..", "..", "solo-retro", "scripts", "retro.py")
+ID_A = "aaaaaaaa-0000-4000-8000-000000000001"
+ID_B = "bbbbbbbb-0000-4000-8000-000000000002"
+DAY = "2030-01-02"
+BLOCKED = "solo guard (shift x): BLOCKED - git push is off for this shift: `git push`. "
+REFUSED = "PreToolUse:Bash hook error: [[ -f guard.py ] || exit 0; python3 guard.py]: " + BLOCKED
+
+
+def at(clock, day=DAY):
+    """A transcript timestamp (UTC) for a local wall clock time."""
+    fmt = "%Y-%m-%d %H:%M:%S" if clock.count(":") == 2 else "%Y-%m-%d %H:%M"
+    return datetime.strptime(f"{day} {clock}", fmt).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def compaction(clock, day=DAY, uuid=None):
+    return {"type": "system", "subtype": "compact_boundary", "uuid": uuid or f"c-{day}-{clock}", "timestamp": at(clock, day)}
+
+
+def result(clock, text, error=True, call=None, kind="user"):
+    return {"type": kind, "timestamp": at(clock), "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": call or f"t-{clock}", "is_error": error, "content": text}]}}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = os.path.realpath(self.tmp.name)
+        self.solo = os.path.join(self.home, ".claude", "solo")
+        self.pm = os.path.join(self.home, ".claude", "pm")
+        os.makedirs(self.solo)
+        self.env = dict(os.environ, HOME=self.home)
+        for k in ("CLAUDE_CONFIG_DIR", "SOLO_DIR", "PM_DATA_DIR"):
+            self.env.pop(k, None)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def transcript(self, records, sid=ID_A, agent=None, config=".claude"):
+        name = f"{sid}/subagents/agent-{agent}.jsonl" if agent else f"{sid}.jsonl"
+        return self.write(os.path.join(self.home, config, "projects", "-x", name),
+                          "".join(json.dumps(r) + "\n" for r in records))
+
+    def state(self, status, name=ID_A, log=(), header=(), queue=("vega-1",), project="vega"):
+        body = ["# solo x", "", f"## Status: {status}", "project: vega · repo: /x · base: main@1", "workers: subagents",
+                *header, "mode: auto", "", "## Queue", *(f"{q} · a title · todo" for q in queue), "", "## Progress", "",
+                "## Compactions noticed", "", "## Log", *(f"- {DAY} {line}" for line in log)]
+        return self.write(os.path.join(self.pm, project, ".shift", f"{DAY}-{name}.md"), "\n".join(body) + "\n")
+
+    def run_(self, script, *args, **env):
+        return subprocess.run([sys.executable, os.path.join(HERE, script), *args], capture_output=True, text=True,
+                              env=dict(self.env, **env))
+
+    def counts(self, state, *args):
+        """(compactions coordinator, agents, guard blocks coordinator, agents)"""
+        r = self.run_("shift_counts.py", state, *args, "--json")
+        return tuple(json.loads(r.stdout).values())
+
+
+CLOSED = f"closed {DAY} 12:00 (opened {DAY} 10:00)"
+
+
+class Window(Base):
+    def test_only_inside_the_window(self):
+        st = self.state(CLOSED)
+        self.transcript([compaction("09:59:59"), compaction("10:00:00"), compaction("11:00"), compaction("12:00:59"),
+                         compaction("12:01:00"), compaction("11:00", day="2030-01-03")])
+        self.assertEqual(self.counts(st), (3, 0, 0, 0))
+
+    def test_second_shift_of_one_session(self):
+        first = self.state(f"closed {DAY} 11:00 (opened {DAY} 10:00)")
+        # opened in the minute the first one closed: nothing may count twice
+        second = self.state(f"closed {DAY} 12:00 (opened {DAY} 11:00)", name=f"{ID_A}-2", project="lyra")
+        self.transcript([compaction("10:30"), compaction("11:00:20"), compaction("11:30"), compaction("11:40")])
+        self.assertEqual(self.counts(first), (1, 0, 0, 0))
+        self.assertEqual(self.counts(second), (3, 0, 0, 0))
+
+    def test_no_close_stamp(self):
+        flags = ["flags: --max-hours 1"]
+        self.transcript([compaction("10:30"), compaction("12:59"), compaction("13:30")])
+        st = self.state(f"open {DAY} 10:00", header=flags)
+        self.assertEqual(self.counts(st), (2, 0, 0, 0))             # 1 h + the 2 h of a stale marker
+        self.state(f"open {DAY} 12:00", name=f"{ID_A}-2")
+        self.assertEqual(self.counts(st), (1, 0, 0, 0))             # the next shift ends it earlier
+        os.remove(os.path.join(os.path.dirname(st), f"{DAY}-{ID_A}-2.md"))
+        st = self.state(f"open {DAY} 10:00", header=flags, log=[f"12:00 resume: {ID_A} picked up the shift"])
+        self.assertEqual(self.counts(st), (3, 0, 0, 0))             # a resume restarts the clock
+
+    def test_stamps_from_the_log(self):
+        self.transcript([compaction("09:00"), compaction("10:30"), compaction("12:30")])
+        st = self.state("open", log=["10:00 shift opened, queue vega-1", "12:00 shift closed: 1 done"])
+        self.assertEqual(self.counts(st), (1, 0, 0, 0))
+
+    def test_resumed_under_a_new_session(self):
+        st = self.state(CLOSED, log=["10:00 task-start vega-1 epoch=1", f"11:00 resume: {ID_B} picked up the shift"])
+        self.transcript([compaction("10:30"), compaction("11:30", uuid="old-session-went-on")])
+        self.transcript([compaction("10:40", uuid="before-it-took-over"), compaction("11:40"), compaction("11:50")], sid=ID_B)
+        self.assertEqual(self.counts(st), (3, 0, 0, 0))
+        self.assertEqual(self.counts(st, ID_B), (3, 0, 0, 0))       # shift-close passes the new id
+
+    def test_unknown_is_never_zero(self):
+        none = (None,) * 4
+        self.assertEqual(self.counts(self.state(CLOSED)), none)     # no transcript
+        self.transcript([compaction("11:00")])
+        self.assertEqual(self.counts(self.state("open")), none)     # no stamp anywhere
+        self.assertEqual(self.counts(self.state(CLOSED), ID_B), none)   # a session the file does not name
+        self.assertEqual(self.run_("shift_counts.py", self.state("open")).returncode, 2)
+
+    def test_every_config_dir_once(self):
+        st = self.state(CLOSED)
+        self.transcript([compaction("11:00")], config=".claude-work")
+        os.symlink(os.path.join(self.home, ".claude-work", "projects"), os.path.join(self.home, ".claude", "projects"))
+        self.assertEqual(self.counts(st), (1, 0, 0, 0))
+
+
+class GuardBlocks(Base):
+    def test_coordinator_and_agents_apart(self):
+        st = self.state(CLOSED)
+        self.transcript([result("10:10", REFUSED), result("09:00", REFUSED)])
+        self.transcript([compaction("10:20"), result("10:30", REFUSED), result("10:40", REFUSED.replace("(shift", "(run")),
+                         result("12:30", REFUSED)], agent="w1")
+        self.transcript([result("10:50", REFUSED)], agent="reviewer")
+        self.assertEqual(self.counts(st), (0, 1, 1, 3))
+
+    def test_a_mention_is_not_a_block(self):
+        st = self.state(CLOSED)
+        self.transcript([
+            result("10:10", REFUSED, error=False),                          # a log that quotes one, read with success
+            result("10:11", f"Exit code 1\n{REFUSED}"),                     # a failed command that printed one
+            result("10:12", f"Exit code 2\n{BLOCKED}"),                     # guard.py run by hand
+            {"type": "assistant", "timestamp": at("10:13"), "message": {"content": [{"type": "text", "text": REFUSED}]}},
+            result("10:15", REFUSED, kind="api-request-blob"),              # a stored request, not a result
+            {"type": "user", "timestamp": at("10:14"), "message": {"content": REFUSED}},
+        ])
+        self.assertEqual(self.counts(st), (0, 0, 0, 0))
+
+    def test_one_block_recorded_twice(self):
+        st = self.state(CLOSED)
+        block = result("10:10", REFUSED, call="same")
+        stored = result("10:10", REFUSED, call="same", kind="api-request-blob")
+        self.transcript([])
+        self.transcript([block, stored, {k: v for k, v in stored.items() if k != "timestamp"}], agent="w1")
+        self.transcript([block], agent="fork-of-w1")
+        self.assertEqual(self.counts(st), (0, 0, 0, 1))
+
+
+class RunLogAndRetro(Base):
+    def test_close_log_and_retro_agree(self):
+        st = self.state(f"open {DAY} 10:00", header=["flags: --max-hours 9"],
+                        log=["10:00 task-start vega-1 epoch=" + str(int(datetime(2030, 1, 2, 10).timestamp())),
+                             "11:00 task-end vega-1 done ok"])
+        self.transcript([compaction("09:00"), compaction("10:30"), result("10:31", REFUSED)])
+        self.transcript([compaction("10:40"), compaction("10:50"), result("10:41", REFUSED), result("10:42", REFUSED),
+                         result("10:43", REFUSED)], agent="w1")
+        self.write(os.path.join(self.solo, f"{ID_A}.active"), f"SHIFT_ID={ID_A}\nSTATE_FILE={st}\nMAX_HOURS=9\nSTARTED=1\n")
+        # the close stamps the real clock, so the sweep closes it: a dead shift keeps its heading
+        r = subprocess.run([os.path.join(HERE, "shift-close.sh"), "--stale"], capture_output=True, text=True, env=self.env)
+        self.assertIn("stale markers removed: 1", r.stdout, r.stderr)
+        with open(st, encoding="utf-8") as f:
+            self.assertIn("- compactions: 1 in the coordinator, 2 in its agents; guard blocks: 1 in the coordinator, 3 in its agents",
+                          f.read())
+        with open(os.path.join(self.solo, "runs.jsonl"), encoding="utf-8") as f:
+            row = json.loads(f.read())
+        keys = ("compactions_coordinator", "compactions_agents", "guard_blocks_coordinator", "guard_blocks_agents")
+        self.assertEqual([row[k] for k in keys], [1, 2, 1, 3])
+        self.assertIn("blocks 1+3 compactions 1+2", self.run_("runlog.py", "--show").stdout)
+        retro = json.loads(self.run_(RETRO, ID_A, "--json").stdout)
+        self.assertEqual([retro["counts"][k] for k in keys], [1, 2, 1, 3])
+        self.assertEqual(retro["tasks"][0]["compactions_inside"], [30, 40, 50])
+        text = self.run_(RETRO, ID_A).stdout
+        self.assertIn("- coordinator 1, agents 2\n", text)
+        self.assertIn("guard blocks: coordinator 1, agents 3", text)
+
+    def test_close_sets_the_stamp_before_counting(self):
+        now = datetime.now()
+        day, clock = now.strftime("%Y-%m-%d"), now.strftime("%H:%M")
+        # open far longer than its --max-hours: only the close stamp makes the window reach now
+        st = self.state("open 2020-01-01 10:00", header=["flags: --max-hours 1"])
+        self.transcript([compaction(clock, day)])
+        self.write(os.path.join(self.solo, f"{ID_A}.active"), f"SHIFT_ID={ID_A}\nSTATE_FILE={st}\nMAX_HOURS=1\nSTARTED=1\n")
+        subprocess.run([os.path.join(HERE, "shift-close.sh"), ID_A], capture_output=True, text=True, env=self.env)
+        with open(os.path.join(self.solo, "runs.jsonl"), encoding="utf-8") as f:
+            self.assertEqual(json.loads(f.read())["compactions_coordinator"], 1)
+
+    def test_show_mixes_old_and_new_rows(self):
+        old = {"ts": "2029-01-01T00:00:00", "shift": "old", "project": "vega", "mode": "auto", "done": 1, "parked": 0,
+               "untouched": 0, "worker_lost": 0, "review_missing": 0, "guard_blocks": 0,
+               "compactions": "- compactions.sh: 6 in the coordinator, 0 in 13 worker/agent transcript(s) (transcript)"}
+        log = self.write(os.path.join(self.solo, "runs.jsonl"), json.dumps(old) + "\n")
+        st = self.state(CLOSED)
+        self.transcript([compaction("11:00")])
+        self.run_("runlog.py", st, ID_A)
+        os.remove(os.path.join(self.home, ".claude", "projects", "-x", f"{ID_A}.jsonl"))
+        self.run_("runlog.py", st, ID_A)                            # no transcript: null, not 0
+        with open(log, encoding="utf-8") as f:
+            self.assertEqual(f.readline(), json.dumps(old) + "\n")
+        r = self.run_("runlog.py", "--show")
+        rows = r.stdout.splitlines()
+        self.assertEqual(len(rows), 3, r.stderr)
+        for row, want in zip(rows, ("blocks ? compactions ?", "blocks 0+0 compactions 1+0", "blocks ? compactions ?")):
+            self.assertIn(want, row)
+        self.assertRegex(rows[0], r"auto +done 1")
+        self.assertRegex(rows[1], r"auto +done 0")
+
+
+if __name__ == "__main__":
+    unittest.main()

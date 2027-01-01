@@ -4,31 +4,25 @@ runlog.py --show [N]                  print the last N lines as a table
 
 The line is derived from the state file and the session's transcripts, never
 from what a model remembers, so the record of how the coordinator + workers shape
-behaves accumulates without anyone writing it. shift-close.sh calls it; a
-failure here never fails the close."""
-import calendar
+behaves accumulates without anyone writing it. Compactions and guard blocks are
+shift_counts.py's numbers, null when they cannot be known. shift-close.sh calls it; a failure here never
+fails the close.
+
+--show prints both numbers as <coordinator>+<agents>. Lines are only ever
+appended: one written before a field existed shows "?" there. SOLO_DIR
+overrides ~/.claude/solo."""
 import glob, json, os, re, sys, time
 
-LOG = os.path.expanduser("~/.claude/solo/runs.jsonl")
+import shift_counts
+
+LOG = os.path.join(os.environ.get("SOLO_DIR") or os.path.expanduser("~/.claude/solo"), "runs.jsonl")
 
 
 def opened_at(text):
-    """Epoch of the shift's open stamp in the state file's Status line, or 0.
-
-    A session can hold talk before the shift and an earlier shift of the same
-    day; only what came after this stamp is this shift's."""
-    m = re.search(r"(?m)^## Status:.*?(?:open(?:ed)?)\s+(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d)", text)
-    if not m:
-        return 0
-    return time.mktime(time.strptime(f"{m.group(1)} {m.group(2)}", "%Y-%m-%d %H:%M")) - 120
-
-
-def stamp(d):
-    try:
-        t = d.get("timestamp", "")
-        return calendar.timegm(time.strptime(t[:19], "%Y-%m-%dT%H:%M:%S"))
-    except (ValueError, TypeError):
-        return None
+    """Where the token counts start: two minutes before the shift opened, for
+    the calls that wrote the state file. 0 when nothing says when it opened."""
+    opened = shift_counts.open_close(text)[0]
+    return opened - 120 if opened else 0
 
 
 def usage(path, since=0):
@@ -42,7 +36,7 @@ def usage(path, since=0):
             m = d.get("message") or {}
             u = m.get("usage")
             if d.get("type") == "assistant" and u and m.get("id"):
-                if since and (stamp(d) or since) < since:
+                if since and (shift_counts.parse_ts(d.get("timestamp")) or since) < since:
                     continue
                 seen[m["id"]] = u
     except OSError:
@@ -94,9 +88,8 @@ def record(state, shift):
         "worker_lost": sum("task-end" in l and "WORKER-LOST" in l for l in log),
         "review_missing": sum("task-end" in l and "REVIEW-MISSING" in l for l in log),
         "user_stop": sum("task-end" in l and "USER-STOP" in l for l in log),
-        "guard_blocks": sum("BLOCKED" in l for l in log),
         "recoveries": sum("recover" in l.lower() for l in section(text, "Decisions")),
-        "compactions": " ".join(section(text, "Compactions noticed"))[:160],
+        **shift_counts.totals(shift_counts.events(state, shift)),
         "first_log": log[0][2:18] if log else "", "last_log": log[-1][2:18] if log else "",
         "state": state,
     }
@@ -120,11 +113,15 @@ def show(n):
     except OSError:
         print("no runs recorded yet")
         return 0
+    def pair(r, name):
+        a, b = (r.get(f"{name}_{by}") for by in ("coordinator", "agents"))
+        return "?" if a is None or b is None else f"{a}+{b}"
+
     for l in lines:
         r = json.loads(l)
         m = r.get("coordinator") or r.get("mother") or {}
         print(f"{r['ts'][:16]} {r['project'][:18]:18} {r['mode'][:6]:6} done {r['done']} parked {r['parked']} untouched {r['untouched']}"
-              f" | lost {r['worker_lost']} resumes {r.get('resumes', r.get('workers_resumed', '?'))} no-review {r['review_missing']} blocks {r['guard_blocks']} recoveries {r.get('recoveries', '?')}"
+              f" | lost {r['worker_lost']} resumes {r.get('resumes', r.get('workers_resumed', '?'))} no-review {r['review_missing']} blocks {pair(r, 'guard_blocks')} compactions {pair(r, 'compactions')} recoveries {r.get('recoveries', '?')}"
               f" | coordinator {m.get('weighted_k', '?')}k peak {m.get('peak_ctx_k', '?')}k workers {r.get('workers_weighted_k', '?')}k others {r.get('other_agents_weighted_k', '?')}k"
               f" | {r['shift'][:8]}")
     return 0

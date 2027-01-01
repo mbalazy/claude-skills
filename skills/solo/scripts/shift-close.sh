@@ -1,7 +1,8 @@
 #!/bin/bash
-# Close a solo run: refuse while a task is still open, record the compaction
-# count, set the state file's heading to `## Status: closed <ts>`, then remove
-# the run's per-session marker and print how long it ran. (--stale leaves the
+# Close a solo run: refuse while a task is still open, set the state file's
+# heading to `## Status: closed <ts>`, record the shift's compactions and guard
+# blocks (shift_counts.py), then remove the run's per-session marker and print
+# how long it ran. (--stale leaves the
 # heading `open`: a dead run is still one `/solo resume` continues.)
 #
 # usage: shift-close.sh <session-id>          close that run
@@ -14,7 +15,7 @@
 # minutes and no outcome for them. --force closes anyway and writes the
 # missing task-end line itself (parked, reason: shift-close --force).
 #
-# SOLO_DIR overrides the marker directory (tests).
+# SOLO_DIR overrides the directory of the markers and of runs.jsonl (tests).
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIR="${SOLO_DIR:-$HOME/.claude/solo}"
@@ -42,7 +43,7 @@ close_one() {
 
   # A resumed shift: another marker (the session that picked it up) names the
   # same state file. The old session's marker just goes - the shift is not
-  # over, so no open-task check, no compaction count, no closed heading.
+  # over, so no open-task check, no counts, no closed heading.
   if [ -n "$state" ]; then
     for other in "$DIR"/*.active; do
       [ -f "$other" ] && [ "$other" != "$m" ] || continue
@@ -74,12 +75,6 @@ close_one() {
         return 1
       fi
     fi
-    # Compactions: the transcript's count, into the state file, also when 0.
-    if out=$("$SCRIPT_DIR/compactions.sh" "$shift_id" 2>&1); then
-      "$SCRIPT_DIR/state.py" "$state" append "Compactions noticed" "compactions.sh: $out (transcript)" || true
-    else
-      "$SCRIPT_DIR/state.py" "$state" append "Compactions noticed" "$out" || true
-    fi
     # The heading is what `resume` and pm read as "this shift is
     # over"; nothing else wrote it, so finished shifts stayed `open` for good.
     if [ "$STALE" = "0" ]; then
@@ -95,8 +90,12 @@ if n:
     open(path, "w", encoding="utf-8").write(new)
 PY
     fi
+    # The transcripts' counts, into the state file, also when 0. After the
+    # heading: the closing stamp is the end of the window they are taken in.
+    out=$("$SCRIPT_DIR/shift_counts.py" "$state" "$shift_id" 2>&1 | tail -1)
+    "$SCRIPT_DIR/state.py" "$state" append "Compactions noticed" "${out:-shift_counts.py failed}" || true
   elif [ -n "$state" ]; then
-    echo "note: STATE_FILE=$state from the marker does not exist - no open-task check, no compaction count" >&2
+    echo "note: STATE_FILE=$state from the marker does not exist - no open-task check, no counts" >&2
   fi
 
   min=$(( (NOW - ${started:-$NOW}) / 60 ))

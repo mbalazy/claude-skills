@@ -27,9 +27,9 @@
   LAST command of the shift, after the report is written and printed (only the
   message of section 5 follows it; a launch shift follows the order of
   `prompts/loop.md` section H instead). It
-  appends the transcript's compaction count to `## Compactions noticed` on
-  its way out, so that section is never empty - the retro reads it against
-  the ones the shift itself noticed.
+  appends the compactions and guard blocks counted in the transcripts to
+  `## Compactions noticed` on its way out, so that section is never empty - the
+  retro reads it against the ones the shift itself noticed.
 
 ## 1b. Journal the shift's incidents
 
@@ -152,8 +152,9 @@ gate numbers AND the verbatim gate block `record.md` holds (step 5 of
 evidence path, the reviewer's findings and their fate, minutes spent, and for
 a stacked task its parent branch.
 Then the shift totals: tasks done / parked / untouched, wall clock,
-compactions - the count `scripts/compactions.sh <shift-id>` prints from the
-transcript, beside the ones the state file noticed (a shift noted 1 of 7) -,
+compactions and guard blocks - what `scripts/shift_counts.py <state-file>`
+prints from the transcripts, beside the compactions the state file noticed (a
+shift noted 1 of 7) -,
 the rig state per pass - and, when any task was
 stacked, the merge order (parent first, one line: `A -> B -> C`), and the
 `window:` and `budget:` lines of the state header as they were (the retro

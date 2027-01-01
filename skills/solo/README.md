@@ -52,7 +52,9 @@ worker agent linked into the config dir (`install.sh` does it):
 `/solo-retro` reads what the shift left behind.
 
 Every closed shift is recorded in `~/.claude/solo/runs.jsonl`
-(`scripts/runlog.py --show`); `python3 scripts/test_guard.py` tests the guard.
+(`scripts/runlog.py --show`). Its compactions and guard blocks, and those
+`/solo-retro` prints, are counted by `scripts/shift_counts.py`. Tests:
+`python3 scripts/test_guard.py`, `test_report_back.py`, `test_shift_counts.py`.
 
 When a `/solo <queue>` shift ends it messages the Claude Code session that prepared the queue
 with `solo-prep`, and that session does the acceptance

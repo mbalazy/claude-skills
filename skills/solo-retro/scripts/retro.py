@@ -15,6 +15,8 @@ solo journal, then prints:
     close stamps; the transcript only as a marked fallback - a resumed session
     makes it lie), compactions with their position relative to the tasks,
     guard blocks, over-budget ticks, journal entries
+    (compactions and guard blocks come from solo's shift_counts.py, the
+    module the run log takes them from, as coordinator + agents)
   - a "procedure trace": which steps left a mark (task-start/task-end lines,
     reviewer spawns, brief updates, journal writes, shift-close)
 
@@ -28,18 +30,16 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
+
+# realpath: the skill is installed as a link, its sibling is found in the repo.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "solo", "scripts"))
+import shift_counts
+from shift_counts import SIDECARS, parse_ts
 
 RATES = dict(inp=5.0, cw=6.25, cr=0.5, out=25.0)
 HOME = os.path.expanduser("~")
 PM_ROOT = os.path.join(HOME, ".claude", "pm")
-
-
-# Files a shift writes NEXT TO its state file. None of them carries the Log,
-# so picking one up costs every task: `<date>-<shift>-details.md` was newer
-# than `<date>-<shift>.md` and matched `shift_id in basename`, so the whole
-# shift landed under "(outside tasks)" with 0 tasks (pm-cli add0bd87).
-SIDECARS = ("-report.md", "-details.md", "-retro.md")
 
 
 def find_state(shift_id, project):
@@ -55,53 +55,6 @@ def find_state(shift_id, project):
     return max(files, key=os.path.getmtime)
 
 
-def find_transcript(shift_id):
-    roots = []
-    if os.environ.get("CLAUDE_CONFIG_DIR"):
-        roots.append(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "projects"))
-    # every Claude config dir next to ~/.claude: a second account, a worker dir
-    roots += sorted(glob.glob(os.path.join(HOME, ".claude*", "projects")))
-    # the state file is named <date>-<session-id>, the transcript <session-id>.jsonl
-    session_id = re.sub(r"^\d{4}-\d{2}-\d{2}-", "", shift_id)
-    # a second shift of one session on one day is `<session-id>-2`
-    session_id = re.sub(r"^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})-\d+$", r"\1", session_id)
-    for root in roots:
-        hits = glob.glob(os.path.join(root, "*", f"{session_id}*.jsonl"))
-        if hits:
-            return max(hits, key=os.path.getmtime)
-    return None
-
-
-def parse_ts(s):
-    try:
-        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
-    except Exception:
-        return None
-
-
-# A stamp as the state file writes it: ISO with or without an offset
-# (2026-09-11T00:52+02:00, ...T09:46Z, ...T09:00+0200) or the Log's
-# "2026-09-11 00:48". Bare local stamps are read in the machine's timezone,
-# the same way read_state reads the task-end lines.
-STAMP = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?")
-
-
-def parse_stamp(text):
-    m = STAMP.search(text or "")
-    if not m:
-        return None
-    raw = m.group(0).replace(" ", "T").replace("Z", "+00:00")
-    if re.search(r"[+-]\d{4}$", raw):  # +0200 -> +02:00
-        raw = raw[:-2] + ":" + raw[-2:]
-    try:
-        return datetime.fromisoformat(raw).timestamp()
-    except Exception:
-        return None
-
-
-TIME_ONLY = re.compile(r"\b(\d{2}:\d{2})\b")
-
-
 def wall_from_state(state):
     """(minutes, source) from the state file itself, else (None, None).
 
@@ -110,39 +63,9 @@ def wall_from_state(state):
     21:45-00:52 (vega d2847400). The state file knows when the
     shift opened and when it closed; the transcript is only the fallback.
 
-    opened  = the Log line "shift open(ed)", else the parenthetical on the
-              Status line ("closed <ts> (opened <ts>)" / "(otwarta <ts>)"),
-              whose stamp may be a bare time - then it takes the close date.
-    closed  = the "## Status: closed <ts>" stamp, else the Log line
-              "shift closed" / "shift close" / "shift-end".
+    Both stamps are read by shift_counts.open_close.
     """
-    status = state["status"] or ""
-    open_ts = close_ts = None
-
-    if status.lower().startswith("closed"):
-        close_ts = parse_stamp(status)
-    if close_ts is None:
-        for stamp, rest in reversed(state["log"]):
-            low = rest.lower()
-            if low.startswith("shift clos") or low.startswith("shift-end"):
-                close_ts = parse_stamp(stamp)
-                break
-
-    for stamp, rest in state["log"]:
-        if rest.lower().startswith("shift open"):
-            open_ts = parse_stamp(stamp)
-            break
-    if open_ts is None:
-        m = re.search(r"\((?:otwarta|opened|open)\s+([^)]*)\)", status, re.I)
-        if m:
-            open_ts = parse_stamp(m.group(1))
-            if open_ts is None and close_ts:  # "(opened 09:32 ...)" - no date
-                hm = TIME_ONLY.search(m.group(1))
-                day = datetime.fromtimestamp(close_ts).strftime("%Y-%m-%d")
-                if hm:
-                    open_ts = parse_stamp(f"{day} {hm.group(1)}")
-
-    state["window"] = (open_ts, close_ts)
+    open_ts, close_ts = state["window"] = shift_counts.open_close(state["text"])
     if open_ts and close_ts and close_ts > open_ts:
         return round((close_ts - open_ts) / 60), "state file"
     return None, None
@@ -203,8 +126,6 @@ def task_of_transcript(path):
 
 def read_transcript(path, tasks, window=(None, None)):
     calls = []  # (ts, cr, cw, inp, out)
-    compactions = []
-    guard_blocks = 0
     reviewer_spawns = 0
     brief_updates = 0
     journal_writes = 0
@@ -231,13 +152,9 @@ def read_transcript(path, tasks, window=(None, None)):
                 # The session may hold talk before the shift and other shifts.
                 if ts and ((window[0] and ts < window[0] - 120) or (window[1] and ts > window[1] + 90)):
                     continue
-                if "solo guard" in line and "BLOCKED" in line:
-                    guard_blocks += 1
                 if "OVER BUDGET" in line:
                     over_budget += 1
                 t = d.get("type")
-                if t == "system" and d.get("subtype") == "compact_boundary" and ts:
-                    compactions.append(ts)
                 if t not in ("user", "assistant") or not ts:
                     continue
                 if own:
@@ -269,7 +186,7 @@ def read_transcript(path, tasks, window=(None, None)):
                         shift_close += 1
     calls = list(by_message.values())
     worker_calls = sum(1 for src, _ in by_message if src != path)
-    return {"calls": calls, "compactions": compactions, "guard_blocks": guard_blocks, "reviewer_spawns": reviewer_spawns,
+    return {"calls": calls, "reviewer_spawns": reviewer_spawns,
             "brief_updates": brief_updates, "journal_writes": journal_writes, "over_budget": over_budget,
             "shift_close": shift_close, "tools": tools, "first": first, "last": last,
             "worker_transcripts": len(workers), "worker_calls": worker_calls}
@@ -324,14 +241,22 @@ def main():
     project = a.project or os.path.basename(os.path.dirname(os.path.dirname(state_path)))
     state = read_state(state_path)
     tasks = state["tasks"]
-    transcript = a.transcript or find_transcript(shift_id)
+    transcript = a.transcript or next(iter(shift_counts.transcripts(shift_counts.session_of(shift_id))), None)
     wall_from_state(state)
     tr = read_transcript(transcript, tasks, state.get("window", (None, None))) if transcript else None
+    found = shift_counts.events(state_path, shift_id, a.transcript)
+    counts = shift_counts.totals(found)
+    compactions = [e for e in found or [] if e["kind"] == "compaction"]
     report = state_path[:-3] + "-report.md"
+
+    def task_at(e):
+        """The task a compaction fell in: a worker's by its name, else by time."""
+        tag = task_of_transcript(e["path"]) if e["by"] == "agents" else None
+        return next((t for t in tasks if t["id"] == tag), None) or window_of(e["ts"], tasks)
 
     out = {"shift": shift_id, "project": project, "state_file": state_path, "report": report if os.path.exists(report) else None,
            "transcript": transcript, "status": state["status"], "header": state["header"], "tasks": [], "shift_totals": {},
-           "compactions": [], "procedure": {}, "journal": None}
+           "counts": counts, "compactions": [], "procedure": {}, "journal": None}
 
     # per task
     per = {}
@@ -345,7 +270,7 @@ def main():
     for t in tasks:
         p = per.get(t["id"], [0, 0, 0, 0, 0])
         dur = (t["end"] - t["start"]) if t["end"] else ((tr["last"] - t["start"]) if tr and tr["last"] else None)
-        inside = [c for c in tr["compactions"] if window_of(c, tasks) is t] if tr else []
+        inside = [e["ts"] for e in compactions if task_at(e) is t]
         out["tasks"].append({"id": t["id"], "minutes": round(dur / 60) if dur else None, "outcome": t["outcome"] or "(no task-end line)",
                              "detail": t["detail"], "calls": p[0], "cache_read": p[1], "cache_write": p[2], "output": p[4],
                              "cost_usd": round(cost_of(p[1], p[2], p[3], p[4]), 2),
@@ -363,13 +288,13 @@ def main():
         out["shift_totals"] = {"calls": len(tr["calls"]), "cache_read": cr, "cache_write": cw, "output": o, "cost_usd": round(cost_of(cr, cw, inp, o), 2),
                                "wall_minutes": wall, "wall_source": wall_source,
                                "avg_context_k": round(sum(c[1] + c[2] + c[3] for c in tr["calls"]) / max(1, len(tr["calls"])) / 1000)}
-        for c in tr["compactions"]:
-            t = window_of(c, tasks)
-            out["compactions"].append({"at": datetime.fromtimestamp(c).strftime("%H:%M"),
+        for e in compactions:
+            c, t = e["ts"], task_at(e)
+            out["compactions"].append({"at": datetime.fromtimestamp(c).strftime("%H:%M"), "by": e["by"],
                                        "where": f"inside {t['id']} at +{round((c - t['start']) / 60)} min" if t else "between tasks / outside"})
         out["procedure"] = {"tasks_started": len(tasks), "tasks_with_end_line": sum(1 for t in tasks if t["end"]),
                             "reviewer_spawns": tr["reviewer_spawns"], "brief_updates": tr["brief_updates"], "journal_writes": tr["journal_writes"],
-                            "guard_blocks": tr["guard_blocks"], "over_budget_ticks": tr["over_budget"], "shift_close_called": tr["shift_close"] > 0,
+                            "over_budget_ticks": tr["over_budget"], "shift_close_called": tr["shift_close"] > 0,
                             "state_status": state["status"], "top_tools": sorted(tr["tools"].items(), key=lambda x: -x[1])[:8]}
         out["journal"] = read_journal(project, shift_id, tr["first"], tr["last"])
 
@@ -392,19 +317,18 @@ def main():
         s = out["shift_totals"]
         print(f"\n## Shift\ncalls {s['calls']} · wall {s['wall_minutes']} min ({s['wall_source']}) · avg context {s['avg_context_k']}k · "
               f"cache read {s['cache_read'] / 1e6:.1f}M · cache write {s['cache_write'] / 1e6:.2f}M · output {s['output'] / 1e3:.0f}k · ~${s['cost_usd']}")
-        print("\n## Compactions")
-        if out["compactions"]:
-            for c in out["compactions"]:
-                print(f"- {c['at']}: {c['where']}")
-        else:
-            print("- none")
+        said = lambda kind: ", ".join(f"{who} {'unknown' if counts[f'{kind}_{who}'] is None else counts[f'{kind}_{who}']}"
+                                      for who in ("coordinator", "agents"))
+        print(f"\n## Compactions\n- {said('compactions')}")
+        for c in out["compactions"]:
+            print(f"- {c['at']} ({c['by']}): {c['where']}")
         p = out["procedure"]
         print("\n## Procedure trace")
         print(f"- tasks started {p['tasks_started']}, with a task-end line {p['tasks_with_end_line']}")
         print(f"- reviewer spawns (Agent) {p['reviewer_spawns']} · brief updates {p['brief_updates']} · journal writes {p['journal_writes']}")
         if tr.get("worker_transcripts"):
             print(f"- subagent transcripts read {tr['worker_transcripts']} (workers and their reviewers), {tr['worker_calls']} of the calls above are theirs")
-        print(f"- guard blocks {p['guard_blocks']} · over-budget ticks {p['over_budget_ticks']} · shift-close called: {p['shift_close_called']} · state status: {p['state_status']}")
+        print(f"- guard blocks: {said('guard_blocks')} · over-budget ticks {p['over_budget_ticks']} · shift-close called: {p['shift_close_called']} · state status: {p['state_status']}")
         print(f"- top tools: {', '.join(f'{n} {c}' for n, c in p['top_tools'])}")
     print("\n## Journal (solo)")
     if out["journal"] is None:
