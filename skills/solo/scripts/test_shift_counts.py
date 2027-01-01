@@ -379,7 +379,7 @@ class Scripts(Base):
                 st = self.state(f"open {DAY} 10:00")
                 bad = self.state(f"open {DAY} 10:00", name=name, project=project)
                 with open(bad, "a", encoding="utf-8") as f:
-                    f.write(f"- {DAY} 24:05 resume: {ID_A} picked up the shift\n- {DAY} 24:05 task-start vega-1 epoch=5\n- {DAY} 24:06 task-end vega-1 done ok\n")
+                    f.write(f"- {DAY} 24:05 resume: {ID_A} picked up the shift\n- {DAY} 24:05 task-start vega-1 epoch=5\n- {DAY} 24:06 task-end vega-1 parked no answer\n")
                 self.transcript([])
                 self.open_(st)
                 r = self.sh("shift-close.sh", ID_A)
