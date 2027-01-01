@@ -273,7 +273,7 @@ class Docs(unittest.TestCase):
             self.assertTrue(accepted(ROOT, script), script)
         called = {s for rel in files(ROOT, ".md") for s, args in calls(read(ROOT, rel)) if args.strip()}
         self.assertLessEqual(set(SUBCOMMANDS), called)
-        self.assertEqual(subcommands(ROOT, "state.py"), {"append", "set-queue", "set-header", "set-source", "sections", "log"})
+        self.assertEqual(subcommands(ROOT, "state.py"), {"append", "set-queue", "set-header", "set-source", "message", "sections", "log"})
         self.assertEqual(subcommands(ROOT, "report_to.py"), {"line", "resolve"})
         self.assertEqual(subcommands(ROOT, "note.sh") - NOTED, {"task-start", "task-end", "incident", "dead-sessions"})
         links = [m for rel in files(ROOT, ".md") for m in LINKED.findall(read(ROOT, rel))]
@@ -357,6 +357,13 @@ class Docs(unittest.TestCase):
             text = " ".join(read(ROOT, rel).split())
             self.assertLess(text.index("Read the tracker"), text.index("`pm executor show <project>`: base branch"), rel)
             self.assertLess(text.index("Read the tracker"), text.index(used), rel)
+
+    def test_the_queue_message_is_written_before_the_guard_is_armed(self):
+        for rel in ("solo/prompts/launch.md", "solo/prompts/session.md"):
+            shown = [(script, args.split()[1:2]) for script, args in calls(read(ROOT, rel)) if script in ("state.py", "shift-open.sh")]
+            self.assertIn(("state.py", ["message"]), shown, rel)
+            armed = next(i for i, (script, _) in enumerate(shown) if script == "shift-open.sh" and _)
+            self.assertLess(shown.index(("state.py", ["message"])), armed, rel)
 
     def test_a_path_to_the_installed_skill(self):
         self.one(self.broken("solo-prep/checklists/ready.md", "## ", "Read ~/" + INSTALLED + "/SKILL.md\n\n## "),

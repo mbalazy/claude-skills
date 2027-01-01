@@ -5,6 +5,7 @@ usage: state.py <state-file> append     <Section> <text...>
        state.py <state-file> set-queue  <task-id> <new line...>
        state.py <state-file> set-header <key> <value...>
        state.py <state-file> set-source <solo-prep|conversation|pm|intake|mixed>
+       state.py <state-file> message    (the text on stdin)
        state.py <state-file> sections
        state.py <state-file> log
 
@@ -26,6 +27,9 @@ usage: state.py <state-file> append     <Section> <text...>
               decides when (the first open only) and is the only caller. "pm"
               becomes "solo-prep" when every queued task carries the marker
               solo-prep's checker demands in each sub.
+  message     writes what the user is told about the queue as "## Message", after
+              the queue, over an earlier one, and prints it: that print is what
+              the user gets. shift-open.sh starts no shift without it.
   sections    prints every section with its line count - run it after an
               append to see that the line landed where you meant.
   log         prints the Log as every script reads it, one line per stamped
@@ -292,6 +296,23 @@ def cmd_set_source(path, argv):
     print(f"source: {value}")
 
 
+def cmd_message(path, argv):
+    if argv:
+        usage("message takes its text on stdin, not as arguments")
+    # a heading inside the text would end the section
+    told = [re.sub(r"^#+\s+", "", re.sub(r"[\x00-\x1f\x7f]", " ", line)).rstrip() for line in sys.stdin.read().split("\n")]
+    told = "\n".join(told).strip("\n").split("\n")
+    if not any(told):
+        usage("message needs the text on stdin")
+    lines = read_lines(path)
+    at, end = next(((i, end) for name, i, _, end in sections_of(lines) if name == "Message"), (None, None))
+    if at is None:
+        at = end = find_section(lines, "Queue")[3]
+    before = lines[:at] + ([""] if at and lines[at - 1].strip() else [])
+    write_lines(path, before + ["## Message", *told, ""] + lines[end:])
+    print("\n".join(told))
+
+
 def cmd_sections(path, argv):
     if argv:
         usage("sections takes no arguments")
@@ -322,7 +343,8 @@ def main(argv):
         usage("need <state-file> <command>")
     path, command, rest = argv[0], argv[1], [re.sub(r"[\x00-\x1f\x7f]", " ", a) for a in argv[2:]]
     handlers = {"append": cmd_append, "set-queue": cmd_set_queue,
-                "set-header": cmd_set_header, "set-source": cmd_set_source, "sections": cmd_sections, "log": cmd_log}
+                "set-header": cmd_set_header, "set-source": cmd_set_source,
+                "message": cmd_message, "sections": cmd_sections, "log": cmd_log}
     if command not in handlers:
         usage(f"unknown command: {command}")
     handlers[command](path, rest)

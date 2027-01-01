@@ -95,9 +95,10 @@ class Base(unittest.TestCase):
         return self.write(os.path.join(self.home, config, "projects", "-x", name),
                           "".join(json.dumps(r) + "\n" for r in records))
 
-    def state(self, status, name=ID_A, log=(), header=(), queue=("vega-1",), project="vega"):
+    def state(self, status, name=ID_A, log=(), header=(), queue=("vega-1",), project="vega", message=("vega-1: a title",)):
         body = ["# solo x", "", f"## Status: {status}", "project: vega · repo: /x · base: main@1", "workers: subagents",
-                *header, "mode: auto", "", "## Queue", *(f"{q} · a title · todo" for q in queue), "", "## Progress", "",
+                *header, "mode: auto", "", "## Queue", *(f"{q} · a title · todo" for q in queue), "", *(["## Message", *message, ""] if message else []),
+                "## Progress", "",
                 "## Compactions noticed", "", "## Log", *(f"- {DAY} {line}" for line in log)]
         return self.write(os.path.join(self.pm, project, ".shift", f"{DAY}-{name}.md"), "\n".join(body) + "\n")
 
@@ -511,7 +512,7 @@ class Scripts(Base):
                     self.assertEqual(r.returncode, 1)
                     self.assertIn("belongs to a closed shift: a new shift takes a new file name", r.stderr)
                 self.assertEqual(files(), before)
-                self.assertEqual(self.open_(st[:-3] + "-2.md").returncode, 0)
+                self.assertEqual(self.open_(self.state(f"open {DAY} 10:00", name=ID_A + "-2")).returncode, 0)
                 self.sh("shift-close.sh", ID_A)
 
     def test_a_shift_that_goes_on_can_be_resumed_again(self):
@@ -809,6 +810,74 @@ class Retro(Base):
             self.assertIn("ran in several sessions", r.stderr)
 
 
+class QueueMessage(Base):
+    """What the user is told about the queue stands in the state file, or nothing starts."""
+
+    def open_(self, state, sid=ID_A):
+        return self.sh("shift-open.sh", "--project", "vega", "--shift", sid, "--state", state, "--source", "pm")
+
+    def message(self, state, text, *args):
+        return subprocess.run([os.path.join(HERE, "state.py"), state, "message", *args], capture_output=True, text=True, env=self.env, input=text)
+
+    def read(self, path):
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+
+    def test_no_message_no_shift(self):
+        empty = self.state(f"open {DAY} 10:00", name="empty", message=("", "  "))
+        for st in (self.state(f"open {DAY} 10:00", message=()), empty, os.path.join(self.home, "not-there.md")):
+            with self.subTest(st):
+                before = self.read(st) if os.path.exists(st) else None
+                r = self.open_(st)
+                self.assertEqual((r.returncode, r.stdout), (1, ""))
+                self.assertRegex(r.stderr, r"\Ashift-open: nothing opened - \S+ has no queue message: [^\n]*state\.py[^\n]*\n\Z")
+                self.assertEqual(os.listdir(self.solo), [])
+                self.assertEqual(self.read(st) if os.path.exists(st) else None, before)
+
+    def test_written_printed_and_then_it_opens(self):
+        st = self.state(f"open {DAY} 10:00", message=())
+        r = self.message(st, "\nvega-1: a title, one line of scope\n\n## Flags\nruntime: off\tmodel: opus\n\n")
+        said = "vega-1: a title, one line of scope\n\nFlags\nruntime: off model: opus\n"
+        self.assertEqual((r.returncode, r.stdout), (0, said), r.stderr)
+        self.assertIn(f"## Queue\nvega-1 · a title · todo\n\n## Message\n{said}\n## Progress\n", self.read(st))
+        self.assertEqual(self.open_(st).returncode, 0)
+        self.assertIn("\nruntime: off model", self.read(st))
+
+    def test_said_again_it_replaces_the_first(self):
+        st = self.state(f"open {DAY} 10:00", message=())
+        self.message(st, "the first\n")
+        once = self.read(st)
+        self.message(st, "the second\nof two lines\n")
+        self.assertEqual(self.read(st), once.replace("the first", "the second\nof two lines"))
+
+    def test_nothing_said_is_refused(self):
+        st = self.state(f"open {DAY} 10:00")
+        before = self.read(st)
+        for text, args in (("", ()), (" \n\n", ()), ("x", ("as an argument",))):
+            r = self.message(st, text, *args)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("message", r.stderr)
+        self.assertEqual(self.read(st), before)
+
+    def test_a_resume_needs_none(self):
+        for name, log, armed in (("known to the events", (), True), ("from before the events", ["10:00 task-start vega-1 epoch=1"], False)):
+            with self.subTest(name):
+                self.write(os.path.join(self.solo, "events.jsonl"), "")
+                st = self.state(f"open {DAY} 10:00", message=(), log=log)
+                if armed:
+                    self.event("armed", int(time.time()) - 60, st)
+                r = self.open_(st, ID_B)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_the_row_reads_nothing_out_of_it(self):
+        st = self.state(f"open {DAY} 10:00", message=("- vega-9 · done · 7 min", "runtime: web", "flags: --push"), header=["runtime: off"])
+        self.transcript([])
+        self.open_(st)
+        self.sh("shift-close.sh", ID_A)
+        row = self.last_row()
+        self.assertEqual((row["tasks"], row["runtime"], row["flags"]), ([], "off", ""))
+
+
 class Source(Base):
     def open_(self, state, *args):
         return subprocess.run([os.path.join(HERE, "shift-open.sh"), "--project", "vega", "--shift", ID_A, "--state", state,
@@ -878,6 +947,8 @@ class Source(Base):
             text = f.read()
         self.assertNotRegex(text, r"(?m)^source:")
         st = self.write(os.path.join(self.pm, "vega", ".shift", f"{DAY}-{ID_A}.md"), text.replace("<task-id> ·", "vega-1 ·", 1))
+        self.assertEqual(self.open_(st, "--source", "pm").returncode, 1)        # the template is no message
+        subprocess.run([os.path.join(HERE, "state.py"), st, "message"], input="vega-1: a title", text=True, capture_output=True, env=self.env)
         self.open_(st, "--source", "pm")
         self.assertEqual(self.line(st), ["source: solo-prep"])
         self.assertEqual(self.recorded(st), "solo-prep")

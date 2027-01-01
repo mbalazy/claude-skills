@@ -10,7 +10,8 @@
 #           a resume needs no --source and cannot change it, and neither can the first event of a
 #           shift whose Log already holds lines
 # --state: one state file, one shift: a file whose shift was closed is refused, and nothing is
-#          written; the marker and the events carry its absolute real path
+#          written; the marker and the events carry its absolute real path. The first open of a
+#          file is refused too while it has no queue message (state.py <state-file> message)
 # Every run adds an "armed" event to events.jsonl, next to the marker: shift_counts.py
 # builds the shift's window from these, never from the state file. A session that armed
 # the same state file before and never closed it is noted in the Log as an incident.
@@ -50,6 +51,11 @@ if [ "$OPENING" = "closed" ]; then
   exit 1
 fi
 if [ "$OPENING" = "first" ]; then
+  # Once the guard is on nobody goes back to tell the user what runs.
+  if ! awk '/^## / { on = ($0 ~ /^## Message[ \t]*$/); next } on && NF { told = 1 } END { exit !told }' "$STATE" 2>/dev/null; then
+    echo "shift-open: nothing opened - $STATE has no queue message: write it with state.py <state-file> message, send the user what that prints, then open again" >&2
+    exit 1
+  fi
   [ -n "$SOURCE" ] || echo "WARNING: no --source - the state file and the run log will say 'unknown'" >&2
   if [ -n "$SOURCE" ] || [ -f "$STATE" ]; then
     "$SCRIPT_DIR/state.py" "$STATE" set-source "${SOURCE:-unknown}"

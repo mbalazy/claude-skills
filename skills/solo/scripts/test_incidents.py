@@ -136,7 +136,7 @@ class Notes(Journal):
                 if name.endswith(".md"):
                     text = self.read(os.path.join(skill, folder, name))
                     calls = re.findall(r"(?ms)^```\n(scripts/note\.sh <state> incident.*?\nEOF\n)```$", text)
-                    self.assertEqual(text.count("<<'EOF'"), len(calls), f"{name}: an incident call that is not a block at the left margin")
+                    self.assertEqual(len(re.findall(r"incident\b[^\n]*<<'EOF'", text)), len(calls), f"{name}: an incident call that is not a block at the left margin")
                     shown += [(name, c) for c in calls]
         self.assertEqual([name for name, _ in shown], ["acceptance.md", "loop.md", "report.md", "task.md"])
         usage = self.read(os.path.join(HERE, "note.sh")).split("set -euo")[0]

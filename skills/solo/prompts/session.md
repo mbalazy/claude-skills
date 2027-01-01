@@ -48,7 +48,10 @@ For a shift with workers (`/solo launch`) this is the wrong file: read
    (`scripts/report_to.py line <session-name or id>` turns the flag's value
    into the `<id> <name>` value the state file keeps). Its `## Log` stays empty
    until the guard is armed: a shift with Log lines before its first arming
-   counts as one that began unrecorded. Only then arm
+   counts as one that began unrecorded. Then the **queue message**:
+   `scripts/state.py <state-file> message <<'EOF'` with id, title and one line of
+   scope per task, the runtime kind and the flags; send what it prints to the
+   chat, word for word (the guard is not armed without it). Only then arm
    the guard: `scripts/shift-open.sh --project <slug> --shift <shift-id>
    --state <state-file> --source <pm | intake | mixed> [--push] [--pr]
    [--max-hours H] --base <base> [--budget MIN]` (the guard uses `--base` to

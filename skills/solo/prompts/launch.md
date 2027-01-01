@@ -42,9 +42,9 @@ systems or message people unless the user tells YOU to in this conversation.
   where one builds on another. Only what was said or read in this session: a
   detail nobody settled goes under Open Questions, never invented.
 - **`solo-prep` prepared the queue in this session** ("create and start"): it
-  wrote no report and no launch block for the user, so the queue message of
-  step 4 is the only place they learn what was prepared. What it read back
-  with `pm_get_task` a moment ago needs no second read.
+  wrote the user no report, so the queue message of step 4 is where they learn
+  what was prepared. What it read back with `pm_get_task` a moment ago needs no
+  second read.
 
 ## Open the shift (once)
 
@@ -62,36 +62,37 @@ systems or message people unless the user tells YOU to in this conversation.
    the worker's reading. Runtime and base: SKILL.md "Invocation" has the order.
 4. **The queue.** `pm_get_task` per id (title, status, `depends_on`,
    `model`); links and text through `prompts/intake.md`; no argument = write
-   the plan as tasks (above). **First shift on a project** (no state file in
+   the plan as tasks. **First shift on a project** (no state file in
    its `.shift/` says `## Status: closed`) when neither the command nor a `DECIDED:` line names the
    runtime: `--no-runtime`, and stop after two tasks unless `--max-tasks` says
-   otherwise. Say so in the queue message. Then ONE message to the user: id, title and one line of scope per task, the
-   runtime kind, the workers' model, the flags. After `solo-prep`
-   here, also: who chose the runtime mode, order and dependencies, blocked subs
-   and what they wait for, the delivery shape (branches, and who opens which
-   PR), the pinned sources with their stamps, the checker's summary line with
-   every WARN left. A point of the plan that is still open is asked in that
-   message and you wait; otherwise continue in the same turn - the user said
-   "run it", the list is information, not a gate.
-5. **State file** from `templates/state.md` at
+   otherwise. Say so in the queue message.
+   **State file** from `templates/state.md` at
    `~/.claude/pm/<slug>/.shift/<YYYY-MM-DD>-<shift-id>.md` (that name is taken by an earlier shift of this session today: `...-<shift-id>-2.md`, then `-3`; the report and details files follow the state file's name, the marker and every script still take the bare `<shift-id>`): every header
    line filled (`start:` = the branch and sha you stand on, `mode:` and
    `window:` from launch-check, `workers: subagents`, `report-to: off`); its
-   `## Log` stays empty until step 6 ran (a line before the first arming makes
+   `## Log` stays empty until step 5 ran (a line before the first arming makes
    the shift's counts unknown).
-6. **Arm the guard:** `scripts/shift-open.sh --workers --project <slug>
+   **Queue message**, the ONE thing the user is told before the work:
+   `scripts/state.py <state-file> message <<'EOF'`, then send them what it
+   prints, word for word; step 5 needs it. In it: id, title and
+   one line of scope per task, the runtime kind, the workers' model, the flags.
+   After `solo-prep` here, also: who chose the runtime mode, order and
+   dependencies, blocked subs and what they wait for, the delivery shape
+   (branches, who opens which PR), the pinned sources with their stamps, the
+   checker's summary line with every WARN left. An open point of the plan is
+   asked in it and you wait; otherwise go on in the same turn.
+5. **Arm the guard:** `scripts/shift-open.sh --workers --project <slug>
    --shift <shift-id> --state <state-file> --source <solo-prep |
    conversation | pm | intake | mixed> [--push] [--pr] [--max-hours H]
-   --base <base> [--budget MIN]` (queue of one: `--budget $((H * 60 - 30))`). `--source` is
-   where the queue came from, and only the script writes it into the state
-   file: `solo-prep` = it prepared the queue in this session, `conversation` =
+   --base <base> [--budget MIN]` (queue of one: `--budget $((H * 60 - 30))`). `--source`,
+   written by the script only, is where the queue came from: `solo-prep` = it prepared the queue in this session, `conversation` =
    the plan you wrote down in step 4, `pm` = a tracker or pm ids (the script
    recognises one `solo-prep` prepared earlier), `intake` = links, keys or
    text, `mixed` = more than one.
-7. Attach this session to the tracker (or each task): `pm_update_task` with
+6. Attach this session to the tracker (or each task): `pm_update_task` with
    `sessions: ["<shift-id>"]` and one Log line `solo <shift-id> started
    <ts>, queue: <ids>, runtime: <sim|web|off>, workers: subagents`.
 
 Then read `prompts/loop.md` and follow it: sections A-C per task, D-F when
-something happens, H to close. One worker at a time -
-two in one checkout would switch branches under each other.
+something happens, H to close. One worker at a time:
+two would switch branches under each other.
