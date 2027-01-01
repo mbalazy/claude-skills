@@ -35,6 +35,7 @@ from datetime import datetime
 
 # realpath: the skill is installed as a link, its sibling is found in the repo.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "solo", "scripts"))
+import incidents
 import shift_counts
 from shift_counts import SIDECARS, parse_ts
 
@@ -142,7 +143,7 @@ def read_transcripts(places):
                 reviewer_spawns += 1
             if name.endswith("pm_update_task") and inp.get("brief"):
                 brief_updates += 1
-            if name.endswith("pm_journal_add"):
+            if name.endswith("pm_journal_add") and inp.get("name") == incidents.JOURNAL:
                 journal_writes += 1
             if name == "Bash" and "shift-close.sh" in str(inp.get("command", "")):
                 shift_close += 1
@@ -256,8 +257,11 @@ def main():
             c, t = e["ts"], task_at(e)
             out["compactions"].append({"at": datetime.fromtimestamp(c).strftime("%H:%M"), "by": e["by"],
                                        "where": f"inside {t['id']} at +{round((c - t['start']) / 60)} min" if t else "between tasks / outside"})
+        # The close journals through a script, so no tool call shows it.
+        left = incidents.numbers(state_path, places=places)
         out["procedure"] = {"tasks_started": len(tasks), "tasks_with_end_line": sum(1 for t in tasks if t["end"]),
-                            "reviewer_spawns": tr["reviewer_spawns"], "brief_updates": tr["brief_updates"], "journal_writes": tr["journal_writes"],
+                            "reviewer_spawns": tr["reviewer_spawns"], "brief_updates": tr["brief_updates"], "journal_writes": left["incidents_written"] + tr["journal_writes"],
+                            "incidents_found": left["incidents_found"], "incidents_written": left["incidents_written"],
                             "over_budget_ticks": tr["over_budget"], "shift_close_called": tr["shift_close"] > 0,
                             "state_status": state["status"], "top_tools": sorted(tr["tools"].items(), key=lambda x: -x[1])[:8]}
         out["journal"] = read_journal(project, shift_id, tr["first"], tr["last"])
@@ -289,7 +293,8 @@ def main():
         p = out["procedure"]
         print("\n## Procedure trace")
         print(f"- tasks started {p['tasks_started']}, with a task-end line {p['tasks_with_end_line']}")
-        print(f"- reviewer spawns (Agent) {p['reviewer_spawns']} · brief updates {p['brief_updates']} · journal writes {p['journal_writes']}")
+        print(f"- reviewer spawns (Agent) {p['reviewer_spawns']} · brief updates {p['brief_updates']} · "
+              f"journal writes {p['journal_writes']} (by the close {p['incidents_written']} of {p['incidents_found']} incidents, by hand {p['journal_writes'] - p['incidents_written']})")
         if tr.get("worker_transcripts"):
             print(f"- subagent transcripts read {tr['worker_transcripts']} (workers and their reviewers), {tr['worker_calls']} of the calls above are theirs")
         print(f"- guard blocks: {said('guard_blocks')} · over-budget ticks {p['over_budget_ticks']} · shift-close called: {p['shift_close_called']} · state status: {p['state_status']}")

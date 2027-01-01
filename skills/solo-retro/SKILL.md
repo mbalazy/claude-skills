@@ -22,7 +22,8 @@ to it, the transcript by shift id (both config dirs) and the project's
 estimated cost, compactions that fell inside the task; for the shift: totals,
 average context, every compaction with its position relative to the tasks,
 guard blocks, over-budget ticks, and a procedure trace (task-start/task-end
-lines, reviewer spawns, brief updates, journal writes, shift-close). `--json`
+lines, reviewer spawns, brief updates, journal writes - the entries the close
+made plus those written by hand -, shift-close). `--json`
 for the raw shape. No transcript found = say so; the state file and report
 still answer most of it.
 

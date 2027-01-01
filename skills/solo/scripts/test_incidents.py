@@ -9,7 +9,7 @@ import unittest
 
 import incidents
 import guard
-from test_shift_counts import CLOSED, DAY, HERE, ID_A, ID_B, REFUSED, Base, result
+from test_shift_counts import CLOSED, DAY, HERE, ID_A, ID_B, REFUSED, RETRO, Base, at, result
 
 
 class Journal(Base):
@@ -350,6 +350,25 @@ class OneEventOneEntry(Journal):
             self.assertEqual(self.symptoms(), [
                 f"{DAY} 10:00 shift: --max-hours ended the shift before every task was started · vega-2, vega-3",
                 f"{DAY} 10:00 vega-1: its worker stalled · vega-1 nudged once"])
+
+
+class Trace(Journal):
+    def trace(self):
+        r = self.run_(RETRO, ID_A)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return re.search(r"journal writes .*", r.stdout).group(0)
+
+    def test_the_retro_counts_what_the_close_wrote(self):
+        self.state(CLOSED)
+        self.assertEqual(self.trace(), "journal writes 0 (by the close 0 of 0 incidents, by hand 0)")
+        st = self.state(CLOSED, log=TWO)
+        self.assertEqual(self.trace(), "journal writes 0 (by the close 0 of 2 incidents, by hand 0)")
+        self.run_("incidents.py", st, "--write")
+        self.assertEqual(self.trace(), "journal writes 2 (by the close 2 of 2 incidents, by hand 0)")
+        add = lambda clock, name: {"type": "assistant", "timestamp": at(clock), "message": {"id": clock, "content": [
+            {"type": "tool_use", "name": "mcp__pm__pm_journal_add", "input": {"name": name}}]}}
+        self.transcript([add("11:00", "solo"), add("11:01", "sim-rig")])
+        self.assertEqual(self.trace(), "journal writes 3 (by the close 2 of 2 incidents, by hand 1)")
 
 
 if __name__ == "__main__":
