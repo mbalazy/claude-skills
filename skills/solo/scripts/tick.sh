@@ -24,7 +24,12 @@ if [ -z "$BUDGET" ]; then
 fi
 NOW=$(date +%s)
 OVER=0
-LINE=$("$SCRIPT_DIR/state.py" "$STATE" log | awk -F'\t' '$2=="task-start" && $3 ~ /^[^ ]+ epoch=[0-9]+/ { last=$3 } END { print last }' || true)
+LINE=$("$SCRIPT_DIR/state.py" "$STATE" log | awk -F'\t' '
+  { split($3, arg, " ") }
+  $2=="task-start" && $3 ~ /^[^ ]+ epoch=[0-9]+/ { last=$3; id=arg[1] }
+  # an ended task has no clock: between tasks and at the close it would only grow
+  $2=="task-end" && arg[1]==id { last="" }
+  END { print last }' || true)
 if [ -n "$LINE" ]; then
   TASK=${LINE%% *}
   EPOCH=$(echo "${LINE#* epoch=}" | sed -E 's/^([0-9]+).*/\1/')
@@ -36,7 +41,7 @@ if [ -n "$LINE" ]; then
     echo "task $TASK: ${MIN} min of ${BUDGET}"
   fi
 else
-  echo "no task-start line in $STATE (run note.sh <state> task-start <id> first)"
+  echo "no task is running in $STATE (starting one: note.sh <state> task-start <id>)"
 fi
 if [ -f "$MARKER" ]; then
   STARTED=$(grep '^STARTED=' "$MARKER" | cut -d= -f2)

@@ -472,6 +472,16 @@ class LogWords(Journal):
 
 
 class Budget(Journal):
+    def test_the_clock_of_an_ended_task_is_off(self):
+        st = self.state(f"open {DAY} 10:00", log=["10:00 task-start vega-1 epoch=1", "10:01 task-start vega-2 epoch=1", "11:00 task-end vega-2 done ok"])
+        r = self.sh("tick.sh", st)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[0]), (0, f"no task is running in {st} (starting one: note.sh <state> task-start <id>)"))
+        with open(st, "a", encoding="utf-8") as f:
+            f.write(f"- {DAY} 11:05 task-start vega-2 epoch=1\n")                 # picked up again
+        r = self.sh("tick.sh", st)
+        self.assertEqual(r.returncode, 1)
+        self.assertRegex(r.stdout, r"^TASK vega-2: \d+ min - OVER BUDGET")
+
     def test_the_tick_names_the_note(self):
         st = self.state(f"open {DAY} 10:00", log=["10:00 task-start vega-1 epoch=1"])
         r = self.sh("tick.sh", st)
