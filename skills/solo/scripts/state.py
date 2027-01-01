@@ -21,9 +21,10 @@ usage: state.py <state-file> append     <Section> <text...>
               solo-prep (a tracker that skill prepared), conversation (the plan
               agreed in the chat), pm (ready pm ids), intake (links, keys,
               text), mixed (more than one of these). Called by shift-open.sh.
-              Set once: a valid value already there stays. "pm" becomes
-              "solo-prep" when every queued task carries the shared-block
-              marker solo-prep's checker demands in each sub.
+              The only writer of that line: the first open replaces whatever
+              stands there, a later one (the Log has a "guard armed:" line)
+              keeps it. "pm" becomes "solo-prep" when every queued task
+              carries the marker solo-prep's checker demands in each sub.
   sections    prints every section with its line count - run it after an
               append to see that the line landed where you meant.
 
@@ -255,7 +256,7 @@ def cmd_set_source(path, argv):
         usage(f"set-source needs one of: {', '.join(SOURCES)}")
     lines = read_lines(path)
     value = source_of(lines)
-    if value != "unknown":
+    if value != "unknown" and any(re.match(r"- \S+ \S+ guard armed: ", line) for line in lines):
         print(f"source: {value} (already set, kept)")
         return
     value = argv[0]
@@ -263,7 +264,7 @@ def cmd_set_source(path, argv):
         value = "solo-prep"
     end = header_end(lines)
     at = next((i for i in range(end) if lines[i].startswith("source:")), None)
-    if at is None:                          # a state file older than the line
+    if at is None:
         at = end
         while at > 0 and not lines[at - 1].strip():
             at -= 1

@@ -293,11 +293,32 @@ class Source(Base):
         self.open_(st, "--source", "intake")                        # a file written before the line existed
         self.assertEqual(self.recorded(st), "intake")
 
-    def test_set_once(self):
-        st = self.state(CLOSED, header=["source: intake"])
+    def test_a_resume_keeps_it(self):
+        st = self.state(CLOSED)
+        self.open_(st, "--source", "intake")
         self.assertEqual(self.open_(st, "--source", "pm").returncode, 0)
         self.assertEqual(self.open_(st).stderr.count("no --source"), 0)
         self.assertEqual(self.line(st), ["source: intake"])
+
+    def test_the_flag_beats_a_line_filled_in_before_the_open(self):
+        self.task("vega-1", MARK)
+        for filled in ("source: pm", "source: pm (ready ids)", "source: mixed"):
+            for flag, want in (("pm", "solo-prep"), ("intake", "intake")):
+                with self.subTest(filled=filled, flag=flag):
+                    st = self.state(CLOSED, header=[filled])
+                    self.open_(st, "--source", flag)
+                    self.assertEqual(self.line(st), [f"source: {want}"])
+                    self.assertEqual(self.recorded(st), want)
+
+    def test_the_template_leaves_it_to_the_script(self):
+        self.task("vega-1", MARK)
+        with open(os.path.join(HERE, "..", "templates", "state.md"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertNotRegex(text, r"(?m)^source:")
+        st = self.write(os.path.join(self.pm, "vega", ".shift", f"{DAY}-{ID_A}.md"), text.replace("<task-id> ·", "vega-1 ·", 1))
+        self.open_(st, "--source", "pm")
+        self.assertEqual(self.line(st), ["source: solo-prep"])
+        self.assertEqual(self.recorded(st), "solo-prep")
 
     def test_wrong_value_opens_nothing(self):
         r = self.open_(self.state(CLOSED), "--source", "slack")

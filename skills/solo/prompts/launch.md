@@ -75,9 +75,10 @@ systems or message people unless the user tells YOU to in this conversation.
    --shift <shift-id> --state <state-file> --source <conversation | pm |
    intake | mixed> [--push] [--pr] [--max-hours H] --base <base>
    [--budget MIN]` (queue of one: `--budget $((H * 60 - 30))`). `--source` is
-   where the queue came from: `conversation` = the plan you wrote down in
-   step 4, `pm` = a tracker or pm ids (the script recognises one solo-prep
-   prepared), `intake` = links, keys or text, `mixed` = more than one.
+   where the queue came from, and only the script writes it into the state
+   file: `conversation` = the plan you wrote down in step 4, `pm` = a tracker
+   or pm ids (the script recognises one solo-prep prepared), `intake` =
+   links, keys or text, `mixed` = more than one.
 7. Attach this session to the tracker (or each task): `pm_update_task` with
    `sessions: ["<shift-id>"]` and one Log line `solo <shift-id> started
    <ts>, queue: <ids>, runtime: <sim|web|off>, workers: subagents`.

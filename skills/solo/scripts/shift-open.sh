@@ -5,8 +5,8 @@
 # --workers: the session coordinates and subagent workers do the tasks (/solo launch):
 #            the guard then checks the workers' calls only
 # --source: where the queue came from, one of solo-prep | conversation | pm | intake | mixed
-#           (state.py set-source explains them); goes into the state file's header once,
-#           so a resume needs no --source and cannot change it
+#           (state.py set-source explains them); the first open writes it into the state
+#           file's header, a resume needs no --source and cannot change it
 # Every run adds "guard armed: <session-id>" to the state file's Log: the transcripts of
 # a shift are read by these stamps (shift_counts.py), not by what a model remembers to note.
 # --budget: the per-task budget tick.sh enforces (default 120; a queue of one gets the shift's ceiling minus the close, see SKILL.md)
