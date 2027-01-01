@@ -354,6 +354,22 @@ class Legacy(Base):
         self.assertEqual(self.last_row()["shift_window"], "legacy")
         self.assertIn("compactions 3+0 (legacy window)", self.run_("runlog.py", "--show").stdout)
 
+    def test_the_opening_from_the_log_when_the_heading_has_none(self):
+        self.transcript([compaction("09:59"), compaction("10:00"), compaction("12:00"), compaction("12:01")])
+        for status in (f"closed {DAY} 12:00", f"closed {DAY} 12:00 (opened 10:00)", f"closed {DAY}T12:00 CEST (2 done)"):
+            with self.subTest(status):
+                st = self.state(status, log=["10:00 shift opened", "11:00 task-start vega-1 epoch=1"])
+                with open(st, encoding="utf-8") as f:       # a stamped line of another section is not the Log's
+                    text = f.read()
+                self.write(st, text.replace("## Compactions", f"## Decisions\n- {DAY} 08:00 vega-1: chose x\n\n## Compactions"))
+                self.assertEqual(self.counts(st), (2, 0, 0, 0))
+                self.assertIn("legacy window", self.run_("shift_counts.py", st).stdout)
+        st = self.state(f"closed {DAY} 12:00", log=["10:00 x"])
+        with open(st, encoding="utf-8") as f:
+            text = f.read()
+        self.write(st, text.replace(f"- {DAY} 10:00 x", f"- opened at {DAY} 10:00"))      # not note.sh's line
+        self.assertEqual(self.counts(st), (None,) * 4)
+
     def test_offsets_in_the_stamps(self):
         st = self.state("closed 2020-01-02T12:00+0000 (opened 2020-01-02T10:00:00Z)")
         self.transcript([{**compaction("10:00", uuid=c), "timestamp": f"2020-01-02T{c}:00Z"} for c in ("09:59", "10:01", "12:00", "12:01")])
@@ -363,10 +379,11 @@ class Legacy(Base):
         none = (None,) * 4
         self.assertEqual(self.counts(self.state(CLOSED)), none)     # no transcript
         self.transcript([compaction("11:00")])
-        for status in ("open", f"open {DAY} 10:00", f"closed {DAY} 12:00", f"closed {DAY} 12:00 (opened 10:00)", "closed (opened 10:00)",
-                       f"closed {DAY} 24:61 (opened {DAY} 10:00)", f"closed {DAY} 12:00 (opened {DAY} 13:00)"):
+        for status, log in (("open", 1), (f"open {DAY} 10:00", 1), ("closed (opened 10:00)", 1), (f"closed {DAY} 24:61 (opened {DAY} 10:00)", 1),
+                            (f"closed {DAY} 12:00 (opened {DAY} 13:00)", 1), (f"closed {DAY} 12:00 (opened {DAY} 24:61)", 1),
+                            (f"closed {DAY} 12:00", 0), (f"closed {DAY} 12:00 (opened 10:00)", 0), (f"closed {DAY} 09:00", 1)):
             with self.subTest(status):
-                st = self.state(status, log=["10:00 shift opened", "12:00 shift closed"])
+                st = self.state(status, log=["10:00 shift opened", "12:00 shift closed"] if log else [])
                 self.run_("runlog.py", st, ID_A)
                 self.assertEqual(self.everywhere(st), [none] * 3)
                 self.assertEqual(self.run_("shift_counts.py", st).returncode, 2)

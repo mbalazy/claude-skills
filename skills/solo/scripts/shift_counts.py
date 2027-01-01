@@ -33,7 +33,8 @@ whose Log already held lines (armed "late"), a stretch that ends before it start
 A shift that was never armed under this record is older than it and gets a
 LEGACY window, crude on purpose and labelled in every output: one stretch, the
 session in the file's name, from the opened to the closed stamp of its
-"## Status:" heading. A stamp missing there = unknown.
+"## Status:" heading; no full opened stamp there = the stamp of the first Log
+line. No closed stamp, or an empty Log = unknown.
 """
 import glob
 import json
@@ -67,7 +68,7 @@ MAX_HOURS_LIMIT = 10 ** 6
 # "2026-09-11 00:48". One without an offset is the machine's local time.
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?")
 LOG_LINE = re.compile(r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) (.*)$", re.M)
-LEGACY_HEADING = re.compile(rf"^## Status: closed ({STAMP.pattern}).*\((?:opened|open|otwarta) ({STAMP.pattern})", re.M)
+LEGACY_HEADING = re.compile(rf"^## Status: closed ({STAMP.pattern})(?:.*\((?:opened|open|otwarta) ({STAMP.pattern}))?", re.M)
 
 # origin: "events", "legacy", or None for an unknown window
 Window = namedtuple("Window", "stretches origin malformed")
@@ -207,7 +208,7 @@ def window(state_path):
     heading = LEGACY_HEADING.search(text)
     name = os.path.basename(state_path)[:-len(".md")]
     closed = parse_stamp(heading.group(1)) if heading else None
-    opened = parse_stamp(heading.group(2)) if heading else None
+    opened = parse_stamp(heading.group(2) or (log_start(text) or "")[2:18]) if heading else None
     if closed is None or opened is None or opened > closed or not re.match(r"\d{4}-\d{2}-\d{2}-", name):
         return Window([], None, malformed)
     # stamps have no seconds: the closing minute belongs to the shift
